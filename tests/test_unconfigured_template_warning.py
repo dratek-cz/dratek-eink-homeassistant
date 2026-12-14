@@ -28,14 +28,12 @@ class UnconfiguredTemplateWarningTests(unittest.TestCase):
         and the catalog card carries the warning.
         """
         self.assertIn("_renderTemplateConfigurationWarning(template, status = null)", self.source)
-        self.assertEqual(
-            1,
-            self.source.count("this._renderTemplateConfigurationWarning(template, configStatus)"),
-        )
-        self.assertIn(
-            '${used ? this._renderTemplateConfigurationWarning(template, configStatus) : ""}',
-            self.source,
-        )
+        # The gallery (panel-gallery.mixin.js) says it with a small status icon on the card,
+        # not with a layer painted over the thumbnail: yellow "Doplnit entitu" with what is missing.
+        gallery = (PANEL / "panel-gallery.mixin.js").read_text(encoding="utf-8")
+        self.assertIn('word: "Doplnit entitu"', gallery)
+        self.assertIn('cls: "is-warn"', gallery)
+        self.assertEqual(0, self.source.count("this._renderTemplateConfigurationWarning(template, configStatus)"))
 
     def test_the_display_preview_carries_no_warning_layer(self) -> None:
         slot = self.source[self.source.index('<div class="template-display-slot"') :]

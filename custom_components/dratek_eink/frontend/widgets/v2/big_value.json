@@ -1,0 +1,219 @@
+{
+ "id": "big_value",
+ "group": "values",
+ "icon": "numeric",
+ "title": {
+  "cs": "Velká hodnota",
+  "en": "Big value"
+ },
+ "desc": {
+  "cs": "Číslo z entity, velké a čitelné, s popiskem a ikonou. Hodí se na teplotu, vlhkost i výkon.",
+  "en": "A number from an entity, big and readable, with label and icon."
+ },
+ "min": [
+  56,
+  32
+ ],
+ "rec": [
+  148,
+  64
+ ],
+ "slots": {
+  "value": {
+   "type": "number",
+   "label": {
+    "cs": "Hodnota",
+    "en": "Value"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "number",
+    "counter"
+   ],
+   "sample": 21.5,
+   "unit": "°C",
+   "name": "Obývák"
+  }
+ },
+ "props": {
+  "label": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Popisek (prázdné = název entity)",
+    "en": "Label (empty = entity name)"
+   }
+  },
+  "icon": {
+   "type": "icon",
+   "default": "thermometer",
+   "section": "look",
+   "label": {
+    "cs": "Ikona",
+    "en": "Icon"
+   }
+  },
+  "show_icon": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit ikonu",
+    "en": "Show icon"
+   }
+  },
+  "tone": {
+   "type": "select",
+   "default": "off",
+   "section": "data",
+   "label": {
+    "cs": "Barva podle hodnoty",
+    "en": "Colour by value"
+   },
+   "options": [
+    [
+     "off",
+     {
+      "cs": "Bez barev",
+      "en": "No colours"
+     }
+    ],
+    [
+     "hi",
+     {
+      "cs": "Vyšší = horší",
+      "en": "Higher is worse"
+     }
+    ],
+    [
+     "lo",
+     {
+      "cs": "Nižší = horší",
+      "en": "Lower is worse"
+     }
+    ]
+   ]
+  },
+  "warn": {
+   "type": "number",
+   "default": 25,
+   "section": "data",
+   "label": {
+    "cs": "Výstraha od",
+    "en": "Warning from"
+   },
+   "when": [
+    "tone",
+    "!=",
+    "off"
+   ]
+  },
+  "bad": {
+   "type": "number",
+   "default": 30,
+   "section": "data",
+   "label": {
+    "cs": "Problém od",
+    "en": "Problem from"
+   },
+   "when": [
+    "tone",
+    "!=",
+    "off"
+   ]
+  },
+  "show_label": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit popisek",
+    "en": "Show label"
+   }
+  }
+ },
+ "let": {
+  "lab": "show_label ? (label != '' ? label : value_n) : ''",
+  "st": "tone == 'off' ? 'none' : status(value, warn, bad, tone)",
+  "vc": "tonet(st)",
+  "hh": "!show_label && (!show_icon || icon == 'none') ? 0 : (szi <= 0 ? 0 : (szi == 1 ? (h >= 44 ? 14 : 0) : clamp(round(h * 0.22), 16, 72)))",
+  "ico": "show_icon && icon != 'none' && szi >= 2 ? (hh >= 24 ? round(hh * 0.8 / 4) * 4 : 16) : 0",
+  "lx": "ico > 0 ? ico + p : 0",
+  "gap": "hh > 0 ? p : 0",
+  "sub": "0",
+  "bar": "tone != 'off' && pal != 'bw' && szi >= 2 ? 3 : 0",
+  "ic": "tone == 'off' ? info : tone(st)"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "hh > 0",
+   "children": [
+    {
+     "t": "if",
+     "cond": "ico > 0",
+     "children": [
+      {
+       "t": "icon",
+       "name": "icon",
+       "x": 0,
+       "y": "(hh - ico) / 2",
+       "size": "ico",
+       "color": "ic"
+      }
+     ]
+    },
+    {
+     "t": "text",
+     "text": "lab",
+     "x": "lx",
+     "y": "hh / 2",
+     "size": "fs(hh * 0.62)",
+     "maxw": "w - lx",
+     "color": "ink"
+    }
+   ]
+  },
+  {
+   "t": "bignum",
+   "x": 0,
+   "y": "hh + gap",
+   "w": "w",
+   "h": "h - hh - gap - bar - (bar > 0 ? p : 0) - sub",
+   "anchor": "szi <= 1 ? 'middle' : 'start'",
+   "text": "value_t",
+   "unit": "value_ok ? value_u : ''",
+   "color": "vc"
+  },
+  {
+   "t": "if",
+   "cond": "bar > 0 && st != 'none'",
+   "children": [
+    {
+     "t": "rect",
+     "x": 0,
+     "y": "h - bar",
+     "w": "w",
+     "h": "bar",
+     "fill": "tone(st)"
+    }
+   ]
+  }
+ ],
+ "cat": "values",
+ "kw": {
+  "cs": "teplota vlhkost číslo hodnota senzor tlak výkon měření",
+  "en": "temperature humidity number value sensor pressure reading"
+ },
+ "feat": 1,
+ "colors": [
+  "c_text",
+  "c_accent",
+  "c_ok",
+  "c_warn",
+  "c_bad",
+  "c_bg"
+ ]
+}

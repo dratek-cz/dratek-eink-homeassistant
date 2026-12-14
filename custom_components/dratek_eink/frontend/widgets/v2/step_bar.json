@@ -1,0 +1,452 @@
+{
+ "id": "step_bar",
+ "group": "values",
+ "cat": "gauges",
+ "sub": "gauge",
+ "icon": "view-list",
+ "title": {
+  "cs": "Segmentový pruh",
+  "en": "Step bar"
+ },
+ "desc": {
+  "cs": "Pruh po dílcích, šipkách nebo tečkách – pro kroky, úrovně a postup.",
+  "en": "A bar made of blocks, chevrons or dots – for steps, levels and progress."
+ },
+ "kw": {
+  "cs": "segment kroky dílky postup úroveň tečky šipky",
+  "en": "steps segments progress level dots chevrons"
+ },
+ "min": [
+  48,
+  12
+ ],
+ "rec": [
+  200,
+  52
+ ],
+ "slots": {
+  "value": {
+   "type": "number",
+   "label": {
+    "cs": "Hodnota",
+    "en": "Value"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "number"
+   ],
+   "sample": 3,
+   "unit": "",
+   "name": "Postup"
+  }
+ },
+ "props": {
+  "label": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Popisek (prázdné = název entity)",
+    "en": "Label (empty = entity name)"
+   }
+  },
+  "show_label": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit popisek",
+    "en": "Show label"
+   }
+  },
+  "show_value": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit hodnotu",
+    "en": "Show value"
+   }
+  },
+  "steps": {
+   "type": "int",
+   "default": 5,
+   "section": "look",
+   "label": {
+    "cs": "Počet dílků",
+    "en": "Steps"
+   },
+   "min": 2,
+   "max": 40
+  },
+  "form": {
+   "type": "select",
+   "default": "blocks",
+   "section": "look",
+   "label": {
+    "cs": "Tvar dílků",
+    "en": "Step shape"
+   },
+   "options": [
+    [
+     "blocks",
+     {
+      "cs": "Bloky",
+      "en": "Blocks"
+     }
+    ],
+    [
+     "chevrons",
+     {
+      "cs": "Šipky",
+      "en": "Chevrons"
+     }
+    ],
+    [
+     "dots",
+     {
+      "cs": "Tečky",
+      "en": "Dots"
+     }
+    ],
+    [
+     "rise",
+     {
+      "cs": "Rostoucí sloupky",
+      "en": "Rising bars"
+     }
+    ]
+   ]
+  },
+  "vfmt": {
+   "type": "select",
+   "default": "count",
+   "section": "look",
+   "label": {
+    "cs": "Zápis hodnoty",
+    "en": "Value format"
+   },
+   "options": [
+    [
+     "count",
+     {
+      "cs": "3 / 5",
+      "en": "3 / 5"
+     }
+    ],
+    [
+     "value",
+     {
+      "cs": "Hodnota",
+      "en": "Value"
+     }
+    ],
+    [
+     "percent",
+     {
+      "cs": "Procenta",
+      "en": "Percent"
+     }
+    ]
+   ]
+  },
+  "min": {
+   "type": "number",
+   "default": 0,
+   "section": "data",
+   "label": {
+    "cs": "Rozsah od",
+    "en": "Range from"
+   }
+  },
+  "max": {
+   "type": "number",
+   "default": 5,
+   "section": "data",
+   "label": {
+    "cs": "Rozsah do",
+    "en": "Range to"
+   }
+  },
+  "tone": {
+   "type": "select",
+   "default": "off",
+   "section": "limits",
+   "label": {
+    "cs": "Prahy a barvy podle hodnoty",
+    "en": "Thresholds and colour by value"
+   },
+   "options": [
+    [
+     "off",
+     {
+      "cs": "Bez prahů",
+      "en": "No thresholds"
+     }
+    ],
+    [
+     "hi",
+     {
+      "cs": "Vyšší = horší",
+      "en": "Higher is worse"
+     }
+    ],
+    [
+     "lo",
+     {
+      "cs": "Nižší = horší",
+      "en": "Lower is worse"
+     }
+    ]
+   ]
+  },
+  "warn": {
+   "type": "number",
+   "default": 4,
+   "section": "limits",
+   "label": {
+    "cs": "Práh výstrahy",
+    "en": "Warning threshold"
+   },
+   "when": [
+    "tone",
+    "!=",
+    "off"
+   ]
+  },
+  "bad": {
+   "type": "number",
+   "default": 5,
+   "section": "limits",
+   "label": {
+    "cs": "Práh problému",
+    "en": "Problem threshold"
+   },
+   "when": [
+    "tone",
+    "!=",
+    "off"
+   ]
+  },
+  "c_main": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva ukazatele",
+    "en": "Indicator colour"
+   }
+  },
+  "c_value": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva hodnoty",
+    "en": "Value colour"
+   }
+  },
+  "c_label": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva popisků",
+    "en": "Label colour"
+   }
+  }
+ },
+ "let": {
+  "lab": "show_label ? (label != '' ? label : value_n) : ''",
+  "st": "tone == 'off' ? 'none' : status(value, warn, bad, tone)",
+  "frac": "pct(value, min, max)",
+  "mc": "ink(c_main, tone == 'off' ? (pal == 'color' ? info : hot) : tone(st))",
+  "vc": "ink(c_value, tonet(st))",
+  "vu": "value_ok ? value_u : ''",
+  "vs": "abs(value) >= 1000000 ? cat(nf(value / 1000000, 1), 'M') : (abs(value) >= 10000 ? cat(nf(value / 1000, 0), 'k') : value_t)",
+  "vtxt": "cat(value_t, value_ok && value_u != '' ? ' ' : '', value_ok ? value_u : '')",
+  "lc": "ink(c_label, ink)",
+  "lit": "value_ok && frac > 0 ? max(1, round(frac * steps)) : 0",
+  "vtx": "vfmt == 'count' ? cat(value_ok ? lit : '–', ' / ', steps) : (vfmt == 'percent' ? cat(value_ok ? nf(frac * 100, 0) : '–', ' %') : vtxt)",
+  "inline": "h < 34",
+  "hh": "inline || (lab == '' && !show_value) ? 0 : clamp(round(h * 0.32), 13, 48)",
+  "vf": "fs(inline ? h * 0.65 : hh * 0.82)",
+  "vw": "inline && show_value && w >= 70 ? tw(vtx, vf) + p + 2 : 0",
+  "bw": "w - vw",
+  "bh": "inline ? h : clamp(h - hh - 2, 6, max(12, round(h * 0.55)))",
+  "by": "inline ? 0 : hh + floor((h - hh - bh) / 2)",
+  "gp": "clamp(round(bw / steps * 0.16), 1, 8)",
+  "cw": "(bw - gp * (steps - 1)) / steps",
+  "dr": "floor(min(cw, bh) / 2)"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "hh > 0",
+   "children": [
+    {
+     "t": "text",
+     "text": "lab",
+     "x": 0,
+     "y": "hh / 2",
+     "size": "fs(hh * 0.66)",
+     "color": "lc",
+     "maxw": "w - (show_value ? tw(vtx, vf) + p : 0)"
+    },
+    {
+     "t": "if",
+     "cond": "show_value",
+     "children": [
+      {
+       "t": "text",
+       "text": "vtx",
+       "x": "w",
+       "y": "hh / 2",
+       "size": "vf",
+       "color": "vc",
+       "maxw": "w * 0.7",
+       "anchor": "'end'"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "vw > 0",
+   "children": [
+    {
+     "t": "text",
+     "text": "vtx",
+     "x": "w",
+     "y": "h / 2",
+     "size": "vf",
+     "color": "vc",
+     "maxw": "vw",
+     "anchor": "'end'"
+    }
+   ]
+  },
+  {
+   "t": "for",
+   "children": [
+    {
+     "t": "let",
+     "vars": {
+      "x0": "floor(i * (cw + gp))",
+      "x1": "floor(i * (cw + gp) + cw)",
+      "on": "i < lit",
+      "dx": "max(1, floor(min((x1 - x0) * 0.35, bh * 0.4)))",
+      "mid": "by + bh / 2",
+      "rh": "form == 'rise' ? max(3, round(bh * (0.3 + 0.7 * (i + 1) / steps))) : bh"
+     },
+     "children": [
+      {
+       "t": "if",
+       "cond": "form == 'blocks' || form == 'rise'",
+       "children": [
+        {
+         "t": "if",
+         "cond": "on",
+         "children": [
+          {
+           "t": "box",
+           "x": "x0",
+           "y": "by + bh - rh",
+           "w": "x1 - x0",
+           "h": "rh",
+           "fill": "mc",
+           "r": "min(3, floor((x1 - x0) / 5))"
+          }
+         ],
+         "else": [
+          {
+           "t": "box",
+           "x": "x0",
+           "y": "by + bh - rh",
+           "w": "x1 - x0",
+           "h": "rh",
+           "stroke": "fg",
+           "sw": "min(x1 - x0, rh) >= 24 ? 2 : 1",
+           "r": "min(3, floor((x1 - x0) / 5))"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "t": "if",
+       "cond": "form == 'dots'",
+       "children": [
+        {
+         "t": "if",
+         "cond": "on",
+         "children": [
+          {
+           "t": "sector",
+           "cx": "(x0 + x1) / 2",
+           "cy": "mid",
+           "r": "dr",
+           "th": "dr",
+           "a0": 0,
+           "a1": 360,
+           "fill": "mc"
+          }
+         ],
+         "else": [
+          {
+           "t": "sector",
+           "cx": "(x0 + x1) / 2",
+           "cy": "mid",
+           "r": "dr",
+           "th": "max(1, round(dr * 0.2))",
+           "a0": 0,
+           "a1": 360,
+           "fill": "fg"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "t": "if",
+       "cond": "form == 'chevrons'",
+       "children": [
+        {
+         "t": "if",
+         "cond": "on",
+         "children": [
+          {
+           "t": "region",
+           "pts": "[x0, by, x1 - dx, by, x1, mid, x1 - dx, by + bh, x0, by + bh, x0 + dx, mid]",
+           "fill": "mc"
+          }
+         ],
+         "else": [
+          {
+           "t": "trace",
+           "pts": "[x0 + 0.5, by + 0.5, x1 - dx, by + 0.5, x1 - 0.5, mid, x1 - dx, by + bh - 0.5, x0 + 0.5, by + bh - 0.5, x0 + dx, mid, x0 + 0.5, by + 0.5]",
+           "color": "fg",
+           "sw": 1
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "n": "steps"
+  }
+ ],
+ "colors": [
+  "c_main",
+  "c_value",
+  "c_label",
+  "c_ok",
+  "c_warn",
+  "c_bad",
+  "c_bg"
+ ]
+}

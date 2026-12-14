@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 import time
 from typing import Any
 
@@ -11,6 +12,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_track_time_interval
 
 from .const import DISCOVERY_GRACE_SECONDS
 from .device_registry import (
@@ -48,6 +50,21 @@ async def async_setup_entry(
         async_dispatcher_connect(
             hass, display_update_signal(entry.entry_id), _add_or_refresh
         )
+    )
+
+
+    @callback
+    def _reevaluate(_now: Any = None) -> None:
+        # is_on depends on the clock, but a display that stopped advertising
+        # sends no signal at all - so without this the sensor would stay "on"
+        # until something else happened to write its state. Unchanged states
+        # are not recorded again by Home Assistant.
+        for entity in list(entities.values()):
+            if entity.hass is not None:
+                entity.async_write_ha_state()
+
+    entry.async_on_unload(
+        async_track_time_interval(hass, _reevaluate, timedelta(seconds=60))
     )
 
 

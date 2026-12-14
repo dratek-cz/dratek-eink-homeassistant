@@ -64,7 +64,7 @@ class GatewayCountIsInTheScanResultTests(unittest.TestCase):
         # saying.
         alert = self.render_ui[self.render_ui.index("_renderSystemAlerts(result) {"):]
         alert = alert[: alert.index("\n  },")]
-        self.assertIn("Bluetooth není v Home Assistantu dostupný", alert)
+        self.assertIn("Bluetooth není k dispozici", alert)
         self.assertIn("scanner_count", alert)
 
 
@@ -82,7 +82,7 @@ class AutomationQueueCancelTests(unittest.TestCase):
         # nothing else, so a write still waiting its turn was invisible here.
         self.assertIn('if (!["queued", "writing"].includes(job.status)) continue;', self.automations)
         self.assertIn("_renderAutomationQueue(jobs) {", self.automations)
-        self.assertIn("activeJobs.get(String(automation.address || \"\").toUpperCase())", self.automations)
+        self.assertIn("this._renderAutomationQueue(activeJobs.get(address) || [])", self.automations)
 
     def test_only_a_waiting_write_offers_the_cancel_button(self) -> None:
         # async_cancel_job refuses anything already "writing" - a transfer may

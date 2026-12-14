@@ -1,0 +1,1060 @@
+{
+ "id": "multi_bar",
+ "group": "values",
+ "cat": "gauges",
+ "sub": "gauge",
+ "icon": "chart-bar",
+ "title": {
+  "cs": "Porovnání pruhy",
+  "en": "Comparison bars"
+ },
+ "desc": {
+  "cs": "Až pět hodnot pod sebou jako vodorovné pruhy se společným rozsahem.",
+  "en": "Up to five values as horizontal bars sharing one range."
+ },
+ "kw": {
+  "cs": "pruhy porovnání více hodnot žebříček místnosti",
+  "en": "bars compare multiple values ranking rooms"
+ },
+ "min": [
+  64,
+  36
+ ],
+ "rec": [
+  240,
+  100
+ ],
+ "slots": {
+  "v1": {
+   "type": "number",
+   "label": {
+    "cs": "1. hodnota",
+    "en": "Value 1"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "number"
+   ],
+   "sample": 82,
+   "unit": "%",
+   "name": "Obývák",
+   "optional": false
+  },
+  "v2": {
+   "type": "number",
+   "label": {
+    "cs": "2. hodnota (nepovinná)",
+    "en": "Value 2 (optional)"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "number"
+   ],
+   "sample": 64,
+   "unit": "%",
+   "name": "Ložnice",
+   "optional": true
+  },
+  "v3": {
+   "type": "number",
+   "label": {
+    "cs": "3. hodnota (nepovinná)",
+    "en": "Value 3 (optional)"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "number"
+   ],
+   "sample": 45,
+   "unit": "%",
+   "name": "Kuchyň",
+   "optional": true
+  },
+  "v4": {
+   "type": "number",
+   "label": {
+    "cs": "4. hodnota (nepovinná)",
+    "en": "Value 4 (optional)"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "number"
+   ],
+   "sample": 28,
+   "unit": "%",
+   "name": "Garáž",
+   "optional": true
+  },
+  "v5": {
+   "type": "number",
+   "label": {
+    "cs": "5. hodnota (nepovinná)",
+    "en": "Value 5 (optional)"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "number"
+   ],
+   "sample": null,
+   "unit": "%",
+   "name": "Sklep",
+   "optional": true
+  }
+ },
+ "props": {
+  "show_label": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit popisky",
+    "en": "Show labels"
+   }
+  },
+  "show_value": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit hodnoty",
+    "en": "Show values"
+   }
+  },
+  "l1": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "1. popisek (prázdné = název entity)",
+    "en": "Label 1 (empty = entity name)"
+   }
+  },
+  "l2": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "2. popisek (prázdné = název entity)",
+    "en": "Label 2 (empty = entity name)"
+   }
+  },
+  "l3": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "3. popisek (prázdné = název entity)",
+    "en": "Label 3 (empty = entity name)"
+   }
+  },
+  "l4": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "4. popisek (prázdné = název entity)",
+    "en": "Label 4 (empty = entity name)"
+   }
+  },
+  "l5": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "5. popisek (prázdné = název entity)",
+    "en": "Label 5 (empty = entity name)"
+   }
+  },
+  "min": {
+   "type": "number",
+   "default": 0,
+   "section": "data",
+   "label": {
+    "cs": "Rozsah od",
+    "en": "Range from"
+   }
+  },
+  "max": {
+   "type": "number",
+   "default": 100,
+   "section": "data",
+   "label": {
+    "cs": "Rozsah do",
+    "en": "Range to"
+   }
+  },
+  "tone": {
+   "type": "select",
+   "default": "off",
+   "section": "limits",
+   "label": {
+    "cs": "Prahy a barvy podle hodnoty",
+    "en": "Thresholds and colour by value"
+   },
+   "options": [
+    [
+     "off",
+     {
+      "cs": "Bez prahů",
+      "en": "No thresholds"
+     }
+    ],
+    [
+     "hi",
+     {
+      "cs": "Vyšší = horší",
+      "en": "Higher is worse"
+     }
+    ],
+    [
+     "lo",
+     {
+      "cs": "Nižší = horší",
+      "en": "Lower is worse"
+     }
+    ]
+   ]
+  },
+  "warn": {
+   "type": "number",
+   "default": 70,
+   "section": "limits",
+   "label": {
+    "cs": "Práh výstrahy",
+    "en": "Warning threshold"
+   },
+   "when": [
+    "tone",
+    "!=",
+    "off"
+   ]
+  },
+  "bad": {
+   "type": "number",
+   "default": 90,
+   "section": "limits",
+   "label": {
+    "cs": "Práh problému",
+    "en": "Problem threshold"
+   },
+   "when": [
+    "tone",
+    "!=",
+    "off"
+   ]
+  },
+  "c_main": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva ukazatele",
+    "en": "Indicator colour"
+   }
+  },
+  "c_value": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva hodnoty",
+    "en": "Value colour"
+   }
+  },
+  "c_label": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva popisků",
+    "en": "Label colour"
+   }
+  }
+ },
+ "let": {
+  "lc": "ink(c_label, ink)",
+  "n": "max(1, v1_has + v2_has + v3_has + v4_has + v5_has)",
+  "rh": "min(floor(h / n), 76)",
+  "off": "floor((h - rh * n) / 2)",
+  "stacked": "rh >= 30 && w < 240",
+  "ff": "fs(clamp(stacked ? rh * 0.36 : rh * 0.55, 10, 24))",
+  "th2": "cap(ff) + 3",
+  "unitw": "w >= 130",
+  "lw": "!stacked && show_label && w >= 120 && rh >= 10 ? floor(w * 0.32) : 0",
+  "vw": "!stacked && show_value && w >= 64 && rh >= 10 ? clamp(max(tw(cat(v1_t, ' ', v1_u), ff), tw(cat(v2_t, ' ', v2_u), ff), tw(cat(v3_t, ' ', v3_u), ff), tw(cat(v4_t, ' ', v4_u), ff), tw(cat(v5_t, ' ', v5_u), ff)) + p + 1, 20, floor(w * 0.34)) : 0",
+  "barw": "w - lw - vw",
+  "bh": "stacked ? clamp(rh - th2 - 5, 7, 22) : clamp(round(rh * 0.56), 2, 34)",
+  "ins": "bh >= 12 ? 3 : 2"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "v1_has",
+   "children": [
+    {
+     "t": "let",
+     "vars": {
+      "y": "(0) * rh + off",
+      "nm": "l1 != '' ? l1 : v1_n",
+      "sk": "tone == 'off' ? 'none' : status(v1, warn, bad, tone)",
+      "fk": "pct(v1, min, max)",
+      "col": "ink(c_main, tone == 'off' ? (pal == 'color' ? info : fg) : tone(sk))",
+      "val": "cat(v1_t, v1_ok && v1_u != '' && unitw ? ' ' : '', v1_ok && unitw ? v1_u : '')"
+     },
+     "children": [
+      {
+       "t": "if",
+       "cond": "stacked",
+       "children": [
+        {
+         "t": "text",
+         "text": "show_label ? nm : ''",
+         "x": 0,
+         "y": "y + th2 / 2 + 1",
+         "size": "ff",
+         "color": "lc",
+         "maxw": "w - (show_value ? tw(val, ff) + p : 0)"
+        },
+        {
+         "t": "if",
+         "cond": "show_value",
+         "children": [
+          {
+           "t": "text",
+           "text": "val",
+           "x": "w",
+           "y": "y + th2 / 2 + 1",
+           "size": "ff",
+           "color": "ink(c_value, tonet(sk))",
+           "maxw": "w * 0.6",
+           "anchor": "'end'"
+          }
+         ]
+        },
+        {
+         "t": "box",
+         "x": 0,
+         "y": "y + th2 + 2",
+         "w": "w",
+         "h": "bh",
+         "stroke": "fg",
+         "sw": 1
+        },
+        {
+         "t": "if",
+         "cond": "v1_ok && fk > 0",
+         "children": [
+          {
+           "t": "box",
+           "x": 2,
+           "y": "y + th2 + 4",
+           "w": "max(1, round((w - 4) * fk))",
+           "h": "bh - 4",
+           "fill": "col"
+          }
+         ]
+        }
+       ],
+       "else": [
+        {
+         "t": "if",
+         "cond": "lw > 0",
+         "children": [
+          {
+           "t": "text",
+           "text": "nm",
+           "x": 0,
+           "y": "y + rh / 2",
+           "size": "ff",
+           "color": "lc",
+           "maxw": "lw - p"
+          }
+         ]
+        },
+        {
+         "t": "if",
+         "cond": "bh >= 5",
+         "children": [
+          {
+           "t": "box",
+           "x": "lw",
+           "y": "y + floor((rh - bh) / 2)",
+           "w": "barw",
+           "h": "bh",
+           "stroke": "fg",
+           "sw": 1
+          },
+          {
+           "t": "if",
+           "cond": "v1_ok && fk > 0",
+           "children": [
+            {
+             "t": "box",
+             "x": "lw + ins",
+             "y": "y + floor((rh - bh) / 2) + ins",
+             "w": "max(1, round((barw - ins * 2) * fk))",
+             "h": "bh - ins * 2",
+             "fill": "col"
+            }
+           ]
+          }
+         ],
+         "else": [
+          {
+           "t": "if",
+           "cond": "v1_ok && fk > 0",
+           "children": [
+            {
+             "t": "box",
+             "x": "lw",
+             "y": "y + floor((rh - bh) / 2)",
+             "w": "max(1, round(barw * fk))",
+             "h": "bh",
+             "fill": "col"
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "if",
+         "cond": "vw > 0",
+         "children": [
+          {
+           "t": "text",
+           "text": "val",
+           "x": "w",
+           "y": "y + rh / 2",
+           "size": "ff",
+           "color": "ink(c_value, tonet(sk))",
+           "maxw": "vw",
+           "anchor": "'end'"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "v2_has",
+   "children": [
+    {
+     "t": "let",
+     "vars": {
+      "y": "(1) * rh + off",
+      "nm": "l2 != '' ? l2 : v2_n",
+      "sk": "tone == 'off' ? 'none' : status(v2, warn, bad, tone)",
+      "fk": "pct(v2, min, max)",
+      "col": "ink(c_main, tone == 'off' ? (pal == 'color' ? info : fg) : tone(sk))",
+      "val": "cat(v2_t, v2_ok && v2_u != '' && unitw ? ' ' : '', v2_ok && unitw ? v2_u : '')"
+     },
+     "children": [
+      {
+       "t": "if",
+       "cond": "stacked",
+       "children": [
+        {
+         "t": "text",
+         "text": "show_label ? nm : ''",
+         "x": 0,
+         "y": "y + th2 / 2 + 1",
+         "size": "ff",
+         "color": "lc",
+         "maxw": "w - (show_value ? tw(val, ff) + p : 0)"
+        },
+        {
+         "t": "if",
+         "cond": "show_value",
+         "children": [
+          {
+           "t": "text",
+           "text": "val",
+           "x": "w",
+           "y": "y + th2 / 2 + 1",
+           "size": "ff",
+           "color": "ink(c_value, tonet(sk))",
+           "maxw": "w * 0.6",
+           "anchor": "'end'"
+          }
+         ]
+        },
+        {
+         "t": "box",
+         "x": 0,
+         "y": "y + th2 + 2",
+         "w": "w",
+         "h": "bh",
+         "stroke": "fg",
+         "sw": 1
+        },
+        {
+         "t": "if",
+         "cond": "v2_ok && fk > 0",
+         "children": [
+          {
+           "t": "box",
+           "x": 2,
+           "y": "y + th2 + 4",
+           "w": "max(1, round((w - 4) * fk))",
+           "h": "bh - 4",
+           "fill": "col"
+          }
+         ]
+        }
+       ],
+       "else": [
+        {
+         "t": "if",
+         "cond": "lw > 0",
+         "children": [
+          {
+           "t": "text",
+           "text": "nm",
+           "x": 0,
+           "y": "y + rh / 2",
+           "size": "ff",
+           "color": "lc",
+           "maxw": "lw - p"
+          }
+         ]
+        },
+        {
+         "t": "if",
+         "cond": "bh >= 5",
+         "children": [
+          {
+           "t": "box",
+           "x": "lw",
+           "y": "y + floor((rh - bh) / 2)",
+           "w": "barw",
+           "h": "bh",
+           "stroke": "fg",
+           "sw": 1
+          },
+          {
+           "t": "if",
+           "cond": "v2_ok && fk > 0",
+           "children": [
+            {
+             "t": "box",
+             "x": "lw + ins",
+             "y": "y + floor((rh - bh) / 2) + ins",
+             "w": "max(1, round((barw - ins * 2) * fk))",
+             "h": "bh - ins * 2",
+             "fill": "col"
+            }
+           ]
+          }
+         ],
+         "else": [
+          {
+           "t": "if",
+           "cond": "v2_ok && fk > 0",
+           "children": [
+            {
+             "t": "box",
+             "x": "lw",
+             "y": "y + floor((rh - bh) / 2)",
+             "w": "max(1, round(barw * fk))",
+             "h": "bh",
+             "fill": "col"
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "if",
+         "cond": "vw > 0",
+         "children": [
+          {
+           "t": "text",
+           "text": "val",
+           "x": "w",
+           "y": "y + rh / 2",
+           "size": "ff",
+           "color": "ink(c_value, tonet(sk))",
+           "maxw": "vw",
+           "anchor": "'end'"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "v3_has",
+   "children": [
+    {
+     "t": "let",
+     "vars": {
+      "y": "(1 + v2_has) * rh + off",
+      "nm": "l3 != '' ? l3 : v3_n",
+      "sk": "tone == 'off' ? 'none' : status(v3, warn, bad, tone)",
+      "fk": "pct(v3, min, max)",
+      "col": "ink(c_main, tone == 'off' ? (pal == 'color' ? info : fg) : tone(sk))",
+      "val": "cat(v3_t, v3_ok && v3_u != '' && unitw ? ' ' : '', v3_ok && unitw ? v3_u : '')"
+     },
+     "children": [
+      {
+       "t": "if",
+       "cond": "stacked",
+       "children": [
+        {
+         "t": "text",
+         "text": "show_label ? nm : ''",
+         "x": 0,
+         "y": "y + th2 / 2 + 1",
+         "size": "ff",
+         "color": "lc",
+         "maxw": "w - (show_value ? tw(val, ff) + p : 0)"
+        },
+        {
+         "t": "if",
+         "cond": "show_value",
+         "children": [
+          {
+           "t": "text",
+           "text": "val",
+           "x": "w",
+           "y": "y + th2 / 2 + 1",
+           "size": "ff",
+           "color": "ink(c_value, tonet(sk))",
+           "maxw": "w * 0.6",
+           "anchor": "'end'"
+          }
+         ]
+        },
+        {
+         "t": "box",
+         "x": 0,
+         "y": "y + th2 + 2",
+         "w": "w",
+         "h": "bh",
+         "stroke": "fg",
+         "sw": 1
+        },
+        {
+         "t": "if",
+         "cond": "v3_ok && fk > 0",
+         "children": [
+          {
+           "t": "box",
+           "x": 2,
+           "y": "y + th2 + 4",
+           "w": "max(1, round((w - 4) * fk))",
+           "h": "bh - 4",
+           "fill": "col"
+          }
+         ]
+        }
+       ],
+       "else": [
+        {
+         "t": "if",
+         "cond": "lw > 0",
+         "children": [
+          {
+           "t": "text",
+           "text": "nm",
+           "x": 0,
+           "y": "y + rh / 2",
+           "size": "ff",
+           "color": "lc",
+           "maxw": "lw - p"
+          }
+         ]
+        },
+        {
+         "t": "if",
+         "cond": "bh >= 5",
+         "children": [
+          {
+           "t": "box",
+           "x": "lw",
+           "y": "y + floor((rh - bh) / 2)",
+           "w": "barw",
+           "h": "bh",
+           "stroke": "fg",
+           "sw": 1
+          },
+          {
+           "t": "if",
+           "cond": "v3_ok && fk > 0",
+           "children": [
+            {
+             "t": "box",
+             "x": "lw + ins",
+             "y": "y + floor((rh - bh) / 2) + ins",
+             "w": "max(1, round((barw - ins * 2) * fk))",
+             "h": "bh - ins * 2",
+             "fill": "col"
+            }
+           ]
+          }
+         ],
+         "else": [
+          {
+           "t": "if",
+           "cond": "v3_ok && fk > 0",
+           "children": [
+            {
+             "t": "box",
+             "x": "lw",
+             "y": "y + floor((rh - bh) / 2)",
+             "w": "max(1, round(barw * fk))",
+             "h": "bh",
+             "fill": "col"
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "if",
+         "cond": "vw > 0",
+         "children": [
+          {
+           "t": "text",
+           "text": "val",
+           "x": "w",
+           "y": "y + rh / 2",
+           "size": "ff",
+           "color": "ink(c_value, tonet(sk))",
+           "maxw": "vw",
+           "anchor": "'end'"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "v4_has",
+   "children": [
+    {
+     "t": "let",
+     "vars": {
+      "y": "(1 + v2_has + v3_has) * rh + off",
+      "nm": "l4 != '' ? l4 : v4_n",
+      "sk": "tone == 'off' ? 'none' : status(v4, warn, bad, tone)",
+      "fk": "pct(v4, min, max)",
+      "col": "ink(c_main, tone == 'off' ? (pal == 'color' ? info : fg) : tone(sk))",
+      "val": "cat(v4_t, v4_ok && v4_u != '' && unitw ? ' ' : '', v4_ok && unitw ? v4_u : '')"
+     },
+     "children": [
+      {
+       "t": "if",
+       "cond": "stacked",
+       "children": [
+        {
+         "t": "text",
+         "text": "show_label ? nm : ''",
+         "x": 0,
+         "y": "y + th2 / 2 + 1",
+         "size": "ff",
+         "color": "lc",
+         "maxw": "w - (show_value ? tw(val, ff) + p : 0)"
+        },
+        {
+         "t": "if",
+         "cond": "show_value",
+         "children": [
+          {
+           "t": "text",
+           "text": "val",
+           "x": "w",
+           "y": "y + th2 / 2 + 1",
+           "size": "ff",
+           "color": "ink(c_value, tonet(sk))",
+           "maxw": "w * 0.6",
+           "anchor": "'end'"
+          }
+         ]
+        },
+        {
+         "t": "box",
+         "x": 0,
+         "y": "y + th2 + 2",
+         "w": "w",
+         "h": "bh",
+         "stroke": "fg",
+         "sw": 1
+        },
+        {
+         "t": "if",
+         "cond": "v4_ok && fk > 0",
+         "children": [
+          {
+           "t": "box",
+           "x": 2,
+           "y": "y + th2 + 4",
+           "w": "max(1, round((w - 4) * fk))",
+           "h": "bh - 4",
+           "fill": "col"
+          }
+         ]
+        }
+       ],
+       "else": [
+        {
+         "t": "if",
+         "cond": "lw > 0",
+         "children": [
+          {
+           "t": "text",
+           "text": "nm",
+           "x": 0,
+           "y": "y + rh / 2",
+           "size": "ff",
+           "color": "lc",
+           "maxw": "lw - p"
+          }
+         ]
+        },
+        {
+         "t": "if",
+         "cond": "bh >= 5",
+         "children": [
+          {
+           "t": "box",
+           "x": "lw",
+           "y": "y + floor((rh - bh) / 2)",
+           "w": "barw",
+           "h": "bh",
+           "stroke": "fg",
+           "sw": 1
+          },
+          {
+           "t": "if",
+           "cond": "v4_ok && fk > 0",
+           "children": [
+            {
+             "t": "box",
+             "x": "lw + ins",
+             "y": "y + floor((rh - bh) / 2) + ins",
+             "w": "max(1, round((barw - ins * 2) * fk))",
+             "h": "bh - ins * 2",
+             "fill": "col"
+            }
+           ]
+          }
+         ],
+         "else": [
+          {
+           "t": "if",
+           "cond": "v4_ok && fk > 0",
+           "children": [
+            {
+             "t": "box",
+             "x": "lw",
+             "y": "y + floor((rh - bh) / 2)",
+             "w": "max(1, round(barw * fk))",
+             "h": "bh",
+             "fill": "col"
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "if",
+         "cond": "vw > 0",
+         "children": [
+          {
+           "t": "text",
+           "text": "val",
+           "x": "w",
+           "y": "y + rh / 2",
+           "size": "ff",
+           "color": "ink(c_value, tonet(sk))",
+           "maxw": "vw",
+           "anchor": "'end'"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "v5_has",
+   "children": [
+    {
+     "t": "let",
+     "vars": {
+      "y": "(1 + v2_has + v3_has + v4_has) * rh + off",
+      "nm": "l5 != '' ? l5 : v5_n",
+      "sk": "tone == 'off' ? 'none' : status(v5, warn, bad, tone)",
+      "fk": "pct(v5, min, max)",
+      "col": "ink(c_main, tone == 'off' ? (pal == 'color' ? info : fg) : tone(sk))",
+      "val": "cat(v5_t, v5_ok && v5_u != '' && unitw ? ' ' : '', v5_ok && unitw ? v5_u : '')"
+     },
+     "children": [
+      {
+       "t": "if",
+       "cond": "stacked",
+       "children": [
+        {
+         "t": "text",
+         "text": "show_label ? nm : ''",
+         "x": 0,
+         "y": "y + th2 / 2 + 1",
+         "size": "ff",
+         "color": "lc",
+         "maxw": "w - (show_value ? tw(val, ff) + p : 0)"
+        },
+        {
+         "t": "if",
+         "cond": "show_value",
+         "children": [
+          {
+           "t": "text",
+           "text": "val",
+           "x": "w",
+           "y": "y + th2 / 2 + 1",
+           "size": "ff",
+           "color": "ink(c_value, tonet(sk))",
+           "maxw": "w * 0.6",
+           "anchor": "'end'"
+          }
+         ]
+        },
+        {
+         "t": "box",
+         "x": 0,
+         "y": "y + th2 + 2",
+         "w": "w",
+         "h": "bh",
+         "stroke": "fg",
+         "sw": 1
+        },
+        {
+         "t": "if",
+         "cond": "v5_ok && fk > 0",
+         "children": [
+          {
+           "t": "box",
+           "x": 2,
+           "y": "y + th2 + 4",
+           "w": "max(1, round((w - 4) * fk))",
+           "h": "bh - 4",
+           "fill": "col"
+          }
+         ]
+        }
+       ],
+       "else": [
+        {
+         "t": "if",
+         "cond": "lw > 0",
+         "children": [
+          {
+           "t": "text",
+           "text": "nm",
+           "x": 0,
+           "y": "y + rh / 2",
+           "size": "ff",
+           "color": "lc",
+           "maxw": "lw - p"
+          }
+         ]
+        },
+        {
+         "t": "if",
+         "cond": "bh >= 5",
+         "children": [
+          {
+           "t": "box",
+           "x": "lw",
+           "y": "y + floor((rh - bh) / 2)",
+           "w": "barw",
+           "h": "bh",
+           "stroke": "fg",
+           "sw": 1
+          },
+          {
+           "t": "if",
+           "cond": "v5_ok && fk > 0",
+           "children": [
+            {
+             "t": "box",
+             "x": "lw + ins",
+             "y": "y + floor((rh - bh) / 2) + ins",
+             "w": "max(1, round((barw - ins * 2) * fk))",
+             "h": "bh - ins * 2",
+             "fill": "col"
+            }
+           ]
+          }
+         ],
+         "else": [
+          {
+           "t": "if",
+           "cond": "v5_ok && fk > 0",
+           "children": [
+            {
+             "t": "box",
+             "x": "lw",
+             "y": "y + floor((rh - bh) / 2)",
+             "w": "max(1, round(barw * fk))",
+             "h": "bh",
+             "fill": "col"
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "if",
+         "cond": "vw > 0",
+         "children": [
+          {
+           "t": "text",
+           "text": "val",
+           "x": "w",
+           "y": "y + rh / 2",
+           "size": "ff",
+           "color": "ink(c_value, tonet(sk))",
+           "maxw": "vw",
+           "anchor": "'end'"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "colors": [
+  "c_main",
+  "c_value",
+  "c_label",
+  "c_ok",
+  "c_warn",
+  "c_bad",
+  "c_bg"
+ ]
+}

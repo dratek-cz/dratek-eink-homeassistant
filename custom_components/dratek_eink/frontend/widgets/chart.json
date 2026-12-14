@@ -1,0 +1,327 @@
+{
+ "id": "chart",
+ "group": "charts",
+ "icon": "chart-line",
+ "title": {
+  "cs": "Graf z historie",
+  "en": "History chart"
+ },
+ "desc": {
+  "cs": "Průběh hodnoty za 24 hodin nebo 7 dní: čára, plocha nebo sloupce. Data bere z historie Home Assistantu.",
+  "en": "Value over 24 hours or 7 days: line, area or bars, from Home Assistant history."
+ },
+ "min": [
+  96,
+  56
+ ],
+ "rec": [
+  200,
+  96
+ ],
+ "slots": {
+  "series": {
+   "type": "series",
+   "label": {
+    "cs": "Entita pro graf",
+    "en": "Entity to chart"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "climate",
+    "number"
+   ],
+   "sample": [
+    18.2,
+    17.6,
+    17.1,
+    16.8,
+    16.5,
+    16.9,
+    18.4,
+    20.3,
+    22.1,
+    23.6,
+    24.8,
+    25.4,
+    25.9,
+    26.1,
+    25.7,
+    24.9,
+    23.4,
+    21.8,
+    20.6,
+    19.8,
+    19.1,
+    18.7,
+    18.3,
+    18.0
+   ],
+   "unit": "°C",
+   "name": "Venku"
+  }
+ },
+ "props": {
+  "label": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Popisek (prázdné = název entity)",
+    "en": "Label (empty = entity name)"
+   }
+  },
+  "kind": {
+   "type": "select",
+   "default": "line",
+   "section": "look",
+   "label": {
+    "cs": "Druh grafu",
+    "en": "Chart type"
+   },
+   "options": [
+    [
+     "line",
+     {
+      "cs": "Čára",
+      "en": "Line"
+     }
+    ],
+    [
+     "area",
+     {
+      "cs": "Plocha",
+      "en": "Area"
+     }
+    ],
+    [
+     "bars",
+     {
+      "cs": "Sloupce",
+      "en": "Bars"
+     }
+    ]
+   ]
+  },
+  "range": {
+   "type": "select",
+   "default": "24",
+   "section": "data",
+   "label": {
+    "cs": "Období",
+    "en": "Period"
+   },
+   "options": [
+    [
+     "24",
+     {
+      "cs": "24 hodin",
+      "en": "24 hours"
+     }
+    ],
+    [
+     "168",
+     {
+      "cs": "7 dní (denní maxima)",
+      "en": "7 days (daily peaks)"
+     }
+    ]
+   ]
+  },
+  "points": {
+   "type": "int",
+   "default": 24,
+   "section": "advanced",
+   "label": {
+    "cs": "Počet bodů",
+    "en": "Points"
+   },
+   "min": 6,
+   "max": 48
+  },
+  "show_range": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit min a max",
+    "en": "Show min and max"
+   }
+  }
+ },
+ "history": {
+  "slot": "series",
+  "hours_from": "range",
+  "points_from": "points"
+ },
+ "let": {
+  "lab": "label != '' ? label : series_n",
+  "n": "len(series)",
+  "lo": "amin(series)",
+  "hi": "amax(series)",
+  "lv": "last(series)",
+  "hh": "szi <= 0 ? 0 : clamp(round(h * 0.22), 14, 64)",
+  "gap": "hh > 0 ? p : 0",
+  "fh": "show_range && szi >= 2 && series_ok && h >= 72 ? cap(fs(clamp(h * 0.12, 10, 36))) + p : 0",
+  "ff": "fs(clamp(h * 0.12, 10, 36))",
+  "py": "hh + gap",
+  "ph": "h - py - fh",
+  "lo2": "kind == 'bars' ? min(0, lo) : lo",
+  "span": "max(hi - lo2, 0.0001)",
+  "pts": "spark(series, 2, py + 3, w - 4, ph - 6, lo2, hi)",
+  "lc": "pal == 'color' ? info : hot",
+  "sw": "min(w, h) >= 100 ? 3 : 2",
+  "bwid": "(w - 2) / max(n, 1)",
+  "unit": "series_u != '' ? cat(' ', series_u) : ''"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "hh > 0",
+   "children": [
+    {
+     "t": "text",
+     "text": "lab",
+     "x": 0,
+     "y": "hh / 2",
+     "size": "fs(hh * 0.62)",
+     "maxw": "w * 0.6",
+     "color": "ink"
+    },
+    {
+     "t": "if",
+     "cond": "series_ok",
+     "children": [
+      {
+       "t": "text",
+       "text": "cat(series_t, unit)",
+       "x": "w",
+       "y": "hh / 2",
+       "size": "fs(hh * 0.7)",
+       "anchor": "'end'",
+       "maxw": "w * 0.4",
+       "color": "fg"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "rect",
+   "x": 0,
+   "y": "py + ph - 1",
+   "w": "w",
+   "h": 1,
+   "shade": "'mid'",
+   "color": "fg",
+   "paper": "none"
+  },
+  {
+   "t": "if",
+   "cond": "series_ok && kind == 'area'",
+   "children": [
+    {
+     "t": "poly",
+     "pts": "concat(pts, [w - 2, py + ph - 1, 2, py + ph - 1])",
+     "close": true,
+     "fill": "shade('light', lc)"
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "series_ok && kind != 'bars'",
+   "children": [
+    {
+     "t": "poly",
+     "pts": "pts",
+     "stroke": "lc",
+     "sw": "sw"
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "series_ok && kind == 'bars'",
+   "children": [
+    {
+     "t": "for",
+     "in": "series",
+     "children": [
+      {
+       "t": "rect",
+       "x": "1 + i * bwid + 1",
+       "y": "py + ph - 1 - max(2, (item - lo2) / span * (ph - 4))",
+       "w": "max(1, bwid - 2)",
+       "h": "max(2, (item - lo2) / span * (ph - 4))",
+       "fill": "i == n - 1 ? lc : fg"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "series_ok && kind != 'bars'",
+   "children": [
+    {
+     "t": "circle",
+     "cx": "at(pts, len(pts) - 2)",
+     "cy": "at(pts, len(pts) - 1)",
+     "r": "sw + 1",
+     "fill": "lc"
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "fh > 0",
+   "children": [
+    {
+     "t": "text",
+     "text": "cat(nf(lo, 1), unit)",
+     "x": 0,
+     "y": "h - fh + p",
+     "size": "ff",
+     "v": "'top'",
+     "maxw": "w * 0.45",
+     "color": "ink",
+     "bold": false
+    },
+    {
+     "t": "text",
+     "text": "cat(nf(hi, 1), unit)",
+     "x": "w",
+     "y": "h - fh + p",
+     "size": "ff",
+     "v": "'top'",
+     "anchor": "'end'",
+     "maxw": "w * 0.45",
+     "color": "ink",
+     "bold": false
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "!series_ok",
+   "children": [
+    {
+     "t": "text",
+     "text": "'–'",
+     "x": "w / 2",
+     "y": "py + ph / 2",
+     "size": "fs(ph * 0.4)",
+     "anchor": "'middle'",
+     "color": "ink"
+    }
+   ]
+  }
+ ],
+ "cat": "charts",
+ "kw": {
+  "cs": "graf historie trend čára sloupce průběh",
+  "en": "chart history trend line bars"
+ },
+ "feat": 6
+}

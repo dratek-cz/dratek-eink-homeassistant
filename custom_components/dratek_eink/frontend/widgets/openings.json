@@ -1,0 +1,269 @@
+{
+ "id": "openings",
+ "group": "home",
+ "icon": "door-open",
+ "title": {
+  "cs": "Dveře a okna",
+  "en": "Doors and windows"
+ },
+ "desc": {
+  "cs": "Přehled otevřených dveří a oken: ikona, název a stav. Otevřené jsou zvýrazněné.",
+  "en": "Overview of doors and windows: icon, name and state. Open ones are highlighted."
+ },
+ "min": [
+  120,
+  48
+ ],
+ "rec": [
+  200,
+  100
+ ],
+ "slots": {
+  "d1": {
+   "type": "bool",
+   "label": {
+    "cs": "Dveře/okno 1",
+    "en": "Door/window 1"
+   },
+   "domains": [
+    "binary_sensor",
+    "cover"
+   ],
+   "sample": "off",
+   "unit": "",
+   "name": "Vchodové dveře"
+  },
+  "d2": {
+   "type": "bool",
+   "label": {
+    "cs": "Dveře/okno 2",
+    "en": "Door/window 2"
+   },
+   "domains": [
+    "binary_sensor",
+    "cover"
+   ],
+   "sample": "on",
+   "unit": "",
+   "name": "Okno v ložnici"
+  },
+  "d3": {
+   "type": "bool",
+   "label": {
+    "cs": "Dveře/okno 3",
+    "en": "Door/window 3"
+   },
+   "domains": [
+    "binary_sensor",
+    "cover"
+   ],
+   "sample": "off",
+   "unit": "",
+   "name": "Garáž"
+  },
+  "d4": {
+   "type": "bool",
+   "label": {
+    "cs": "Dveře/okno 4",
+    "en": "Door/window 4"
+   },
+   "domains": [
+    "binary_sensor",
+    "cover"
+   ],
+   "sample": "off",
+   "unit": "",
+   "name": "Terasa"
+  }
+ },
+ "props": {
+  "rows": {
+   "type": "int",
+   "default": 4,
+   "section": "layout",
+   "label": {
+    "cs": "Počet řádků",
+    "en": "Rows"
+   },
+   "min": 1,
+   "max": 4
+  },
+  "k1": {
+   "type": "select",
+   "default": "door",
+   "section": "data",
+   "label": {
+    "cs": "Typ 1",
+    "en": "Type 1"
+   },
+   "options": [
+    [
+     "door",
+     {
+      "cs": "Dveře",
+      "en": "Door"
+     }
+    ],
+    [
+     "window",
+     {
+      "cs": "Okno",
+      "en": "Window"
+     }
+    ]
+   ]
+  },
+  "k2": {
+   "type": "select",
+   "default": "window",
+   "section": "data",
+   "label": {
+    "cs": "Typ 2",
+    "en": "Type 2"
+   },
+   "options": [
+    [
+     "door",
+     {
+      "cs": "Dveře",
+      "en": "Door"
+     }
+    ],
+    [
+     "window",
+     {
+      "cs": "Okno",
+      "en": "Window"
+     }
+    ]
+   ]
+  },
+  "k3": {
+   "type": "select",
+   "default": "door",
+   "section": "data",
+   "label": {
+    "cs": "Typ 3",
+    "en": "Type 3"
+   },
+   "options": [
+    [
+     "door",
+     {
+      "cs": "Dveře",
+      "en": "Door"
+     }
+    ],
+    [
+     "window",
+     {
+      "cs": "Okno",
+      "en": "Window"
+     }
+    ]
+   ]
+  },
+  "k4": {
+   "type": "select",
+   "default": "door",
+   "section": "data",
+   "label": {
+    "cs": "Typ 4",
+    "en": "Type 4"
+   },
+   "options": [
+    [
+     "door",
+     {
+      "cs": "Dveře",
+      "en": "Door"
+     }
+    ],
+    [
+     "window",
+     {
+      "cs": "Okno",
+      "en": "Window"
+     }
+    ]
+   ]
+  }
+ },
+ "let": {
+  "n": "min(rows, max(1, floor(h / 20)))",
+  "rh": "h / n",
+  "rf": "fs(clamp(rh * 0.46, 10, 64))",
+  "isz": "clamp(round(rh * 0.7 / 4) * 4, 12, 112)",
+  "showst": "w >= 190",
+  "nw": "w - isz - p * 2 - (showst ? tw(lang == 'en' ? 'Closed' : 'Zavřeno', rf) + p : 0)",
+  "nsz": "min(fit(d1_n, nw, rf), fit(d2_n, nw, rf), fit(d3_n, nw, rf), fit(d4_n, nw, rf))",
+  "names": "[d1_n, d2_n, d3_n, d4_n]",
+  "opens": "[d1, d2, d3, d4]",
+  "oks": "[d1_ok, d2_ok, d3_ok, d4_ok]",
+  "kinds": "[k1, k2, k3, k4]"
+ },
+ "draw": [
+  {
+   "t": "for",
+   "n": "n",
+   "children": [
+    {
+     "t": "if",
+     "cond": "at(oks, i)",
+     "children": [
+      {
+       "t": "let",
+       "vars": {
+        "op": "at(opens, i)",
+        "win": "at(kinds, i) == 'window'",
+        "ico": "win ? (op ? 'window-open-variant' : 'window-closed-variant') : (op ? 'door-open' : 'door-closed')"
+       },
+       "children": [
+        {
+         "t": "icon",
+         "name": "ico",
+         "x": 0,
+         "y": "i * rh + (rh - isz) / 2",
+         "size": "isz",
+         "color": "op ? tone('bad') : ink"
+        },
+        {
+         "t": "text",
+         "text": "at(names, i)",
+         "x": "isz + p",
+         "y": "i * rh + rh / 2",
+         "size": "nsz",
+         "maxw": "nw",
+         "color": "op ? tonet('bad') : fg"
+        },
+        {
+         "t": "if",
+         "cond": "showst",
+         "children": [
+          {
+           "t": "text",
+           "text": "op ? (lang == 'en' ? 'Open' : 'Otevřeno') : (lang == 'en' ? 'Closed' : 'Zavřeno')",
+           "x": "w",
+           "y": "i * rh + rh / 2",
+           "size": "rf",
+           "anchor": "'end'",
+           "maxw": "w * 0.4",
+           "color": "op ? tonet('bad') : ink",
+           "bold": "op"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "cat": "home",
+ "kw": {
+  "cs": "dveře okna otevřeno zavřeno",
+  "en": "doors windows open closed"
+ },
+ "feat": 0
+}

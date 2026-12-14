@@ -1,0 +1,227 @@
+{
+ "id": "device_state",
+ "group": "home",
+ "icon": "toggle-switch-outline",
+ "title": {
+  "cs": "Stav zařízení",
+  "en": "Device state"
+ },
+ "desc": {
+  "cs": "Zapnuto/vypnuto, zamčeno, otevřeno, pohyb: ikona, stav a doba od změny.",
+  "en": "On/off, locked, open, motion: icon, state and time since change."
+ },
+ "min": [
+  56,
+  32
+ ],
+ "rec": [
+  148,
+  56
+ ],
+ "slots": {
+  "state": {
+   "type": "bool",
+   "label": {
+    "cs": "Zařízení",
+    "en": "Device"
+   },
+   "domains": [
+    "light",
+    "switch",
+    "binary_sensor",
+    "lock",
+    "cover",
+    "input_boolean",
+    "fan"
+   ],
+   "sample": "on",
+   "unit": "",
+   "name": "Lampa",
+   "age": 720
+  }
+ },
+ "props": {
+  "label": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Popisek (prázdné = název entity)",
+    "en": "Label (empty = entity name)"
+   }
+  },
+  "icon": {
+   "type": "icon",
+   "default": "lightbulb-on-outline",
+   "section": "look",
+   "label": {
+    "cs": "Ikona (zapnuto)",
+    "en": "Icon (on)"
+   }
+  },
+  "icon_off": {
+   "type": "icon",
+   "default": "lightbulb-outline",
+   "section": "look",
+   "label": {
+    "cs": "Ikona (vypnuto)",
+    "en": "Icon (off)"
+   }
+  },
+  "on_text": {
+   "type": "text",
+   "default": "Zapnuto",
+   "section": "data",
+   "label": {
+    "cs": "Text při zapnutí",
+    "en": "Text when on"
+   }
+  },
+  "off_text": {
+   "type": "text",
+   "default": "Vypnuto",
+   "section": "data",
+   "label": {
+    "cs": "Text při vypnutí",
+    "en": "Text when off"
+   }
+  },
+  "on_tone": {
+   "type": "select",
+   "default": "none",
+   "section": "data",
+   "label": {
+    "cs": "Barva při zapnutí",
+    "en": "Colour when on"
+   },
+   "options": [
+    [
+     "none",
+     {
+      "cs": "Bez barvy",
+      "en": "None"
+     }
+    ],
+    [
+     "ok",
+     {
+      "cs": "Zelená/OK",
+      "en": "OK"
+     }
+    ],
+    [
+     "warn",
+     {
+      "cs": "Žlutá/výstraha",
+      "en": "Warning"
+     }
+    ],
+    [
+     "bad",
+     {
+      "cs": "Červená/problém",
+      "en": "Problem"
+     }
+    ]
+   ]
+  },
+  "show_label": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit popisek",
+    "en": "Show label"
+   }
+  }
+ },
+ "let": {
+  "lab": "show_label ? (label != '' ? label : state_n) : ''",
+  "on": "state_ok && state",
+  "st": "on ? on_tone : 'none'",
+  "txt": "!state_ok ? '–' : (on ? on_text : off_text)",
+  "ic": "on ? (on_tone != 'none' ? tone(on_tone) : (pal == 'color' || pal == 'bwry' ? warn : hot)) : ink",
+  "stack": "w < h * 0.85",
+  "showlab": "lab != '' && (stack ? h >= 70 : h >= 44)",
+  "lf": "fs(clamp(h * (stack ? 0.1 : 0.17), 10, 48))",
+  "sf": "fs(clamp(stack ? min(h * 0.14, w * 0.2) : h * 0.26, 12, 120))",
+  "ih": "(on ? icon : icon_off) == 'none' ? 0 : (szi <= 0 ? round(h * 0.7) : round((stack ? clamp(min(w * 0.5, h * 0.4), 16, 200) : clamp(h * 0.52, 16, 160)) / 4) * 4)",
+  "showage": "szi >= 3 && state_age != null && h >= 80",
+  "tx": "stack || ih == 0 ? 0 : ih + g",
+  "tw": "stack || ih == 0 ? w : w - ih - g",
+  "an": "stack ? 'middle' : 'start'",
+  "ax": "stack ? w / 2 : tx",
+  "blk": "(showlab ? cap(lf) + p : 0) + cap(sf) + (showage ? p * 2 + cap(lf) : 0)",
+  "all": "stack ? ih + p * 2 + blk : blk",
+  "ty": "(h - all) / 2 + (stack ? ih + p * 2 : 0)"
+ },
+ "draw": [
+  {
+   "t": "icon",
+   "name": "on ? icon : icon_off",
+   "x": "stack ? (w - ih) / 2 : 0",
+   "y": "stack ? (h - all) / 2 : (h - ih) / 2",
+   "size": "ih",
+   "color": "ic"
+  },
+  {
+   "t": "if",
+   "cond": "showlab",
+   "children": [
+    {
+     "t": "text",
+     "text": "lab",
+     "x": "ax",
+     "y": "ty",
+     "size": "lf",
+     "v": "'top'",
+     "anchor": "an",
+     "maxw": "tw",
+     "color": "ink"
+    }
+   ]
+  },
+  {
+   "t": "text",
+   "text": "txt",
+   "x": "ax",
+   "y": "showlab ? ty + cap(lf) + p : ty",
+   "size": "sf",
+   "v": "'top'",
+   "anchor": "an",
+   "maxw": "tw",
+   "color": "tonet(st)"
+  },
+  {
+   "t": "if",
+   "cond": "showage",
+   "children": [
+    {
+     "t": "text",
+     "text": "ago(state_age)",
+     "x": "ax",
+     "y": "(showlab ? ty + cap(lf) + p : ty) + cap(sf) + p * 2",
+     "size": "lf",
+     "v": "'top'",
+     "anchor": "an",
+     "maxw": "tw",
+     "color": "ink",
+     "bold": false
+    }
+   ]
+  }
+ ],
+ "cat": "home",
+ "kw": {
+  "cs": "zapnuto vypnuto světlo zásuvka zámek stav",
+  "en": "on off light switch lock state"
+ },
+ "feat": 5,
+ "colors": [
+  "c_text",
+  "c_ok",
+  "c_warn",
+  "c_bad",
+  "c_bg"
+ ]
+}

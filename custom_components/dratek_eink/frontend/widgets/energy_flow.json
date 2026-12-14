@@ -1,0 +1,194 @@
+{
+ "id": "energy_flow",
+ "group": "energy",
+ "icon": "solar-power",
+ "title": {
+  "cs": "Výkon a energie",
+  "en": "Power and energy"
+ },
+ "desc": {
+  "cs": "Okamžitý výkon (W/kW) a denní energie. Pro solár, spotřebu i přípojku.",
+  "en": "Instant power (W/kW) and daily energy. For solar, consumption or grid."
+ },
+ "min": [
+  72,
+  40
+ ],
+ "rec": [
+  148,
+  72
+ ],
+ "slots": {
+  "power": {
+   "type": "number",
+   "label": {
+    "cs": "Výkon",
+    "en": "Power"
+   },
+   "domains": [
+    "sensor"
+   ],
+   "sample": 1840,
+   "unit": "W",
+   "name": "Fotovoltaika",
+   "device_class": "power"
+  },
+  "today": {
+   "type": "any",
+   "label": {
+    "cs": "Energie dnes (volitelné)",
+    "en": "Energy today (optional)"
+   },
+   "domains": [
+    "sensor"
+   ],
+   "sample": 12.4,
+   "unit": "kWh",
+   "name": "",
+   "device_class": "energy"
+  }
+ },
+ "props": {
+  "label": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Popisek (prázdné = název entity)",
+    "en": "Label (empty = entity name)"
+   }
+  },
+  "icon": {
+   "type": "icon",
+   "default": "solar-power",
+   "section": "look",
+   "label": {
+    "cs": "Ikona",
+    "en": "Icon"
+   }
+  },
+  "show_icon": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit ikonu",
+    "en": "Show icon"
+   }
+  },
+  "mode": {
+   "type": "select",
+   "default": "produce",
+   "section": "data",
+   "label": {
+    "cs": "Význam hodnoty",
+    "en": "Meaning"
+   },
+   "options": [
+    [
+     "produce",
+     {
+      "cs": "Výroba (kladná je dobře)",
+      "en": "Production"
+     }
+    ],
+    [
+     "use",
+     {
+      "cs": "Spotřeba",
+      "en": "Consumption"
+     }
+    ],
+    [
+     "grid",
+     {
+      "cs": "Přípojka (+ odběr, − dodávka)",
+      "en": "Grid (+ import, - export)"
+     }
+    ]
+   ]
+  }
+ },
+ "let": {
+  "lab": "label != '' ? label : power_n",
+  "pw": "power_u == 'kW' ? power * 1000 : power",
+  "big": "abs(pw) >= 1000",
+  "num": "power_ok ? nf(big ? pw / 1000 : pw, big ? 2 : 0) : '–'",
+  "unit": "power_ok ? (big ? 'kW' : 'W') : ''",
+  "st": "!power_ok ? 'none' : (mode == 'produce' ? (pw > 0 ? 'ok' : 'none') : (mode == 'grid' ? (pw > 0 ? 'warn' : (pw < 0 ? 'ok' : 'none')) : 'none'))",
+  "ic": "st == 'none' ? info : tone(st)",
+  "hh": "szi <= 0 ? 0 : (szi == 1 ? (h >= 44 ? 14 : 0) : clamp(round(h * 0.22), 16, 72))",
+  "ico": "show_icon && szi >= 2 ? (hh >= 24 ? round(hh * 0.8 / 4) * 4 : 16) : 0",
+  "lx": "ico > 0 ? ico + p : 0",
+  "gap": "hh > 0 ? p : 0",
+  "sf": "fs(clamp(h * 0.14, 10, 44))",
+  "showsub": "today_ok && h >= 72 && szi >= 2",
+  "sub": "showsub ? cap(sf) + p * 2 : 0",
+  "bar": "0"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "hh > 0",
+   "children": [
+    {
+     "t": "if",
+     "cond": "ico > 0",
+     "children": [
+      {
+       "t": "icon",
+       "name": "icon",
+       "x": 0,
+       "y": "(hh - ico) / 2",
+       "size": "ico",
+       "color": "ic"
+      }
+     ]
+    },
+    {
+     "t": "text",
+     "text": "lab",
+     "x": "lx",
+     "y": "hh / 2",
+     "size": "fs(hh * 0.62)",
+     "maxw": "w - lx",
+     "color": "ink"
+    }
+   ]
+  },
+  {
+   "t": "bignum",
+   "x": 0,
+   "y": "hh + gap",
+   "w": "w",
+   "h": "h - hh - gap - bar - (bar > 0 ? p : 0) - sub",
+   "anchor": "szi <= 1 ? 'middle' : 'start'",
+   "text": "num",
+   "unit": "unit",
+   "color": "tonet(st)"
+  },
+  {
+   "t": "if",
+   "cond": "showsub",
+   "children": [
+    {
+     "t": "text",
+     "text": "cat(lang == 'en' ? 'Today ' : 'Dnes ', today_t, ' ', today_u)",
+     "x": 0,
+     "y": "h - cap(sf) - 1",
+     "size": "sf",
+     "v": "'top'",
+     "maxw": "w",
+     "color": "ink",
+     "bold": false
+    }
+   ]
+  }
+ ],
+ "cat": "energy",
+ "kw": {
+  "cs": "výkon spotřeba solár fotovoltaika kW energie",
+  "en": "power consumption solar photovoltaic kW energy"
+ },
+ "feat": 0
+}

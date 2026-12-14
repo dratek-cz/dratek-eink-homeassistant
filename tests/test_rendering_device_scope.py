@@ -43,12 +43,12 @@ class RenderingDeviceGateTests(unittest.TestCase):
         self.devices = DEVICES.read_text(encoding="utf-8")
 
     def test_the_gate_serialises_rather_than_merely_scoping(self) -> None:
-        body = _method_body(self.devices, "async _withRenderingDevice(address, run) {")
+        body = _method_body(self.devices, "async _withRenderingDevice(address, run, preview = null, variant = undefined) {")
         # A promise chain: each caller waits on the previous one's release
         # before it pushes, so no two scopes are ever open together.
         self.assertIn("this._renderingDeviceGate", body)
         self.assertIn("await previous", body)
-        self.assertIn("this._pushRenderingDevice(address)", body)
+        self.assertIn("this._pushRenderingDevice(address, preview, variant)", body)
         # The release must be unconditional, or one throwing render wedges
         # every later one.
         tail = body.split("finally")[1]
@@ -56,7 +56,7 @@ class RenderingDeviceGateTests(unittest.TestCase):
         self.assertIn("release()", tail)
 
     def test_a_failed_render_still_releases_the_gate(self) -> None:
-        body = _method_body(self.devices, "async _withRenderingDevice(address, run) {")
+        body = _method_body(self.devices, "async _withRenderingDevice(address, run, preview = null, variant = undefined) {")
         # `previous` is awaited with its rejection swallowed; without that a
         # single failure would leave every later caller waiting on a rejected
         # promise.
@@ -65,10 +65,13 @@ class RenderingDeviceGateTests(unittest.TestCase):
     def test_every_async_render_scope_goes_through_the_gate(self) -> None:
         # Bare push/pop is for the synchronous scope only. An async one using
         # it directly is the bug this module exists to prevent. panel-devices
-        # holds the definition plus the synchronous preview scope, and the
-        # gate's own push.
-        bare = re.findall(r"_pushRenderingDevice\(", self.devices)
-        self.assertLessEqual(len(bare), 3, "an async scope is pushing without the gate")
+        # holds the definition, the gate's own push and two synchronous scopes
+        # (the physical-device preview and the automation slot elements); each
+        # synchronous push must be paired with a pop in a finally block.
+        pushes = re.findall(r"_pushRenderingDevice\(", self.devices)
+        pops = re.findall(r"_popRenderingDevice\(", self.devices)
+        self.assertEqual(len(pushes), len(pops), "a push without a pop")
+        self.assertLessEqual(len(pushes), 4, "an async scope is pushing without the gate")
 
     def test_the_three_async_renders_are_the_gated_ones(self) -> None:
         for signature in (
@@ -87,7 +90,7 @@ class RenderingDeviceGateTests(unittest.TestCase):
             self.devices,
             "_renderTemplatePhysicalDevicePreview(device, templates, orientation, layout, autoFit = false) {",
         )
-        self.assertIn("this._pushRenderingDevice(address)", body)
+        self.assertIn("this._pushRenderingDevice(address, previewPalette)", body)
         self.assertIn("this._popRenderingDevice(renderingScope)", body)
 
     def test_nothing_gated_calls_another_gated_function(self) -> None:

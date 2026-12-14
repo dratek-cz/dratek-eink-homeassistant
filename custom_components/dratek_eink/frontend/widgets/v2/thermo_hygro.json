@@ -1,0 +1,379 @@
+{
+ "id": "thermo_hygro",
+ "group": "values",
+ "icon": "thermometer",
+ "title": {
+  "cs": "Teplota a vlhkost",
+  "en": "Temperature and humidity"
+ },
+ "desc": {
+  "cs": "Dvě hodnoty vedle sebe: teploměr a vlhkoměr.",
+  "en": "Two values side by side: thermometer and hygrometer."
+ },
+ "min": [
+  96,
+  40
+ ],
+ "rec": [
+  200,
+  80
+ ],
+ "slots": {
+  "temp": {
+   "type": "number",
+   "label": {
+    "cs": "Teplota",
+    "en": "Temperature"
+   },
+   "domains": [
+    "sensor"
+   ],
+   "sample": 21.5,
+   "unit": "°C",
+   "name": "Obývák",
+   "device_class": "temperature"
+  },
+  "hum": {
+   "type": "number",
+   "label": {
+    "cs": "Vlhkost",
+    "en": "Humidity"
+   },
+   "domains": [
+    "sensor"
+   ],
+   "sample": 48,
+   "unit": "%",
+   "name": "",
+   "device_class": "humidity"
+  }
+ },
+ "props": {
+  "show_label": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit popisky",
+    "en": "Show labels"
+   }
+  },
+  "ic_temp": {
+   "type": "icon",
+   "default": "thermometer",
+   "section": "look",
+   "label": {
+    "cs": "Ikona teploty",
+    "en": "Temperature icon"
+   }
+  },
+  "ic_hum": {
+   "type": "icon",
+   "default": "water-percent",
+   "section": "look",
+   "label": {
+    "cs": "Ikona vlhkosti",
+    "en": "Humidity icon"
+   }
+  }
+ },
+ "let": {
+  "tall": "shape == 'tall'"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "w < 70 && h < 56",
+   "children": [
+    {
+     "t": "bignum",
+     "x": 0,
+     "y": 0,
+     "w": "w",
+     "h": "h - 2",
+     "anchor": "'middle'",
+     "text": "temp_t",
+     "unit": "tw(temp_t, 10) + tw(temp_u, 10) + 4 <= w && temp_ok ? temp_u : ''",
+     "color": "ink"
+    }
+   ],
+   "else": [
+    {
+     "t": "if",
+     "cond": "tall",
+     "children": [
+      {
+       "t": "rows",
+       "fr": [
+        1,
+        1
+       ],
+       "gap": "g",
+       "children": [
+        [
+         {
+          "t": "let",
+          "vars": {
+           "hh": "szi <= 0 ? 0 : (szi == 1 ? (h >= 44 ? 14 : 0) : clamp(round(h * 0.26), 14, 72))",
+           "ico": "ic_temp == 'none' ? 0 : (szi >= 2 && hh >= 16 ? (hh >= 24 ? round(hh * 0.8 / 4) * 4 : 16) : 0)",
+           "lx": "ico > 0 ? ico + p : 0",
+           "gap": "hh > 0 ? p : 0"
+          },
+          "children": [
+           {
+            "t": "if",
+            "cond": "hh > 0",
+            "children": [
+             {
+              "t": "if",
+              "cond": "ico > 0",
+              "children": [
+               {
+                "t": "icon",
+                "name": "ic_temp",
+                "x": 0,
+                "y": "(hh - ico) / 2",
+                "size": "ico",
+                "color": "info"
+               }
+              ]
+             },
+             {
+              "t": "text",
+              "text": "show_label ? tx('temp', lang == 'en' ? 'Temperature' : 'Teplota') : ''",
+              "x": "lx",
+              "y": "hh / 2",
+              "size": "fs(hh * 0.62)",
+              "maxw": "w - lx",
+              "color": "ink"
+             }
+            ]
+           },
+           {
+            "t": "bignum",
+            "x": 0,
+            "y": "hh + gap",
+            "w": "w",
+            "h": "h - hh - gap",
+            "anchor": "szi <= 1 ? 'middle' : 'start'",
+            "text": "temp_t",
+            "unit": "temp_ok ? temp_u : ''",
+            "color": "ink"
+           }
+          ]
+         }
+        ],
+        [
+         {
+          "t": "let",
+          "vars": {
+           "hh": "szi <= 0 ? 0 : (szi == 1 ? (h >= 44 ? 14 : 0) : clamp(round(h * 0.26), 14, 72))",
+           "ico": "ic_hum == 'none' ? 0 : (szi >= 2 && hh >= 16 ? (hh >= 24 ? round(hh * 0.8 / 4) * 4 : 16) : 0)",
+           "lx": "ico > 0 ? ico + p : 0",
+           "gap": "hh > 0 ? p : 0"
+          },
+          "children": [
+           {
+            "t": "if",
+            "cond": "hh > 0",
+            "children": [
+             {
+              "t": "if",
+              "cond": "ico > 0",
+              "children": [
+               {
+                "t": "icon",
+                "name": "ic_hum",
+                "x": 0,
+                "y": "(hh - ico) / 2",
+                "size": "ico",
+                "color": "info"
+               }
+              ]
+             },
+             {
+              "t": "text",
+              "text": "show_label ? tx('hum', lang == 'en' ? 'Humidity' : 'Vlhkost') : ''",
+              "x": "lx",
+              "y": "hh / 2",
+              "size": "fs(hh * 0.62)",
+              "maxw": "w - lx",
+              "color": "ink"
+             }
+            ]
+           },
+           {
+            "t": "bignum",
+            "x": 0,
+            "y": "hh + gap",
+            "w": "w",
+            "h": "h - hh - gap",
+            "anchor": "szi <= 1 ? 'middle' : 'start'",
+            "text": "hum_t",
+            "unit": "hum_ok ? hum_u : ''",
+            "color": "ink"
+           }
+          ]
+         }
+        ]
+       ]
+      }
+     ],
+     "else": [
+      {
+       "t": "cols",
+       "fr": [
+        1,
+        1
+       ],
+       "gap": "g",
+       "children": [
+        [
+         {
+          "t": "let",
+          "vars": {
+           "hh": "szi <= 0 ? 0 : (szi == 1 ? (h >= 44 ? 14 : 0) : clamp(round(h * 0.26), 14, 72))",
+           "ico": "ic_temp == 'none' ? 0 : (szi >= 2 && hh >= 16 ? (hh >= 24 ? round(hh * 0.8 / 4) * 4 : 16) : 0)",
+           "lx": "ico > 0 ? ico + p : 0",
+           "gap": "hh > 0 ? p : 0"
+          },
+          "children": [
+           {
+            "t": "if",
+            "cond": "hh > 0",
+            "children": [
+             {
+              "t": "if",
+              "cond": "ico > 0",
+              "children": [
+               {
+                "t": "icon",
+                "name": "ic_temp",
+                "x": 0,
+                "y": "(hh - ico) / 2",
+                "size": "ico",
+                "color": "info"
+               }
+              ]
+             },
+             {
+              "t": "text",
+              "text": "show_label ? tx('temp', lang == 'en' ? 'Temperature' : 'Teplota') : ''",
+              "x": "lx",
+              "y": "hh / 2",
+              "size": "fs(hh * 0.62)",
+              "maxw": "w - lx",
+              "color": "ink"
+             }
+            ]
+           },
+           {
+            "t": "bignum",
+            "x": 0,
+            "y": "hh + gap",
+            "w": "w",
+            "h": "h - hh - gap",
+            "anchor": "szi <= 1 ? 'middle' : 'start'",
+            "text": "temp_t",
+            "unit": "temp_ok ? temp_u : ''",
+            "color": "ink"
+           }
+          ]
+         }
+        ],
+        [
+         {
+          "t": "let",
+          "vars": {
+           "hh": "szi <= 0 ? 0 : (szi == 1 ? (h >= 44 ? 14 : 0) : clamp(round(h * 0.26), 14, 72))",
+           "ico": "ic_hum == 'none' ? 0 : (szi >= 2 && hh >= 16 ? (hh >= 24 ? round(hh * 0.8 / 4) * 4 : 16) : 0)",
+           "lx": "ico > 0 ? ico + p : 0",
+           "gap": "hh > 0 ? p : 0"
+          },
+          "children": [
+           {
+            "t": "if",
+            "cond": "hh > 0",
+            "children": [
+             {
+              "t": "if",
+              "cond": "ico > 0",
+              "children": [
+               {
+                "t": "icon",
+                "name": "ic_hum",
+                "x": 0,
+                "y": "(hh - ico) / 2",
+                "size": "ico",
+                "color": "info"
+               }
+              ]
+             },
+             {
+              "t": "text",
+              "text": "show_label ? tx('hum', lang == 'en' ? 'Humidity' : 'Vlhkost') : ''",
+              "x": "lx",
+              "y": "hh / 2",
+              "size": "fs(hh * 0.62)",
+              "maxw": "w - lx",
+              "color": "ink"
+             }
+            ]
+           },
+           {
+            "t": "bignum",
+            "x": 0,
+            "y": "hh + gap",
+            "w": "w",
+            "h": "h - hh - gap",
+            "anchor": "szi <= 1 ? 'middle' : 'start'",
+            "text": "hum_t",
+            "unit": "hum_ok ? hum_u : ''",
+            "color": "ink"
+           }
+          ]
+         }
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "cat": "values",
+ "kw": {
+  "cs": "teploměr vlhkoměr teplota vlhkost dvě hodnoty",
+  "en": "thermometer hygrometer temperature humidity two values"
+ },
+ "feat": 0,
+ "texts": [
+  {
+   "key": "temp",
+   "label": {
+    "cs": "Popisek teploty",
+    "en": "Temperature label"
+   },
+   "def": {
+    "cs": "Teplota",
+    "en": "Temperature"
+   }
+  },
+  {
+   "key": "hum",
+   "label": {
+    "cs": "Popisek vlhkosti",
+    "en": "Humidity label"
+   },
+   "def": {
+    "cs": "Vlhkost",
+    "en": "Humidity"
+   }
+  }
+ ],
+ "colors": [
+  "c_text",
+  "c_accent",
+  "c_bg"
+ ]
+}

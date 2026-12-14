@@ -1,0 +1,436 @@
+{
+ "id": "bullet_goal",
+ "group": "values",
+ "cat": "gauges",
+ "sub": "gauge",
+ "icon": "chart-bar",
+ "title": {
+  "cs": "Porovnání s cílem",
+  "en": "Goal comparison"
+ },
+ "desc": {
+  "cs": "Skutečnost proti cíli: pruh hodnoty, značka cíle a pásma v pozadí (bullet graf).",
+  "en": "Actual against target: value bar, target marker and background bands (bullet graph)."
+ },
+ "kw": {
+  "cs": "cíl plán bullet porovnání skutečnost",
+  "en": "goal target bullet actual plan"
+ },
+ "min": [
+  64,
+  28
+ ],
+ "rec": [
+  240,
+  72
+ ],
+ "slots": {
+  "value": {
+   "type": "number",
+   "label": {
+    "cs": "Skutečnost",
+    "en": "Actual"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "number"
+   ],
+   "sample": 72,
+   "unit": "%",
+   "name": "Splněno"
+  },
+  "target": {
+   "type": "number",
+   "label": {
+    "cs": "Cíl",
+    "en": "Target"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "number"
+   ],
+   "sample": 85,
+   "unit": "%",
+   "name": "Cíl",
+   "optional": true
+  }
+ },
+ "props": {
+  "label": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Popisek (prázdné = název entity)",
+    "en": "Label (empty = entity name)"
+   }
+  },
+  "show_label": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit popisek",
+    "en": "Show label"
+   }
+  },
+  "show_value": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit hodnotu",
+    "en": "Show value"
+   }
+  },
+  "show_scale": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit meze stupnice",
+    "en": "Show scale ends"
+   }
+  },
+  "target_label": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Popisek cíle (prázdné = Cíl)",
+    "en": "Target label (empty = Target)"
+   }
+  },
+  "goal": {
+   "type": "select",
+   "default": "above",
+   "section": "data",
+   "label": {
+    "cs": "Cíl je splněn, když je hodnota",
+    "en": "Target is met when the value is"
+   },
+   "options": [
+    [
+     "above",
+     {
+      "cs": "nad cílem",
+      "en": "above it"
+     }
+    ],
+    [
+     "below",
+     {
+      "cs": "pod cílem",
+      "en": "below it"
+     }
+    ]
+   ]
+  },
+  "min": {
+   "type": "number",
+   "default": 0,
+   "section": "data",
+   "label": {
+    "cs": "Rozsah od",
+    "en": "Range from"
+   }
+  },
+  "max": {
+   "type": "number",
+   "default": 100,
+   "section": "data",
+   "label": {
+    "cs": "Rozsah do",
+    "en": "Range to"
+   }
+  },
+  "band1": {
+   "type": "onum",
+   "default": 50,
+   "section": "limits",
+   "label": {
+    "cs": "Konec slabého pásma",
+    "en": "End of the weak band"
+   }
+  },
+  "band2": {
+   "type": "onum",
+   "default": 75,
+   "section": "limits",
+   "label": {
+    "cs": "Konec dobrého pásma",
+    "en": "End of the fair band"
+   }
+  },
+  "c_main": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva ukazatele",
+    "en": "Indicator colour"
+   }
+  },
+  "c_value": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva hodnoty",
+    "en": "Value colour"
+   }
+  },
+  "c_label": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva popisků",
+    "en": "Label colour"
+   }
+  }
+ },
+ "let": {
+  "lab": "show_label ? (label != '' ? label : value_n) : ''",
+  "vu": "value_ok ? value_u : ''",
+  "vs": "abs(value) >= 1000000 ? cat(nf(value / 1000000, 1), 'M') : (abs(value) >= 10000 ? cat(nf(value / 1000, 0), 'k') : value_t)",
+  "vtxt": "cat(value_t, value_ok && value_u != '' ? ' ' : '', value_ok ? value_u : '')",
+  "lc": "ink(c_label, ink)",
+  "frac": "pct(value, min, max)",
+  "tf": "pct(target, min, max)",
+  "met": "target_ok && value_ok ? (goal == 'above' ? value >= target : value <= target) : true",
+  "mc": "ink(c_main, met ? fg : hot)",
+  "vc": "ink(c_value, met ? ink : hott)",
+  "tl": "cat(target_label != '' ? target_label : (lang == 'en' ? 'Target' : 'Cíl'), ' ', target_ok ? target_t : '–', target_ok && target_u != '' && w >= 150 ? cat(' ', target_u) : '')",
+  "bare": "h < 24 || w < 40",
+  "big": "h >= 100 && w >= 110",
+  "hh": "bare ? 0 : clamp(round(h * (big ? 0.16 : 0.34)), 13, 40)",
+  "sh": "show_scale && h >= 60 && w >= 90 ? clamp(round(h * 0.13), 13, 22) : 0",
+  "bh": "bare ? h - 4 : clamp(big ? round(h * 0.24) : h - hh - sh - 6, 7, 60)",
+  "by": "bare ? 2 : (big ? h - sh - bh - 3 : hh + 3 + floor((h - hh - sh - bh - 6) / 2))",
+  "vf": "fs(hh * 0.82)",
+  "hf": "fs(hh * 0.66)",
+  "mh": "max(3, round(bh * 0.4))",
+  "my": "by + floor((bh - mh) / 2)",
+  "tx": "clamp(round((w - 4) * tf) + 2, 4, w - 4)",
+  "sf": "fs(sh * 0.7)"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "hh > 0 && !big",
+   "children": [
+    {
+     "t": "text",
+     "text": "lab",
+     "x": 0,
+     "y": "hh / 2",
+     "size": "hf",
+     "color": "lc",
+     "maxw": "w - (show_value ? tw(vtxt, vf) + p : 0)"
+    },
+    {
+     "t": "if",
+     "cond": "show_value",
+     "children": [
+      {
+       "t": "text",
+       "text": "tw(vtxt, vf) <= w * 0.62 ? vtxt : vs",
+       "x": "w",
+       "y": "hh / 2",
+       "size": "vf",
+       "color": "vc",
+       "maxw": "w * 0.62",
+       "anchor": "'end'"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "big",
+   "children": [
+    {
+     "t": "text",
+     "text": "lab",
+     "x": 0,
+     "y": "hh / 2",
+     "size": "hf",
+     "color": "lc",
+     "maxw": "w - (target_has ? tw(tl, hf) + g : 0)"
+    },
+    {
+     "t": "if",
+     "cond": "target_has",
+     "children": [
+      {
+       "t": "text",
+       "text": "tl",
+       "x": "w",
+       "y": "hh / 2",
+       "size": "hf",
+       "color": "lc",
+       "maxw": "w * 0.5",
+       "anchor": "'end'"
+      }
+     ]
+    },
+    {
+     "t": "if",
+     "cond": "show_value",
+     "children": [
+      {
+       "t": "bignum",
+       "x": 0,
+       "y": "hh + p",
+       "w": "w",
+       "h": "(by - hh - p * 2 - 3) - 2",
+       "text": "tw(value_t, 10) <= (w) * 0.95 ? value_t : vs",
+       "unit": "tw(value_t, 10) + tw(vu, 10) + 4 <= (w) * 0.95 && (w) >= 34 ? vu : ''",
+       "color": "vc",
+       "anchor": "'start'",
+       "max": "value_ok ? 400 : max(10, (by - hh - p * 2 - 3) * 0.5)"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "band1 != null && pct(band1, min, max) > 0",
+   "children": [
+    {
+     "t": "rect",
+     "x": 0,
+     "y": "by",
+     "w": "round(w * pct(band1, min, max))",
+     "h": "bh",
+     "shade": "'mid'",
+     "color": "fg",
+     "paper": "none"
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "band2 != null",
+   "children": [
+    {
+     "t": "rect",
+     "x": "round(w * pct(coalesce(band1, min), min, max))",
+     "y": "by",
+     "w": "round(w * pct(band2, min, max)) - round(w * pct(coalesce(band1, min), min, max))",
+     "h": "bh",
+     "shade": "'light'",
+     "color": "fg",
+     "paper": "none"
+    }
+   ]
+  },
+  {
+   "t": "box",
+   "x": 0,
+   "y": "by",
+   "w": "w",
+   "h": "bh",
+   "stroke": "fg",
+   "sw": 1
+  },
+  {
+   "t": "if",
+   "cond": "value_ok && frac > 0",
+   "children": [
+    {
+     "t": "box",
+     "x": 0,
+     "y": "my - 2",
+     "w": "min(w, max(3, round(w * frac)) + 2)",
+     "h": "mh + 4",
+     "fill": "bg"
+    },
+    {
+     "t": "box",
+     "x": 0,
+     "y": "my",
+     "w": "max(3, round(w * frac))",
+     "h": "mh",
+     "fill": "mc"
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "target_ok",
+   "children": [
+    {
+     "t": "box",
+     "x": "tx - 4",
+     "y": "by - 1",
+     "w": 8,
+     "h": "bh + 2",
+     "fill": "bg"
+    },
+    {
+     "t": "box",
+     "x": "tx - 2",
+     "y": "by - 3",
+     "w": 4,
+     "h": "bh + 6",
+     "fill": "fg"
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "sh > 0",
+   "children": [
+    {
+     "t": "text",
+     "text": "nf(min)",
+     "x": 0,
+     "y": "by + bh + sh / 2 + 3",
+     "size": "sf",
+     "color": "lc",
+     "maxw": "w * 0.3",
+     "bold": false
+    },
+    {
+     "t": "text",
+     "text": "nf(max)",
+     "x": "w",
+     "y": "by + bh + sh / 2 + 3",
+     "size": "sf",
+     "color": "lc",
+     "maxw": "w * 0.3",
+     "anchor": "'end'",
+     "bold": false
+    },
+    {
+     "t": "if",
+     "cond": "target_has && !big && w >= 150 && tx > w * 0.3 && tx < w * 0.7",
+     "children": [
+      {
+       "t": "text",
+       "text": "tl",
+       "x": "tx",
+       "y": "by + bh + sh / 2 + 3",
+       "size": "sf",
+       "color": "lc",
+       "maxw": "w * 0.36",
+       "anchor": "'middle'"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "colors": [
+  "c_main",
+  "c_value",
+  "c_label",
+  "c_bg"
+ ]
+}

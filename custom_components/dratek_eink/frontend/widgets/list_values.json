@@ -1,0 +1,204 @@
+{
+ "id": "list_values",
+ "group": "lists",
+ "icon": "format-list-bulleted",
+ "title": {
+  "cs": "Seznam hodnot",
+  "en": "Value list"
+ },
+ "desc": {
+  "cs": "2 až 4 řádky popisek – hodnota (teploty v pokojích, stavy, počty).",
+  "en": "2 to 4 rows of label and value."
+ },
+ "min": [
+  96,
+  40
+ ],
+ "rec": [
+  148,
+  80
+ ],
+ "slots": {
+  "v1": {
+   "type": "any",
+   "label": {
+    "cs": "Řádek 1",
+    "en": "Row 1"
+   },
+   "domains": [
+    "sensor",
+    "binary_sensor",
+    "input_number",
+    "switch",
+    "weather"
+   ],
+   "sample": 21.5,
+   "unit": "°C",
+   "name": "Obývák"
+  },
+  "v2": {
+   "type": "any",
+   "label": {
+    "cs": "Řádek 2",
+    "en": "Row 2"
+   },
+   "domains": [
+    "sensor",
+    "binary_sensor",
+    "input_number",
+    "switch",
+    "weather"
+   ],
+   "sample": 20.1,
+   "unit": "°C",
+   "name": "Ložnice"
+  },
+  "v3": {
+   "type": "any",
+   "label": {
+    "cs": "Řádek 3",
+    "en": "Row 3"
+   },
+   "domains": [
+    "sensor",
+    "binary_sensor",
+    "input_number",
+    "switch",
+    "weather"
+   ],
+   "sample": 19.4,
+   "unit": "°C",
+   "name": "Kuchyň"
+  },
+  "v4": {
+   "type": "any",
+   "label": {
+    "cs": "Řádek 4",
+    "en": "Row 4"
+   },
+   "domains": [
+    "sensor",
+    "binary_sensor",
+    "input_number",
+    "switch",
+    "weather"
+   ],
+   "sample": 4.2,
+   "unit": "°C",
+   "name": "Venku"
+  }
+ },
+ "props": {
+  "rows": {
+   "type": "int",
+   "default": 3,
+   "section": "layout",
+   "label": {
+    "cs": "Počet řádků",
+    "en": "Rows"
+   },
+   "min": 2,
+   "max": 4
+  },
+  "l1": {
+   "type": "text",
+   "default": "",
+   "section": "data",
+   "label": {
+    "cs": "Popisek 1",
+    "en": "Label 1"
+   }
+  },
+  "l2": {
+   "type": "text",
+   "default": "",
+   "section": "data",
+   "label": {
+    "cs": "Popisek 2",
+    "en": "Label 2"
+   }
+  },
+  "l3": {
+   "type": "text",
+   "default": "",
+   "section": "data",
+   "label": {
+    "cs": "Popisek 3",
+    "en": "Label 3"
+   }
+  },
+  "l4": {
+   "type": "text",
+   "default": "",
+   "section": "data",
+   "label": {
+    "cs": "Popisek 4",
+    "en": "Label 4"
+   }
+  }
+ },
+ "let": {
+  "n": "min(rows, max(1, floor(h / 18)))",
+  "rh": "h / n",
+  "rf": "fs(clamp(rh * 0.5, 10, 80))",
+  "labs": "[l1 != '' ? l1 : v1_n, l2 != '' ? l2 : v2_n, l3 != '' ? l3 : v3_n, l4 != '' ? l4 : v4_n]",
+  "vals": "[cat(v1_t, v1_ok && v1_u != '' ? cat(' ', v1_u) : ''), cat(v2_t, v2_ok && v2_u != '' ? cat(' ', v2_u) : ''), cat(v3_t, v3_ok && v3_u != '' ? cat(' ', v3_u) : ''), cat(v4_t, v4_ok && v4_u != '' ? cat(' ', v4_u) : '')]",
+  "oks": "[v1_ok, v2_ok, v3_ok, v4_ok]"
+ },
+ "draw": [
+  {
+   "t": "for",
+   "n": "n",
+   "children": [
+    {
+     "t": "if",
+     "cond": "at(oks, i)",
+     "children": [
+      {
+       "t": "text",
+       "text": "at(labs, i)",
+       "x": 0,
+       "y": "i * rh + rh / 2",
+       "size": "rf",
+       "maxw": "w * 0.56",
+       "color": "ink",
+       "bold": false
+      },
+      {
+       "t": "text",
+       "text": "at(vals, i)",
+       "x": "w",
+       "y": "i * rh + rh / 2",
+       "size": "rf",
+       "anchor": "'end'",
+       "maxw": "w * 0.44",
+       "color": "fg"
+      },
+      {
+       "t": "if",
+       "cond": "i < n - 1 && rh >= 20",
+       "children": [
+        {
+         "t": "rect",
+         "x": 0,
+         "y": "round((i + 1) * rh) - 1",
+         "w": "w",
+         "h": 1,
+         "shade": "'light'",
+         "color": "fg",
+         "paper": "none"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "cat": "lists",
+ "kw": {
+  "cs": "seznam řádky hodnoty pokoje",
+  "en": "list rows values rooms"
+ },
+ "feat": 0
+}

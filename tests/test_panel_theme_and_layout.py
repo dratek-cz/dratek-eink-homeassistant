@@ -63,8 +63,10 @@ class StatusColourThemeTests(unittest.TestCase):
     def test_the_panel_mirrors_home_assistants_own_dark_mode(self) -> None:
         # A media query alone is not enough - Home Assistant's theme is chosen in
         # its own settings and can disagree with the operating system.
-        self.assertIn("hass?.themes?.darkMode", self.entry)
-        self.assertIn('setAttribute("data-dratek-dark"', self.entry)
+        # The theme logic moved into the navigation mixin with the redesign.
+        navigation = (PANEL / "panel-navigation.mixin.js").read_text(encoding="utf-8")
+        self.assertIn("hass?.themes?.darkMode", navigation)
+        self.assertIn('setAttribute("data-dratek-dark"', navigation)
 
     def test_the_harness_still_gets_a_dark_fallback(self) -> None:
         # No hass to ask there, so the attribute is absent and the media query
@@ -90,20 +92,24 @@ class AccentInkThemeTests(unittest.TestCase):
                 self.assertIn(f"{name}:", dark.group(1))
 
     def test_status_text_no_longer_carries_a_bare_literal(self) -> None:
-        for selector in (r"\.signal-value\.bad-signal", r"\.system-alert-copy strong",
-                         r"\.display-grid \.health-value\.level-3"):
-            rule = re.search(selector + r"\{[^}]*\}", self.styles)
+        # .signal-value.bad-signal and .display-grid .health-value.level-3 left
+        # with the old display grid; the alert heading is the surviving status text.
+        for selector in (r"\.system-alert-copy strong",):
+            rules = re.findall(selector + r"\{[^}]*\}", self.styles)
             with self.subTest(selector=selector):
-                self.assertIsNotNone(rule, f"{selector} is gone")
-                self.assertIn("var(--dratek-ink-", rule.group(0))
+                self.assertTrue(rules, f"{selector} is gone")
+                self.assertTrue(any("var(--dratek-ink-" in rule for rule in rules))
 
     def test_the_e_ink_preview_keeps_its_own_black_on_white(self) -> None:
         # The simulated display is paper: it stays white with black ink whatever
         # the Home Assistant theme does.
-        for selector in (r"\.device-preview-code", r"\.device-preview-screen"):
-            rule = re.search(selector + r"\{[^}]*\}", self.styles)
+        for selector in (r"\.device-preview-screen",):
+            rules = re.findall(selector + r"\{[^}]*\}", self.styles)
             with self.subTest(selector=selector):
-                self.assertNotIn("--dratek-ink-", rule.group(0))
+                self.assertTrue(rules, f"{selector} is gone")
+                for rule in rules:
+                    self.assertNotIn("--dratek-ink-", rule)
+                self.assertIn("background:#fff", rules[0])
 
 
 class StackingOrderTests(unittest.TestCase):
@@ -117,10 +123,13 @@ class StackingOrderTests(unittest.TestCase):
         )
 
     def test_dialogs_sit_on_the_modal_rung(self) -> None:
+        # The template-settings and symbol dialogs are pages / editor panels now;
+        # the dialogs that remain are the generic modal and the two below.
         for selector in (r"\.modal-backdrop", r"\.price-sale-dialog-backdrop",
-                         r"\.template-settings-backdrop", r"\.symbol-modal-backdrop"):
+                         r"\.template-space-dialog-backdrop"):
             rule = re.search(selector + r"\{[^}]*z-index:[^;}]*", self.styles)
             with self.subTest(selector=selector):
+                self.assertIsNotNone(rule, f"{selector} has no z-index rule")
                 self.assertIn("var(--dratek-z-modal", rule.group(0))
 
     def test_the_layout_popup_still_outranks_its_own_scrim(self) -> None:
@@ -156,10 +165,20 @@ class StickyLayerTests(unittest.TestCase):
         self.assertNotIn(".display-template-toolbar::before", self.styles)
 
     def test_every_sticky_offset_is_measured_from_the_same_header(self) -> None:
-        # A second, hardcoded offset put the designer's selection row 165px
-        # behind the header.
-        self.assertIn(".studio-pro-workspace{--studio-locked-top:var(--dratek-sticky-top,10px)", self.styles)
+        # A second, hardcoded offset once put the designer's selection row 165px
+        # behind the header. The designer workspace is gone; what is left is that
+        # no sticky bar below the header hardcodes its own offset.
         self.assertNotIn("--studio-locked-top:10px", self.styles)
+        for selector, top in re.findall(r"([^{}]*)\{[^}]*?position:sticky;top:([^;}]*)", self.styles):
+            # `.left,.right` are the old two-column template library, which sticks
+            # to the viewport rather than to the header.
+            if selector.strip().endswith(".left,.right"):
+                continue
+            with self.subTest(selector=selector.strip()[-40:], top=top):
+                self.assertTrue(
+                    top.startswith("var(--dratek-sticky-top") or top.strip() in ("0", "0px"),
+                    "a sticky bar below the header must follow --dratek-sticky-top",
+                )
 
     def _rules_for(self, class_name: str) -> str:
         # A class can carry several rules (a plain one, a scoped one, a media
@@ -169,8 +188,9 @@ class StickyLayerTests(unittest.TestCase):
         return " ".join(found)
 
     def test_sticky_bars_paint_an_opaque_surface(self) -> None:
-        for class_name in (".studio-pro-selection-row", ".queue-controls-locked",
-                           ".gateway-workspace-tabs", ".display-template-drop-panel"):
+        # The designer's selection row, the queue's locked bar and the drop panel
+        # are no longer sticky; the gateway tabs are the sticky bar that remains.
+        for class_name in (".gateway-workspace-tabs",):
             body = self._rules_for(class_name)
             with self.subTest(selector=class_name):
                 self.assertIn("position:sticky", body, f"{class_name} is no longer sticky")
@@ -211,28 +231,31 @@ class RefreshControlPlacementTests(unittest.TestCase):
     def test_the_detached_top_action_bar_is_gone(self) -> None:
         # It only ever held the "save" and "send" buttons plus the auto-refresh
         # row; once those all moved out, a floating bar with a single settings
-        # button left behind wasn't worth keeping. Template settings are still
-        # reachable through the "Nastavení celé šablony" button that already
-        # shows once nothing is selected.
+        # button left behind wasn't worth keeping.
         self.assertNotIn("_renderStudioActions", self.devices)
         self.assertNotIn('class="studio-pro-detached-actions"', self.devices)
-        self.assertIn("Nastavení celé šablony", self.devices)
 
-    def test_they_are_gone_from_the_template_settings_dialog(self) -> None:
-        dialog = self._settings_dialog()
-        self.assertNotIn("_renderRefreshIntervalSelect", dialog)
-        self.assertNotIn("_renderRefreshTriggerModeSelect", dialog)
+    def test_they_are_gone_from_the_template_settings(self) -> None:
+        # The settings dialog became the template settings page; neither it nor
+        # the designer carries the refresh controls.
+        settings = (PANEL / "panel-template-settings.mixin.js").read_text(encoding="utf-8")
+        self.assertNotIn("_renderRefreshIntervalSelect", settings)
+        self.assertNotIn("_renderRefreshTriggerModeSelect", settings)
+        self.assertNotIn("_renderTemplateSettingsDialog", self.devices)
 
     def test_they_render_on_each_automations_card(self) -> None:
+        # One shared control block (also used on the display page), so there is
+        # one source of truth for what is saved.
         card = self._automations_card()
-        self.assertIn("this._automationIntervalSelect(automation)", card)
-        self.assertIn("this._automationTriggerSelect(automation)", card)
+        self.assertIn("this._renderAutomationControls(automation, busy)", card)
 
-    def test_the_trigger_select_offers_the_three_modes(self) -> None:
-        select = self._body(self.automations, "_automationTriggerSelect(automation) {")
+    def test_the_trigger_control_offers_the_three_modes(self) -> None:
+        controls = self._body(self.automations, "_renderAutomationControls(selected, busy) {")
         for value in ('"both"', '"change_only"', '"interval_only"'):
             with self.subTest(value=value):
-                self.assertIn(value, select)
+                self.assertIn(value, controls)
+        self.assertIn('data-automation-choice="trigger"', controls)
+        self.assertIn('data-automation-choice="interval"', controls)
 
     def test_each_control_calls_its_own_websocket_command(self) -> None:
         self.assertIn('type: "dratek_eink/automations/update_interval",', self.automations)

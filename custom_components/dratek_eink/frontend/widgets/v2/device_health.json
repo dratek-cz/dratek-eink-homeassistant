@@ -1,0 +1,312 @@
+{
+ "id": "device_health",
+ "group": "health",
+ "icon": "pulse",
+ "time": false,
+ "title": {
+  "cs": "Zdraví zařízení",
+  "en": "Device health"
+ },
+ "desc": {
+  "cs": "Baterie, signál a poslední aktivita zařízení na jednom místě.",
+  "en": "Battery, signal and last activity of a device in one place."
+ },
+ "min": [
+  96,
+  40
+ ],
+ "rec": [
+  148,
+  72
+ ],
+ "slots": {
+  "battery": {
+   "type": "number",
+   "label": {
+    "cs": "Baterie",
+    "en": "Battery"
+   },
+   "domains": [
+    "sensor"
+   ],
+   "sample": 82,
+   "unit": "%",
+   "name": "Čidlo",
+   "device_class": "battery"
+  },
+  "signal": {
+   "type": "number",
+   "label": {
+    "cs": "Signál",
+    "en": "Signal"
+   },
+   "domains": [
+    "sensor"
+   ],
+   "sample": -62,
+   "unit": "dBm",
+   "name": ""
+  },
+  "seen": {
+   "type": "text",
+   "label": {
+    "cs": "Poslední aktivita",
+    "en": "Last activity"
+   },
+   "domains": [
+    "sensor",
+    "binary_sensor",
+    "device_tracker"
+   ],
+   "sample": "ok",
+   "unit": "",
+   "name": "",
+   "age": 300
+  }
+ },
+ "props": {
+  "warn": {
+   "type": "number",
+   "default": 30,
+   "section": "data",
+   "label": {
+    "cs": "Baterie: výstraha pod",
+    "en": "Battery: warning below"
+   }
+  },
+  "bad": {
+   "type": "number",
+   "default": 15,
+   "section": "data",
+   "label": {
+    "cs": "Baterie: problém pod",
+    "en": "Battery: problem below"
+   }
+  },
+  "sig_min": {
+   "type": "number",
+   "default": -100,
+   "section": "data",
+   "label": {
+    "cs": "Signál: nejhorší",
+    "en": "Signal: worst"
+   }
+  },
+  "sig_max": {
+   "type": "number",
+   "default": -40,
+   "section": "data",
+   "label": {
+    "cs": "Signál: nejlepší",
+    "en": "Signal: best"
+   }
+  },
+  "show_label": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit názvy řádků",
+    "en": "Show row names"
+   }
+  },
+  "ic_battery": {
+   "type": "icon",
+   "default": "auto",
+   "section": "look",
+   "label": {
+    "cs": "Ikona baterie",
+    "en": "Battery icon"
+   }
+  },
+  "ic_signal": {
+   "type": "icon",
+   "default": "auto",
+   "section": "look",
+   "label": {
+    "cs": "Ikona signálu",
+    "en": "Signal icon"
+   }
+  },
+  "ic_seen": {
+   "type": "icon",
+   "default": "clock-outline",
+   "section": "look",
+   "label": {
+    "cs": "Ikona „naposledy“",
+    "en": "Last-seen icon"
+   }
+  }
+ },
+ "let": {
+  "r1": "battery_ok ? 1 : 0",
+  "r2": "signal_ok ? 1 : 0",
+  "r3": "seen_ok ? 1 : 0",
+  "n": "max(1, r1 + r2 + r3)",
+  "rh": "h / n",
+  "rf": "fs(clamp(rh * 0.44, 10, 64))",
+  "isz": "clamp(round(rh * 0.62 / 4) * 4, 12, 112)",
+  "bst": "status(battery, warn, bad, 'lo')",
+  "sf": "pct(signal, sig_min, sig_max)",
+  "sst": "signal_ok ? (sf < 0.25 ? 'bad' : (sf < 0.5 ? 'warn' : 'ok')) : 'none'",
+  "bi": "battery >= 90 ? 'battery' : 'battery-outline'",
+  "si": "signal_u == '%' || sf >= 0.5 ? 'wifi' : (sf >= 0.25 ? 'wifi' : 'wifi-alert')",
+  "names": "lang == 'en' ? ['Battery', 'Signal', 'Last seen'] : ['Baterie', 'Signál', 'Naposledy']",
+  "stxt": "seen_age != null ? ago(seen_age) : seen_t",
+  "y2": "r1 * rh",
+  "y3": "(r1 + r2) * rh"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "battery_ok",
+   "children": [
+    {
+     "t": "icon",
+     "name": "ic_battery == 'auto' ? bi : ic_battery",
+     "x": 0,
+     "y": "(rh - isz) / 2",
+     "size": "isz",
+     "color": "tone(bst) == fg ? info : tone(bst)"
+    },
+    {
+     "t": "text",
+     "text": "w >= 90 && show_label ? tx('battery', at(names, 0)) : ''",
+     "x": "isz + p",
+     "y": "rh / 2",
+     "size": "rf",
+     "maxw": "w - isz - p - tw(cat(battery_t, ' ', battery_u), rf) - p * 2",
+     "color": "ink",
+     "bold": false
+    },
+    {
+     "t": "text",
+     "text": "cat(battery_t, ' ', battery_u)",
+     "x": "w",
+     "y": "rh / 2",
+     "size": "rf",
+     "anchor": "'end'",
+     "maxw": "w >= 90 ? w * 0.5 : w - isz - p",
+     "color": "tonet(bst)"
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "signal_ok",
+   "children": [
+    {
+     "t": "icon",
+     "name": "ic_signal == 'auto' ? si : ic_signal",
+     "x": 0,
+     "y": "y2 + (rh - isz) / 2",
+     "size": "isz",
+     "color": "tone(sst) == fg ? info : tone(sst)"
+    },
+    {
+     "t": "text",
+     "text": "w >= 90 && show_label ? tx('signal', at(names, 1)) : ''",
+     "x": "isz + p",
+     "y": "y2 + rh / 2",
+     "size": "rf",
+     "maxw": "w - isz - p - tw(cat(signal_t, ' ', signal_u), rf) - p * 2",
+     "color": "ink",
+     "bold": false
+    },
+    {
+     "t": "text",
+     "text": "cat(signal_t, ' ', signal_u)",
+     "x": "w",
+     "y": "y2 + rh / 2",
+     "size": "rf",
+     "anchor": "'end'",
+     "maxw": "w >= 90 ? w * 0.5 : w - isz - p",
+     "color": "tonet(sst)"
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "seen_ok",
+   "children": [
+    {
+     "t": "icon",
+     "name": "ic_seen",
+     "x": 0,
+     "y": "y3 + (rh - isz) / 2",
+     "size": "isz",
+     "color": "info"
+    },
+    {
+     "t": "text",
+     "text": "w >= 90 && show_label ? tx('seen', at(names, 2)) : ''",
+     "x": "isz + p",
+     "y": "y3 + rh / 2",
+     "size": "rf",
+     "maxw": "w - isz - p - tw(stxt, rf) - p * 2",
+     "color": "ink",
+     "bold": false
+    },
+    {
+     "t": "text",
+     "text": "stxt",
+     "x": "w",
+     "y": "y3 + rh / 2",
+     "size": "rf",
+     "anchor": "'end'",
+     "maxw": "w >= 90 ? w * 0.5 : w - isz - p",
+     "color": "fg"
+    }
+   ]
+  }
+ ],
+ "cat": "health",
+ "kw": {
+  "cs": "zdraví zařízení signál baterie aktivita",
+  "en": "device health signal battery last seen"
+ },
+ "feat": 0,
+ "texts": [
+  {
+   "key": "battery",
+   "label": {
+    "cs": "Název řádku „Baterie“",
+    "en": "Row name “Battery”"
+   },
+   "def": {
+    "cs": "Baterie",
+    "en": "Battery"
+   }
+  },
+  {
+   "key": "signal",
+   "label": {
+    "cs": "Název řádku „Signál“",
+    "en": "Row name “Signal”"
+   },
+   "def": {
+    "cs": "Signál",
+    "en": "Signal"
+   }
+  },
+  {
+   "key": "seen",
+   "label": {
+    "cs": "Název řádku „Naposledy“",
+    "en": "Row name “Last seen”"
+   },
+   "def": {
+    "cs": "Naposledy",
+    "en": "Last seen"
+   }
+  }
+ ],
+ "colors": [
+  "c_text",
+  "c_accent",
+  "c_ok",
+  "c_warn",
+  "c_bad",
+  "c_bg"
+ ]
+}

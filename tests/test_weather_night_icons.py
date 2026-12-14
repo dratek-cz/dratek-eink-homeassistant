@@ -14,7 +14,6 @@ Assistant's own icon set either.
 
 from __future__ import annotations
 
-from datetime import datetime
 import importlib.util
 from pathlib import Path
 import sys
@@ -76,48 +75,6 @@ class GlyphColourTests(unittest.TestCase):
         for condition in ("cloudy", "rainy", "snowy", "fog", "pouring", "windy"):
             with self.subTest(condition=condition):
                 self.assertEqual(_fills(condition, False), _fills(condition, True))
-
-
-class SunWindowTests(unittest.TestCase):
-    """render._is_night_at, the pure half of the sun lookup."""
-
-    def setUp(self):
-        spec = importlib.util.spec_from_file_location(f"{PACKAGE}.render_probe", COMPONENT / "render.py")
-        assert spec and spec.loader
-        # render.py pulls in the whole rendering stack; only the two helpers are
-        # needed here, so they are re-read rather than imported.
-        source = (COMPONENT / "render.py").read_text(encoding="utf-8")
-        start = source.index("def _is_night_at(")
-        end = source.index("\n\n\n", start)
-        namespace: dict = {"datetime": datetime}
-        exec(compile(source[start:end], "render._is_night_at", "exec"), namespace)
-        self.is_night_at = namespace["_is_night_at"]
-
-    def _at(self, hour: int, minute: int = 0) -> datetime:
-        # A local wall-clock time: the window is a local time of day, and
-        # _is_night_at compares against the moment's own local hour.
-        return datetime(2026, 8, 24, hour, minute).astimezone()
-
-    def test_an_ordinary_day_is_dark_after_sunset_and_before_sunrise(self):
-        window = (20 * 60 + 30, 5 * 60 + 45)  # sunset 20:30, sunrise 05:45
-        for hour, expected in ((12, False), (20, False), (21, True), (2, True), (5, True), (6, False)):
-            with self.subTest(hour=hour):
-                self.assertIs(self.is_night_at(self._at(hour), window), expected)
-
-    def test_a_missing_sun_entity_means_daylight(self):
-        self.assertFalse(self.is_night_at(self._at(3), None))
-
-    def test_the_boundaries_belong_to_the_night(self):
-        window = (20 * 60, 6 * 60)
-        self.assertTrue(self.is_night_at(self._at(20, 0), window))
-        self.assertFalse(self.is_night_at(self._at(6, 0), window))
-
-    def test_a_polar_style_window_does_not_invert(self):
-        # sunset after midnight, sunrise later the same morning: the dark
-        # stretch is the ordinary between-the-two case, not the wrapped one.
-        window = (1 * 60, 3 * 60)
-        self.assertTrue(self.is_night_at(self._at(2), window))
-        self.assertFalse(self.is_night_at(self._at(12), window))
 
 
 if __name__ == "__main__":

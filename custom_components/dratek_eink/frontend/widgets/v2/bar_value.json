@@ -1,0 +1,459 @@
+{
+ "id": "bar_value",
+ "group": "values",
+ "cat": "gauges",
+ "sub": "gauge",
+ "icon": "chart-bar",
+ "title": {
+  "cs": "Hodnota s pruhem",
+  "en": "Value with bar"
+ },
+ "desc": {
+  "cs": "Hodnota a vodorovný pruh podle rozsahu, s mezemi a prahy.",
+  "en": "A value and a horizontal bar against a range, with ends and thresholds."
+ },
+ "kw": {
+  "cs": "pruh lišta nádrž zásobník průběh progress",
+  "en": "bar tank progress level"
+ },
+ "min": [
+  48,
+  18
+ ],
+ "rec": [
+  200,
+  64
+ ],
+ "slots": {
+  "value": {
+   "type": "number",
+   "label": {
+    "cs": "Hodnota",
+    "en": "Value"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "number"
+   ],
+   "sample": 64,
+   "unit": "%",
+   "name": "Zásobník"
+  }
+ },
+ "props": {
+  "label": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Popisek (prázdné = název entity)",
+    "en": "Label (empty = entity name)"
+   }
+  },
+  "show_label": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit popisek",
+    "en": "Show label"
+   }
+  },
+  "show_value": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit hodnotu",
+    "en": "Show value"
+   }
+  },
+  "show_scale": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit meze stupnice",
+    "en": "Show scale ends"
+   }
+  },
+  "bar": {
+   "type": "select",
+   "default": "frame",
+   "section": "look",
+   "label": {
+    "cs": "Styl pruhu",
+    "en": "Bar style"
+   },
+   "options": [
+    [
+     "frame",
+     {
+      "cs": "V rámečku",
+      "en": "Framed"
+     }
+    ],
+    [
+     "round",
+     {
+      "cs": "Zaoblený",
+      "en": "Rounded"
+     }
+    ],
+    [
+     "track",
+     {
+      "cs": "S dráhou",
+      "en": "With track"
+     }
+    ]
+   ]
+  },
+  "min": {
+   "type": "number",
+   "default": 0,
+   "section": "data",
+   "label": {
+    "cs": "Rozsah od",
+    "en": "Range from"
+   }
+  },
+  "max": {
+   "type": "number",
+   "default": 100,
+   "section": "data",
+   "label": {
+    "cs": "Rozsah do",
+    "en": "Range to"
+   }
+  },
+  "tone": {
+   "type": "select",
+   "default": "off",
+   "section": "limits",
+   "label": {
+    "cs": "Prahy a barvy podle hodnoty",
+    "en": "Thresholds and colour by value"
+   },
+   "options": [
+    [
+     "off",
+     {
+      "cs": "Bez prahů",
+      "en": "No thresholds"
+     }
+    ],
+    [
+     "hi",
+     {
+      "cs": "Vyšší = horší",
+      "en": "Higher is worse"
+     }
+    ],
+    [
+     "lo",
+     {
+      "cs": "Nižší = horší",
+      "en": "Lower is worse"
+     }
+    ]
+   ]
+  },
+  "warn": {
+   "type": "number",
+   "default": 70,
+   "section": "limits",
+   "label": {
+    "cs": "Práh výstrahy",
+    "en": "Warning threshold"
+   },
+   "when": [
+    "tone",
+    "!=",
+    "off"
+   ]
+  },
+  "bad": {
+   "type": "number",
+   "default": 90,
+   "section": "limits",
+   "label": {
+    "cs": "Práh problému",
+    "en": "Problem threshold"
+   },
+   "when": [
+    "tone",
+    "!=",
+    "off"
+   ]
+  },
+  "c_main": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva ukazatele",
+    "en": "Indicator colour"
+   }
+  },
+  "c_value": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva hodnoty",
+    "en": "Value colour"
+   }
+  },
+  "c_label": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva popisků",
+    "en": "Label colour"
+   }
+  },
+  "c_track": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Prázdná dráha",
+    "en": "Empty track"
+   },
+   "when": [
+    "bar",
+    "==",
+    "track"
+   ]
+  }
+ },
+ "let": {
+  "lab": "show_label ? (label != '' ? label : value_n) : ''",
+  "st": "tone == 'off' ? 'none' : status(value, warn, bad, tone)",
+  "frac": "pct(value, min, max)",
+  "mc": "ink(c_main, tone == 'off' ? (pal == 'color' ? info : hot) : tone(st))",
+  "vc": "ink(c_value, tonet(st))",
+  "vu": "value_ok ? value_u : ''",
+  "vs": "abs(value) >= 1000000 ? cat(nf(value / 1000000, 1), 'M') : (abs(value) >= 10000 ? cat(nf(value / 1000, 0), 'k') : value_t)",
+  "vtxt": "cat(value_t, value_ok && value_u != '' ? ' ' : '', value_ok ? value_u : '')",
+  "lc": "ink(c_label, ink)",
+  "tc": "c_track == 'auto' ? shade('light', fg, 'none') : ink(c_track, fg)",
+  "bare": "h < 18 || w < 30",
+  "inline": "!bare && h < 38",
+  "big": "szi >= 3 && h >= 96 && show_value",
+  "hh": "bare || inline || (lab == '' && !show_value) ? 0 : clamp(round(h * (big ? 0.17 : 0.34)), 13, 56)",
+  "sh": "show_scale && h >= 70 && w >= 80 ? clamp(round(h * 0.13), 13, 24) : 0",
+  "vf": "fs(hh * 0.82)",
+  "vtx": "tw(vtxt, vf) <= w * 0.62 ? vtxt : vs",
+  "vw": "show_value ? (inline ? min(round(w * 0.45), tw(vtxt, fs(h * 0.6)) + p + 1) : (big ? 0 : tw(vtx, vf) + p)) : 0",
+  "bh": "bare ? h : (inline ? clamp(round(h * 0.6), 8, 28) : (big ? clamp(round(h * 0.17), 12, 60) : clamp(h - hh - sh - 2, 6, max(10, round(h * 0.4)))))",
+  "bx": "inline ? vw : 0",
+  "bw": "w - bx",
+  "by": "bare ? 0 : (inline ? floor((h - bh) / 2) : (big ? h - sh - bh : hh + floor((h - hh - sh - bh) / 2)))",
+  "br": "bar == 'round' ? floor(bh / 2) : (bar == 'track' ? min(3, floor(bh / 4)) : 0)",
+  "sw": "bh >= 28 ? 2 : 1",
+  "ins": "bar == 'track' || bh < 8 ? 0 : sw + (bh >= 12 ? 2 : 1)",
+  "fw": "value_ok && frac > 0 ? max(1, round((bw - ins * 2) * frac)) : 0",
+  "sf": "fs(sh * 0.7)"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "inline && show_value",
+   "children": [
+    {
+     "t": "text",
+     "text": "tw(vtxt, fs(h * 0.6)) <= vw - p ? vtxt : vs",
+     "x": 0,
+     "y": "h / 2",
+     "size": "fs(h * 0.6)",
+     "color": "vc",
+     "maxw": "vw"
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "hh > 0",
+   "children": [
+    {
+     "t": "text",
+     "text": "lab",
+     "x": 0,
+     "y": "hh / 2",
+     "size": "fs(hh * 0.66)",
+     "color": "lc",
+     "maxw": "w - vw"
+    },
+    {
+     "t": "if",
+     "cond": "show_value && !big",
+     "children": [
+      {
+       "t": "text",
+       "text": "vtx",
+       "x": "w",
+       "y": "hh / 2",
+       "size": "vf",
+       "color": "vc",
+       "maxw": "w",
+       "anchor": "'end'"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "big",
+   "children": [
+    {
+     "t": "bignum",
+     "x": 0,
+     "y": "hh + p",
+     "w": "w",
+     "h": "(by - hh - p * 2) - 2",
+     "text": "tw(value_t, 10) <= (w) * 0.95 ? value_t : vs",
+     "unit": "tw(value_t, 10) + tw(vu, 10) + 4 <= (w) * 0.95 && (w) >= 34 ? vu : ''",
+     "color": "vc",
+     "anchor": "'start'",
+     "max": "value_ok ? 400 : max(10, (by - hh - p * 2) * 0.5)"
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "bar == 'track'",
+   "children": [
+    {
+     "t": "box",
+     "x": "bx",
+     "y": "by",
+     "w": "bw",
+     "h": "bh",
+     "fill": "tc",
+     "r": "br"
+    }
+   ],
+   "else": [
+    {
+     "t": "box",
+     "x": "bx",
+     "y": "by",
+     "w": "bw",
+     "h": "bh",
+     "stroke": "fg",
+     "sw": "sw",
+     "r": "br"
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "fw > 0",
+   "children": [
+    {
+     "t": "box",
+     "x": "bx + ins",
+     "y": "by + ins",
+     "w": "fw",
+     "h": "bh - ins * 2",
+     "fill": "mc",
+     "r": "bar == 'round' ? floor((bh - ins * 2) / 2) : (bar == 'track' ? br : 0)"
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "tone != 'off' && bh >= 10 && !bare",
+   "children": [
+    {
+     "t": "for",
+     "children": [
+      {
+       "t": "if",
+       "cond": "item > min && item < max",
+       "children": [
+        {
+         "t": "rect",
+         "x": "bx + round(bw * pct(item, min, max)) - 1",
+         "y": "by - 3",
+         "w": 3,
+         "h": 3,
+         "fill": "fg"
+        },
+        {
+         "t": "rect",
+         "x": "bx + round(bw * pct(item, min, max)) - 1",
+         "y": "by + bh",
+         "w": 3,
+         "h": 3,
+         "fill": "fg"
+        }
+       ]
+      }
+     ],
+     "in": "[warn, bad]"
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "sh > 0",
+   "children": [
+    {
+     "t": "text",
+     "text": "nf(min)",
+     "x": "bx",
+     "y": "by + bh + sh / 2 + 2",
+     "size": "sf",
+     "color": "lc",
+     "maxw": "bw * 0.4",
+     "bold": false
+    },
+    {
+     "t": "text",
+     "text": "nf(max)",
+     "x": "bx + bw",
+     "y": "by + bh + sh / 2 + 2",
+     "size": "sf",
+     "color": "lc",
+     "maxw": "bw * 0.4",
+     "anchor": "'end'",
+     "bold": false
+    },
+    {
+     "t": "if",
+     "cond": "bw >= 150",
+     "children": [
+      {
+       "t": "text",
+       "text": "nf((min + max) / 2)",
+       "x": "bx + bw / 2",
+       "y": "by + bh + sh / 2 + 2",
+       "size": "sf",
+       "color": "lc",
+       "maxw": "bw * 0.2",
+       "anchor": "'middle'",
+       "bold": false
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "feat": 0,
+ "colors": [
+  "c_main",
+  "c_value",
+  "c_label",
+  "c_track",
+  "c_ok",
+  "c_warn",
+  "c_bad",
+  "c_bg"
+ ]
+}

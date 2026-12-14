@@ -1,0 +1,460 @@
+{
+ "id": "histogram",
+ "group": "charts",
+ "cat": "gauges",
+ "sub": "chart",
+ "icon": "chart-bar",
+ "title": {
+  "cs": "Histogram",
+  "en": "Histogram"
+ },
+ "desc": {
+  "cs": "Jak často se hodnota pohybovala v jednotlivých pásmech; aktuální pásmo je zvýrazněné.",
+  "en": "How often the value fell into each band; the current band is highlighted."
+ },
+ "kw": {
+  "cs": "histogram rozložení četnost pásma statistika",
+  "en": "histogram distribution frequency bins statistics"
+ },
+ "min": [
+  64,
+  40
+ ],
+ "rec": [
+  260,
+  120
+ ],
+ "slots": {
+  "series": {
+   "type": "series",
+   "label": {
+    "cs": "Entita pro graf",
+    "en": "Entity to chart"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "climate",
+    "number"
+   ],
+   "sample": [
+    19.2,
+    19.4,
+    19.8,
+    20.1,
+    20.3,
+    20.4,
+    20.9,
+    21.0,
+    21.1,
+    21.2,
+    21.4,
+    21.5,
+    21.5,
+    21.6,
+    21.8,
+    22.0,
+    22.1,
+    22.4,
+    22.8,
+    23.1,
+    23.6,
+    24.0,
+    24.2,
+    21.9,
+    21.3,
+    20.8,
+    22.3,
+    21.7,
+    20.6,
+    22.0
+   ],
+   "unit": "°C",
+   "name": "Venku",
+   "source": "history"
+  }
+ },
+ "props": {
+  "label": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Popisek (prázdné = název entity)",
+    "en": "Label (empty = entity name)"
+   }
+  },
+  "show_label": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit popisek",
+    "en": "Show label"
+   }
+  },
+  "show_value": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit hodnotu",
+    "en": "Show value"
+   }
+  },
+  "bins": {
+   "type": "int",
+   "default": 8,
+   "section": "data",
+   "label": {
+    "cs": "Počet pásem",
+    "en": "Bands"
+   },
+   "min": 3,
+   "max": 24
+  },
+  "range": {
+   "type": "select",
+   "default": "24",
+   "section": "data",
+   "label": {
+    "cs": "Období",
+    "en": "Period"
+   },
+   "options": [
+    [
+     "1",
+     {
+      "cs": "1 hodina",
+      "en": "1 hour"
+     }
+    ],
+    [
+     "3",
+     {
+      "cs": "3 hodiny",
+      "en": "3 hours"
+     }
+    ],
+    [
+     "6",
+     {
+      "cs": "6 hodin",
+      "en": "6 hours"
+     }
+    ],
+    [
+     "12",
+     {
+      "cs": "12 hodin",
+      "en": "12 hours"
+     }
+    ],
+    [
+     "24",
+     {
+      "cs": "24 hodin",
+      "en": "24 hours"
+     }
+    ],
+    [
+     "48",
+     {
+      "cs": "2 dny",
+      "en": "2 days"
+     }
+    ],
+    [
+     "72",
+     {
+      "cs": "3 dny",
+      "en": "3 days"
+     }
+    ],
+    [
+     "168",
+     {
+      "cs": "7 dní (po dnech)",
+      "en": "7 days (daily)"
+     }
+    ],
+    [
+     "336",
+     {
+      "cs": "14 dní (po dnech)",
+      "en": "14 days (daily)"
+     }
+    ]
+   ]
+  },
+  "points": {
+   "type": "int",
+   "default": 96,
+   "section": "data",
+   "label": {
+    "cs": "Počet vzorků",
+    "en": "Samples"
+   },
+   "min": 12,
+   "max": 96
+  },
+  "show_x": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Meze pod grafem",
+    "en": "Bounds under the chart"
+   }
+  },
+  "show_counts": {
+   "type": "bool",
+   "default": false,
+   "section": "look",
+   "label": {
+    "cs": "Počty nad sloupci",
+    "en": "Counts above bars"
+   }
+  },
+  "c_main": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva ukazatele",
+    "en": "Indicator colour"
+   }
+  },
+  "c_value": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva hodnoty",
+    "en": "Value colour"
+   }
+  },
+  "c_label": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva popisků",
+    "en": "Label colour"
+   }
+  }
+ },
+ "let": {
+  "lab": "show_label ? (label != '' ? label : series_n) : ''",
+  "lc": "ink(c_label, ink)",
+  "has": "len(series) > 0",
+  "vt": "has ? cat(series_t, series_u != '' ? cat(' ', series_u) : '') : '–'",
+  "lo0": "amin(series)",
+  "hi0": "amax(series)",
+  "lo": "hi0 - lo0 < 0.0001 ? lo0 - 0.5 : lo0",
+  "hi": "hi0 - lo0 < 0.0001 ? hi0 + 0.5 : hi0",
+  "nb": "max(3, min(bins, floor(w / 4)))",
+  "counts": "hist(series, nb, lo, hi)",
+  "cm": "max(1, coalesce(amax(counts), 1))",
+  "cur": "min(nb - 1, floor(pct(last(series), lo, hi) * nb))",
+  "fsz": "fs(clamp(h * 0.075, 10, 18))",
+  "hh": "h >= 46 && (lab != '' || show_value) ? clamp(round(h * 0.17), 13, 40) : 0",
+  "xh": "show_x && h >= 70 && has ? cap(fsz) + p + 3 : 0",
+  "bwid": "w / nb",
+  "gp": "bwid >= 5 ? max(1, floor(bwid * 0.12)) : 0",
+  "nums": "show_counts && bwid >= tw('88', fsz) + 1 && h >= 90",
+  "py": "(hh > 0 ? hh + p : 0) + (nums ? cap(fsz) + 4 : 0)",
+  "ph": "h - py - xh",
+  "mc": "ink(c_main, fg)",
+  "cc": "pal == 'bw' ? shade('mid', fg, bg) : red"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "hh > 0",
+   "children": [
+    {
+     "t": "if",
+     "cond": "lab != ''",
+     "children": [
+      {
+       "t": "text",
+       "text": "lab",
+       "x": 0,
+       "y": "hh / 2",
+       "size": "fs(hh * 0.66)",
+       "color": "lc",
+       "maxw": "w - (show_value ? min(w * 0.45, tw(vt, fs(hh * 0.8)) + p) : 0)"
+      }
+     ]
+    },
+    {
+     "t": "if",
+     "cond": "show_value && has",
+     "children": [
+      {
+       "t": "text",
+       "text": "vt",
+       "x": "w",
+       "y": "hh / 2",
+       "size": "fs(hh * 0.8)",
+       "color": "ink(c_value, fg)",
+       "maxw": "lab != '' ? w * 0.45 : w",
+       "anchor": "'end'"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "!has",
+   "children": [
+    {
+     "t": "if",
+     "cond": "(ph) >= 10",
+     "children": [
+      {
+       "t": "text",
+       "text": "tw(tx('nodata', lang == 'en' ? 'No data' : 'Bez dat'), 10) < (w) ? (tx('nodata', lang == 'en' ? 'No data' : 'Bez dat')) : '–'",
+       "x": "(0) + (w) / 2",
+       "y": "(py) + (ph) / 2",
+       "size": "fs(clamp((ph) * 0.22, 10, 28))",
+       "color": "lc",
+       "maxw": "w",
+       "anchor": "'middle'"
+      }
+     ]
+    }
+   ],
+   "else": [
+    {
+     "t": "for",
+     "children": [
+      {
+       "t": "let",
+       "vars": {
+        "x0": "floor(i * bwid)",
+        "x1": "floor((i + 1) * bwid) - gp",
+        "bh": "item > 0 ? max(2, round(item / cm * (ph - 2))) : 0"
+       },
+       "children": [
+        {
+         "t": "if",
+         "cond": "bh > 0",
+         "children": [
+          {
+           "t": "box",
+           "x": "x0",
+           "y": "py + ph - 1 - bh",
+           "w": "max(1, x1 - x0)",
+           "h": "bh",
+           "fill": "i == cur ? cc : mc",
+           "stroke": "i == cur && pal == 'bw' ? fg : null",
+           "sw": 1
+          },
+          {
+           "t": "if",
+           "cond": "nums",
+           "children": [
+            {
+             "t": "text",
+             "text": "nf(item, 0)",
+             "x": "(x0 + x1) / 2",
+             "y": "py + ph - 1 - bh - cap(fsz) / 2 - 3",
+             "size": "fsz",
+             "color": "lc",
+             "maxw": "bwid",
+             "anchor": "'middle'",
+             "bold": false
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ],
+     "in": "counts"
+    },
+    {
+     "t": "rect",
+     "x": 0,
+     "y": "py + ph - 1",
+     "w": "w",
+     "h": 1,
+     "fill": "fg"
+    },
+    {
+     "t": "if",
+     "cond": "xh > 0",
+     "children": [
+      {
+       "t": "text",
+       "text": "nf(lo, 1)",
+       "x": 0,
+       "y": "h - cap(fsz) / 2 - 1",
+       "size": "fsz",
+       "color": "lc",
+       "maxw": "w * 0.3",
+       "bold": false
+      },
+      {
+       "t": "text",
+       "text": "nf(hi, 1)",
+       "x": "w",
+       "y": "h - cap(fsz) / 2 - 1",
+       "size": "fsz",
+       "color": "lc",
+       "maxw": "w * 0.3",
+       "anchor": "'end'",
+       "bold": false
+      },
+      {
+       "t": "if",
+       "cond": "w >= 160",
+       "children": [
+        {
+         "t": "text",
+         "text": "nf((lo + hi) / 2, 1)",
+         "x": "w / 2",
+         "y": "h - cap(fsz) / 2 - 1",
+         "size": "fsz",
+         "color": "lc",
+         "maxw": "w * 0.3",
+         "anchor": "'middle'",
+         "bold": false
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "history": {
+  "slot": "series",
+  "hours_from": "range",
+  "points_from": "points",
+  "agg": "mean"
+ },
+ "texts": [
+  {
+   "key": "nodata",
+   "label": {
+    "cs": "Text bez dat",
+    "en": "Text without data"
+   },
+   "def": {
+    "cs": "Bez dat",
+    "en": "No data"
+   }
+  }
+ ],
+ "colors": [
+  "c_main",
+  "c_value",
+  "c_label",
+  "c_bg"
+ ]
+}

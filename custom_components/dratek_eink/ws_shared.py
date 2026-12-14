@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
+import os
+import shutil
 from typing import Any
 import uuid
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 
 from .automation import get_entity_auto_update_manager
@@ -15,13 +19,98 @@ from .gateway_preferences import (
     async_save_gateway_preferences,
     normalize_gateway_preferences,
 )
+from .draft_store import expand_project_data, serialize_project_data
 from .project_storage import normalize_project_data
+
+_LOGGER = logging.getLogger(__name__)
 
 PROJECT_STORE_KEY = "dratek_eink.projects"
 PROJECT_STORE_VERSION = 1
 PROJECT_STORE_DATA_KEY = "project_store"
 PROJECT_DATA_CACHE_KEY = "project_data_cache"
+PROJECT_LOAD_LOCK_KEY = "project_data_load_lock"
 PENDING_AUTOMATIONS_KEY = "pending_entity_automations"
+# Autosaves of a display draft are coalesced: the file is written once this many
+# seconds after the last change (and always on stop/unload, see async_flush).
+DRAFT_SAVE_DELAY = 3.0
+MIGRATION_SAVE_DELAY = 20.0
+
+
+class ProjectStore(Store):
+    """Project store with compact on-disk drafts and coalesced draft saves.
+
+    The in-memory data the integration works with stays exactly as before (full
+    drafts); only the disk form is compacted (draft_store.compact_draft) and it is
+    expanded again on load, so the rest of the code is unaffected.
+    """
+
+    _compact_cache: dict
+    _dirty: Any
+    pending_data: Any
+    needs_migration: bool
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._compact_cache = {}
+        self._dirty = None  # None = every draft must be recompacted
+        self.pending_data = None
+        self.needs_migration = False
+
+    async def async_load(self) -> Any:
+        raw = await super().async_load()
+        try:
+            data, self.needs_migration = expand_project_data(raw)
+        except Exception:  # noqa: BLE001 - unknown shape: hand it over untouched
+            _LOGGER.exception("dratek_eink: could not expand stored drafts; using stored data as is")
+            return raw
+        if self.needs_migration:
+            await self.hass.async_add_executor_job(self._backup_before_migration)
+        return data
+
+    def _backup_before_migration(self) -> None:
+        """One-time copy of the pre-migration file (never overwritten)."""
+        try:
+            source = self.path
+            target = f"{source}.pre-compact"
+            if os.path.exists(source) and not os.path.exists(target):
+                shutil.copyfile(source, target)
+        except OSError:
+            _LOGGER.warning("dratek_eink: could not write the pre-migration copy", exc_info=True)
+
+    def _disk_form(self, data: Any) -> Any:
+        dirty, self._dirty = self._dirty, set()
+        return serialize_project_data(data, self._compact_cache, dirty)
+
+    async def async_save(self, data: Any) -> None:  # type: ignore[override]
+        """Immediate full write (recompacts every draft: callers may mutate in place)."""
+        self._dirty = None
+        self.pending_data = None
+        self.needs_migration = False
+        await super().async_save(self._disk_form(data))
+
+    @callback
+    def async_queue_save(
+        self, data: Any, address: str | None = None, delay: float = DRAFT_SAVE_DELAY
+    ) -> None:
+        """Debounced write of the cache; only draft `address` is recompacted."""
+        if address is None or self._dirty is None:
+            self._dirty = None
+        else:
+            self._dirty.add(address)
+        self.pending_data = data
+        self.async_delay_save(self._pending_disk_form, delay)
+
+    def _pending_disk_form(self) -> Any:
+        data, self.pending_data = self.pending_data, None
+        self.needs_migration = False
+        return self._disk_form(data)
+
+    async def async_flush(self) -> None:
+        """Write a pending delayed save right now (stop / unload)."""
+        data = self.pending_data
+        if data is None:
+            return
+        await self.async_save(data)
 
 
 async def _clear_previous_entity_automation(
@@ -164,7 +253,7 @@ def _project_store(hass: HomeAssistant) -> Store:
     domain_data = hass.data.setdefault(DOMAIN, {})
     store = domain_data.get(PROJECT_STORE_DATA_KEY)
     if store is None:
-        store = Store(hass, PROJECT_STORE_VERSION, PROJECT_STORE_KEY)
+        store = ProjectStore(hass, PROJECT_STORE_VERSION, PROJECT_STORE_KEY)
         domain_data[PROJECT_STORE_DATA_KEY] = store
     return store
 
@@ -180,6 +269,20 @@ async def _load_project_data(hass: HomeAssistant) -> dict[str, Any]:
     cached = domain_data.get(PROJECT_DATA_CACHE_KEY)
     if isinstance(cached, dict):
         return cached
+    # Two callers arriving before the first load finished (setup and a panel
+    # request right after a restart) used to build two separate dicts; the one
+    # that lost the race kept receiving writes that were never persisted.
+    lock = domain_data.setdefault(PROJECT_LOAD_LOCK_KEY, asyncio.Lock())
+    async with lock:
+        cached = domain_data.get(PROJECT_DATA_CACHE_KEY)
+        if isinstance(cached, dict):
+            return cached
+        return await _load_project_data_locked(hass, domain_data)
+
+
+async def _load_project_data_locked(
+    hass: HomeAssistant, domain_data: dict[str, Any]
+) -> dict[str, Any]:
     normalized = normalize_project_data(await _project_store(hass).async_load())
     persisted_preferences = await async_load_gateway_preferences(hass)
     if persisted_preferences:
@@ -190,7 +293,19 @@ async def _load_project_data(hass: HomeAssistant) -> dict[str, Any]:
             hass, normalized["device_gateway_preferences"]
         )
     domain_data[PROJECT_DATA_CACHE_KEY] = normalized
+    store = _project_store(hass)
+    if store.needs_migration:
+        # One-time, lazy migration to the compact on-disk form (lossless, verified
+        # per draft; the old file was copied to <file>.pre-compact first).
+        store.async_queue_save(normalized, None, MIGRATION_SAVE_DELAY)
     return normalized
+
+
+async def async_flush_project_store(hass: HomeAssistant) -> None:
+    """Persist any debounced draft save (called on stop and unload)."""
+    store = hass.data.get(DOMAIN, {}).get(PROJECT_STORE_DATA_KEY)
+    if isinstance(store, ProjectStore):
+        await store.async_flush()
 
 
 def _normalize_address(address: str) -> str:

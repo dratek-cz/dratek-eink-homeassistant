@@ -1,0 +1,148 @@
+{
+ "id": "battery",
+ "group": "health",
+ "icon": "battery",
+ "title": {
+  "cs": "Baterie",
+  "en": "Battery"
+ },
+ "desc": {
+  "cs": "Procenta baterie s ikonou, barva podle úrovně.",
+  "en": "Battery percentage with a gauge, coloured by level."
+ },
+ "min": [
+  64,
+  32
+ ],
+ "rec": [
+  120,
+  56
+ ],
+ "slots": {
+  "level": {
+   "type": "number",
+   "label": {
+    "cs": "Baterie",
+    "en": "Battery"
+   },
+   "domains": [
+    "sensor"
+   ],
+   "sample": 76,
+   "unit": "%",
+   "name": "Telefon",
+   "device_class": "battery"
+  }
+ },
+ "props": {
+  "label": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Popisek (prázdné = název entity)",
+    "en": "Label (empty = entity name)"
+   }
+  },
+  "warn": {
+   "type": "number",
+   "default": 30,
+   "section": "data",
+   "label": {
+    "cs": "Výstraha pod",
+    "en": "Warning below"
+   }
+  },
+  "bad": {
+   "type": "number",
+   "default": 15,
+   "section": "data",
+   "label": {
+    "cs": "Problém pod",
+    "en": "Problem below"
+   }
+  }
+ },
+ "let": {
+  "lab": "label != '' ? label : level_n",
+  "st": "status(level, warn, bad, 'lo')",
+  "hh": "szi <= 1 ? 0 : clamp(round(h * 0.22), 16, 72)",
+  "gap": "hh > 0 ? p : 0",
+  "ry": "hh + gap",
+  "rh": "h - ry",
+  "gh0": "clamp(round(rh * 0.56), 12, 220)",
+  "gw0": "round(gh0 * 1.9)",
+  "gw": "gw0 > w * 0.5 ? round(w * 0.5) : gw0",
+  "gh": "gw0 > w * 0.5 ? round(gw / 1.9) : gh0",
+  "tw": "max(2, round(gh * 0.12))",
+  "bw": "gw - tw",
+  "sw": "clamp(round(gh / 28), 1, 6)",
+  "fr": "pct(level, 0, 100)",
+  "gy": "ry + (rh - gh) / 2"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "hh > 0",
+   "children": [
+    {
+     "t": "text",
+     "text": "lab",
+     "x": 0,
+     "y": "hh / 2",
+     "size": "fs(hh * 0.62)",
+     "maxw": "w",
+     "color": "ink"
+    }
+   ]
+  },
+  {
+   "t": "rect",
+   "x": 0,
+   "y": "gy",
+   "w": "bw",
+   "h": "gh",
+   "stroke": "fg",
+   "sw": "sw",
+   "rx": "min(3, round(gh * 0.15))"
+  },
+  {
+   "t": "rect",
+   "x": "bw",
+   "y": "gy + gh * 0.3",
+   "w": "tw",
+   "h": "gh * 0.4",
+   "fill": "fg"
+  },
+  {
+   "t": "if",
+   "cond": "level_ok && fr > 0",
+   "children": [
+    {
+     "t": "rect",
+     "x": "sw + 2",
+     "y": "gy + sw + 2",
+     "w": "(bw - 2 * (sw + 2)) * fr",
+     "h": "gh - 2 * (sw + 2)",
+     "fill": "tone(st)"
+    }
+   ]
+  },
+  {
+   "t": "bignum",
+   "x": "gw + g",
+   "y": "ry",
+   "w": "w - gw - g",
+   "h": "rh",
+   "text": "level_t",
+   "unit": "level_ok ? level_u : ''",
+   "color": "tonet(st)"
+  }
+ ],
+ "cat": "health",
+ "kw": {
+  "cs": "baterie akumulátor nabití",
+  "en": "battery charge level"
+ },
+ "feat": 4
+}

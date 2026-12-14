@@ -36,6 +36,10 @@ COMPONENT = ROOT / "custom_components" / "dratek_eink"
 PACKAGE = "dratek_gateway_isolation_test"
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _public_compat import load_real_const  # noqa: E402
+
+
 def _load_queue_module():
     package = types.ModuleType(PACKAGE)
     package.__path__ = [str(COMPONENT)]
@@ -56,7 +60,8 @@ def _load_queue_module():
         }
     )
 
-    const = types.ModuleType(f"{PACKAGE}.const")
+    # Redesign port: queue.py now imports virtual_displays, which needs the full const.
+    const = load_real_const(f"{PACKAGE}.const", COMPONENT)
     const.DOMAIN = "dratek_eink"
     const.PANEL_VERSION = "test"
     # queue.py reaches routing.py for the shared route ranking, and that

@@ -1,0 +1,795 @@
+{
+ "id": "status_light",
+ "group": "values",
+ "cat": "gauges",
+ "sub": "state",
+ "icon": "alert-circle",
+ "title": {
+  "cs": "Semafor a stavová dlaždice",
+  "en": "Traffic light and status tile"
+ },
+ "desc": {
+  "cs": "Stav v pořádku / výstraha / problém jako semafor, velká dlaždice nebo puntík – podle zapnutí nebo prahů.",
+  "en": "OK / warning / problem as a traffic light, tile or dot – by on/off state or thresholds."
+ },
+ "kw": {
+  "cs": "semafor stav dlaždice výstraha alarm kontrolka signalizace",
+  "en": "traffic light status tile warning alarm indicator"
+ },
+ "min": [
+  36,
+  22
+ ],
+ "rec": [
+  180,
+  72
+ ],
+ "slots": {
+  "value": {
+   "type": "any",
+   "label": {
+    "cs": "Entita",
+    "en": "Entity"
+   },
+   "domains": [
+    "binary_sensor",
+    "switch",
+    "sensor",
+    "input_boolean",
+    "light",
+    "lock",
+    "cover",
+    "alarm_control_panel",
+    "input_number",
+    "number"
+   ],
+   "sample": "on",
+   "unit": "",
+   "name": "Čerpadlo"
+  }
+ },
+ "props": {
+  "label": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Popisek (prázdné = název entity)",
+    "en": "Label (empty = entity name)"
+   }
+  },
+  "show_label": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit popisek",
+    "en": "Show label"
+   }
+  },
+  "show_value": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit hodnotu",
+    "en": "Show value"
+   }
+  },
+  "form": {
+   "type": "select",
+   "default": "tile",
+   "section": "look",
+   "label": {
+    "cs": "Vzhled",
+    "en": "Look"
+   },
+   "options": [
+    [
+     "tile",
+     {
+      "cs": "Dlaždice",
+      "en": "Tile"
+     }
+    ],
+    [
+     "lights",
+     {
+      "cs": "Semafor",
+      "en": "Traffic light"
+     }
+    ],
+    [
+     "dot",
+     {
+      "cs": "Puntík s textem",
+      "en": "Dot with text"
+     }
+    ]
+   ]
+  },
+  "mode": {
+   "type": "select",
+   "default": "onoff",
+   "section": "data",
+   "label": {
+    "cs": "Stav se určuje",
+    "en": "State comes from"
+   },
+   "options": [
+    [
+     "onoff",
+     {
+      "cs": "Zapnuto / vypnuto",
+      "en": "On / off"
+     }
+    ],
+    [
+     "threshold",
+     {
+      "cs": "Prahy čísla",
+      "en": "Number thresholds"
+     }
+    ]
+   ]
+  },
+  "on_state": {
+   "type": "select",
+   "default": "ok",
+   "section": "limits",
+   "label": {
+    "cs": "Zapnuto znamená",
+    "en": "On means"
+   },
+   "options": [
+    [
+     "ok",
+     {
+      "cs": "V pořádku",
+      "en": "OK"
+     }
+    ],
+    [
+     "warn",
+     {
+      "cs": "Výstraha",
+      "en": "Warning"
+     }
+    ],
+    [
+     "bad",
+     {
+      "cs": "Problém",
+      "en": "Problem"
+     }
+    ]
+   ],
+   "when": [
+    "mode",
+    "==",
+    "onoff"
+   ]
+  },
+  "off_state": {
+   "type": "select",
+   "default": "bad",
+   "section": "limits",
+   "label": {
+    "cs": "Vypnuto znamená",
+    "en": "Off means"
+   },
+   "options": [
+    [
+     "ok",
+     {
+      "cs": "V pořádku",
+      "en": "OK"
+     }
+    ],
+    [
+     "warn",
+     {
+      "cs": "Výstraha",
+      "en": "Warning"
+     }
+    ],
+    [
+     "bad",
+     {
+      "cs": "Problém",
+      "en": "Problem"
+     }
+    ]
+   ],
+   "when": [
+    "mode",
+    "==",
+    "onoff"
+   ]
+  },
+  "dir": {
+   "type": "select",
+   "default": "hi",
+   "section": "limits",
+   "label": {
+    "cs": "Směr prahů",
+    "en": "Threshold direction"
+   },
+   "options": [
+    [
+     "hi",
+     {
+      "cs": "Vyšší = horší",
+      "en": "Higher is worse"
+     }
+    ],
+    [
+     "lo",
+     {
+      "cs": "Nižší = horší",
+      "en": "Lower is worse"
+     }
+    ]
+   ],
+   "when": [
+    "mode",
+    "==",
+    "threshold"
+   ]
+  },
+  "warn": {
+   "type": "number",
+   "default": 70,
+   "section": "limits",
+   "label": {
+    "cs": "Práh výstrahy",
+    "en": "Warning threshold"
+   },
+   "when": [
+    "mode",
+    "==",
+    "threshold"
+   ]
+  },
+  "bad": {
+   "type": "number",
+   "default": 90,
+   "section": "limits",
+   "label": {
+    "cs": "Práh problému",
+    "en": "Problem threshold"
+   },
+   "when": [
+    "mode",
+    "==",
+    "threshold"
+   ]
+  },
+  "text_ok": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Text, když je vše v pořádku",
+    "en": "Text when OK"
+   }
+  },
+  "text_warn": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Text při výstraze",
+    "en": "Text on warning"
+   }
+  },
+  "text_bad": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Text při problému",
+    "en": "Text on problem"
+   }
+  },
+  "c_ok": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva „v pořádku“",
+    "en": "OK colour"
+   }
+  },
+  "c_warn": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva výstrahy",
+    "en": "Warning colour"
+   }
+  },
+  "c_bad": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva problému",
+    "en": "Problem colour"
+   }
+  },
+  "c_label": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva popisků",
+    "en": "Label colour"
+   }
+  }
+ },
+ "let": {
+  "lab": "show_label ? (label != '' ? label : value_n) : ''",
+  "lc": "ink(c_label, ink)",
+  "vu": "value_ok ? value_u : ''",
+  "vs": "abs(value) >= 1000000 ? cat(nf(value / 1000000, 1), 'M') : (abs(value) >= 10000 ? cat(nf(value / 1000, 0), 'k') : value_t)",
+  "vtxt": "cat(value_t, value_ok && value_u != '' ? ' ' : '', value_ok ? value_u : '')",
+  "state": "!value_ok ? 'none' : (mode == 'onoff' ? (value_on ? on_state : off_state) : (value == null ? (value_s ? 'ok' : 'none') : status(value, warn, bad, dir)))",
+  "custom": "state == 'ok' ? text_ok : (state == 'warn' ? text_warn : (state == 'bad' ? text_bad : ''))",
+  "txt": "!show_value ? '' : (state == 'none' ? tx('nodata', lang == 'en' ? 'No data' : 'Bez dat') : (custom != '' ? custom : (mode == 'onoff' || value == null ? (value_on ? (lang == 'en' ? 'On' : 'Zapnuto') : (lang == 'en' ? 'Off' : 'Vypnuto')) : vtxt)))",
+  "ic": "state == 'ok' ? 'check-circle' : (state == 'bad' ? 'alert-circle' : (state == 'warn' ? 'alert-circle-outline' : 'help-circle-outline'))",
+  "col_bad": "ink(c_bad, pal == 'bw' ? fg : red)",
+  "col_warn": "c_warn != 'auto' ? ink(c_warn, yellow) : (pal == 'bwry' || pal == 'color' ? yellow : (pal == 'bwr' ? shade('mid', red, bg) : shade('mid', fg, bg)))",
+  "col_ok": "ink(c_ok, pal == 'color' ? green : fg)",
+  "solid": "state == 'bad' || (state == 'warn' && (pal == 'bwry' || pal == 'color' || c_warn != 'auto')) || (state == 'ok' && (pal == 'color' || c_ok != 'auto'))",
+  "sfill": "state == 'bad' ? col_bad : (state == 'warn' ? col_warn : (state == 'ok' ? col_ok : shade('light', fg, bg)))",
+  "tbg": "solid ? sfill : bg",
+  "tfg": "solid ? onc(tbg) : (state == 'warn' && pal == 'bwr' ? red : fg)",
+  "mini": "h < 26 || w < 40",
+  "stack": "h >= 80 && w < h * 1.7",
+  "pd": "clamp(round(min(w, h) * 0.08), 2, 16)",
+  "isz": "form != 'tile' ? 0 : (stack ? round(min(h * 0.42, w * 0.6)) : (w >= 90 ? round(min(h - pd * 2, w * 0.3)) : 0))",
+  "tx": "stack ? pd : (isz > 0 ? pd * 2 + isz : pd)",
+  "tww": "w - tx - pd",
+  "two": "lab != '' && txt != '' && (stack || h >= 40)",
+  "main": "txt != '' ? txt : lab",
+  "mf": "fit(main, tww, stack ? clamp(h * 0.17, 12, 44) : clamp(h * (two ? 0.36 : 0.46), 10, 60), 10)",
+  "sf": "fs(clamp(mf * 0.66, 10, 26))",
+  "vert": "form == 'lights' && h > w * 1.25",
+  "ld": "vert ? floor(min(w, (h - (lab != '' && h >= 100 && w < h * 0.5 ? 20 : 0)) / 3)) : floor(min((w) / 3, h - (h >= 70 && (txt != '' || lab != '') ? clamp(h * 0.3, 18, 44) : 0)))",
+  "lr": "max(3, ld / 2 - max(1, round(ld * 0.07)))",
+  "cap_h": "!vert && h >= 70 && (txt != '' || lab != '') ? h - ld : 0"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "form == 'tile'",
+   "children": [
+    {
+     "t": "box",
+     "x": 0,
+     "y": 0,
+     "w": "w",
+     "h": "h",
+     "fill": "tbg",
+     "stroke": "solid && state != 'warn' ? tbg : fg",
+     "sw": "mini ? 1 : (state == 'warn' && !solid ? 4 : 2)",
+     "r": "min(10, floor(min(w, h) * 0.12))"
+    },
+    {
+     "t": "if",
+     "cond": "state == 'warn' && !solid && min(w, h) >= 36",
+     "children": [
+      {
+       "t": "box",
+       "x": 7,
+       "y": 7,
+       "w": "w - 14",
+       "h": "h - 14",
+       "stroke": "fg",
+       "sw": 1,
+       "r": 3
+      }
+     ]
+    },
+    {
+     "t": "if",
+     "cond": "isz >= 12",
+     "children": [
+      {
+       "t": "icon",
+       "name": "ic",
+       "x": "stack ? (w - isz) / 2 : pd",
+       "y": "stack ? max(pd, (h - isz - mf * (two ? 1.9 : 1)) / 2) : (h - isz) / 2",
+       "size": "isz",
+       "color": "tfg",
+       "shadow": false
+      }
+     ]
+    },
+    {
+     "t": "let",
+     "vars": {
+      "tcx": "stack ? w / 2 : tx",
+      "iy": "stack ? max(pd, (h - isz - mf * (two ? 1.9 : 1)) / 2) + isz + 4 : 0"
+     },
+     "children": [
+      {
+       "t": "if",
+       "cond": "two",
+       "children": [
+        {
+         "t": "if",
+         "cond": "stack",
+         "children": [
+          {
+           "t": "text",
+           "text": "main",
+           "x": "w / 2",
+           "y": "iy + mf * 0.55",
+           "size": "mf",
+           "color": "tfg",
+           "maxw": "w - pd * 2",
+           "anchor": "'middle'"
+          },
+          {
+           "t": "text",
+           "text": "lab",
+           "x": "w / 2",
+           "y": "iy + mf * 1.1 + sf * 0.7",
+           "size": "sf",
+           "color": "tfg",
+           "maxw": "w - pd * 2",
+           "anchor": "'middle'"
+          }
+         ],
+         "else": [
+          {
+           "t": "text",
+           "text": "main",
+           "x": "tx",
+           "y": "h / 2 + sf * 0.62",
+           "size": "mf",
+           "color": "tfg",
+           "maxw": "tww"
+          },
+          {
+           "t": "text",
+           "text": "lab",
+           "x": "tx",
+           "y": "h / 2 - mf * 0.52",
+           "size": "sf",
+           "color": "tfg",
+           "maxw": "tww"
+          }
+         ]
+        }
+       ],
+       "else": [
+        {
+         "t": "if",
+         "cond": "stack",
+         "children": [
+          {
+           "t": "text",
+           "text": "main",
+           "x": "w / 2",
+           "y": "isz >= 12 ? iy + mf * 0.6 : h / 2",
+           "size": "mf",
+           "color": "tfg",
+           "maxw": "w - pd * 2",
+           "anchor": "'middle'"
+          }
+         ],
+         "else": [
+          {
+           "t": "if",
+           "cond": "isz > 0",
+           "children": [
+            {
+             "t": "text",
+             "text": "main",
+             "x": "tx",
+             "y": "h / 2",
+             "size": "mf",
+             "color": "tfg",
+             "maxw": "tww"
+            }
+           ],
+           "else": [
+            {
+             "t": "text",
+             "text": "main",
+             "x": "w / 2",
+             "y": "h / 2",
+             "size": "mf",
+             "color": "tfg",
+             "maxw": "w - pd * 2",
+             "anchor": "'middle'"
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "form == 'lights'",
+   "children": [
+    {
+     "t": "let",
+     "vars": {
+      "lx0": "vert ? (w >= ld + 54 ? 0 : floor((w - ld) / 2)) : floor((w - ld * 3) / 2)",
+      "ly0": "vert ? floor((h - ld * 3) / 2) : 0"
+     },
+     "children": [
+      {
+       "t": "for",
+       "children": [
+        {
+         "t": "let",
+         "vars": {
+          "cx": "vert ? lx0 + ld / 2 : lx0 + ld * i + ld / 2",
+          "cy": "vert ? ly0 + ld * i + ld / 2 : ly0 + ld / 2",
+          "key": "at(['bad', 'warn', 'ok'], i)"
+         },
+         "children": [
+          {
+           "t": "if",
+           "cond": "key == state",
+           "children": [
+            {
+             "t": "sector",
+             "cx": "cx",
+             "cy": "cy",
+             "r": "lr",
+             "th": "lr",
+             "a0": 0,
+             "a1": 360,
+             "fill": "at([col_bad, col_warn, col_ok], i)"
+            },
+            {
+             "t": "sector",
+             "cx": "cx",
+             "cy": "cy",
+             "r": "lr",
+             "th": "max(1, round(ld * 0.05))",
+             "a0": 0,
+             "a1": 360,
+             "fill": "fg"
+            }
+           ],
+           "else": [
+            {
+             "t": "sector",
+             "cx": "cx",
+             "cy": "cy",
+             "r": "lr",
+             "th": "max(1, round(ld * 0.04))",
+             "a0": 0,
+             "a1": 360,
+             "fill": "fg"
+            },
+            {
+             "t": "if",
+             "cond": "lr >= 9",
+             "children": [
+              {
+               "t": "sector",
+               "cx": "cx",
+               "cy": "cy",
+               "r": "max(2, round(lr * 0.18))",
+               "th": "max(2, round(lr * 0.18))",
+               "a0": 0,
+               "a1": 360,
+               "fill": "fg"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ],
+       "n": 3
+      },
+      {
+       "t": "if",
+       "cond": "cap_h >= 14",
+       "children": [
+        {
+         "t": "text",
+         "text": "txt != '' ? (lab != '' ? cat(lab, ': ', txt) : txt) : lab",
+         "x": "w / 2",
+         "y": "ld + cap_h / 2",
+         "size": "fs(clamp(cap_h * 0.55, 10, 30))",
+         "color": "lc",
+         "maxw": "w",
+         "anchor": "'middle'"
+        }
+       ]
+      },
+      {
+       "t": "if",
+       "cond": "vert && w >= ld + 54",
+       "children": [
+        {
+         "t": "text",
+         "text": "main",
+         "x": "ld + g",
+         "y": "h / 2 + (lab != '' && txt != '' ? 10 : 0)",
+         "size": "fit(main, w - ld - g, clamp(h * 0.14, 12, 40), 10)",
+         "color": "lc",
+         "maxw": "w - ld - g"
+        },
+        {
+         "t": "if",
+         "cond": "lab != '' && txt != ''",
+         "children": [
+          {
+           "t": "text",
+           "text": "lab",
+           "x": "ld + g",
+           "y": "h / 2 - fit(main, w - ld - g, clamp(h * 0.14, 12, 40), 10) * 0.7",
+           "size": "fs(clamp(h * 0.09, 10, 24))",
+           "color": "lc",
+           "maxw": "w - ld - g"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "form == 'dot'",
+   "children": [
+    {
+     "t": "let",
+     "vars": {
+      "d": "floor(min(h * 0.72, w * 0.3, 90))"
+     },
+     "children": [
+      {
+       "t": "if",
+       "cond": "state == 'none' || (!solid && state == 'ok' && pal != 'bw' && pal != 'bwr' && pal != 'bwry')",
+       "children": [
+        {
+         "t": "sector",
+         "cx": "d / 2",
+         "cy": "h / 2",
+         "r": "d / 2",
+         "th": 2,
+         "a0": 0,
+         "a1": 360,
+         "fill": "fg"
+        }
+       ],
+       "else": [
+        {
+         "t": "if",
+         "cond": "state == 'ok' && pal != 'color'",
+         "children": [
+          {
+           "t": "sector",
+           "cx": "d / 2",
+           "cy": "h / 2",
+           "r": "d / 2",
+           "th": "max(2, round(d * 0.12))",
+           "a0": 0,
+           "a1": 360,
+           "fill": "fg"
+          },
+          {
+           "t": "icon",
+           "name": "'check'",
+           "x": "d * 0.2",
+           "y": "h / 2 - d * 0.3",
+           "size": "d * 0.6",
+           "color": "fg",
+           "shadow": false
+          }
+         ],
+         "else": [
+          {
+           "t": "sector",
+           "cx": "d / 2",
+           "cy": "h / 2",
+           "r": "d / 2",
+           "th": "d / 2",
+           "a0": 0,
+           "a1": 360,
+           "fill": "sfill"
+          },
+          {
+           "t": "sector",
+           "cx": "d / 2",
+           "cy": "h / 2",
+           "r": "d / 2",
+           "th": 1,
+           "a0": 0,
+           "a1": 360,
+           "fill": "fg"
+          },
+          {
+           "t": "if",
+           "cond": "d >= 18 && (state == 'bad' || solid)",
+           "children": [
+            {
+             "t": "if",
+             "cond": "state == 'bad'",
+             "children": [
+              {
+               "t": "icon",
+               "name": "'close'",
+               "x": "d * 0.2",
+               "y": "h / 2 - d * 0.3",
+               "size": "d * 0.6",
+               "color": "onc(sfill)",
+               "shadow": false
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "t": "if",
+       "cond": "two",
+       "children": [
+        {
+         "t": "text",
+         "text": "lab",
+         "x": "d + g",
+         "y": "h / 2 - mf * 0.5",
+         "size": "sf",
+         "color": "lc",
+         "maxw": "w - d - g"
+        },
+        {
+         "t": "text",
+         "text": "main",
+         "x": "d + g",
+         "y": "h / 2 + sf * 0.66",
+         "size": "fit(main, w - d - g, clamp(h * 0.36, 10, 52), 10)",
+         "color": "lc",
+         "maxw": "w - d - g"
+        }
+       ],
+       "else": [
+        {
+         "t": "text",
+         "text": "main",
+         "x": "d + g",
+         "y": "h / 2",
+         "size": "fit(main, w - d - g, clamp(h * 0.46, 10, 52), 10)",
+         "color": "lc",
+         "maxw": "w - d - g"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "colors": [
+  "c_ok",
+  "c_warn",
+  "c_bad",
+  "c_label",
+  "c_bg"
+ ]
+}

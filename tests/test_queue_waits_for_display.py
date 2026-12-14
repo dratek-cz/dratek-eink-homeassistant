@@ -255,17 +255,20 @@ class WaitingUploadWiringTests(unittest.TestCase):
         self.assertIn("async_notify_display_seen", seen_branch.split("for address,")[0])
 
     def test_the_queue_tab_explains_a_held_upload_and_keeps_cancel(self) -> None:
+        # Redesign port: the queue list is drawn by the "Odesilani" section
+        # (panel-sending.mixin.js); panel-queue.mixin.js keeps the helper.
         root = Path(__file__).resolve().parents[1]
-        mixin = (
-            root / "custom_components" / "dratek_eink" / "frontend" / "panel"
-            / "panel-queue.mixin.js"
-        ).read_text(encoding="utf-8")
+        panel = root / "custom_components" / "dratek_eink" / "frontend" / "panel"
+        mixin = (panel / "panel-queue.mixin.js").read_text(encoding="utf-8")
+        sending = (panel / "panel-sending.mixin.js").read_text(encoding="utf-8")
         self.assertIn("_queueJobIsWaitingForDisplay(job) {", mixin)
-        self.assertIn("Čeká na displej", mixin)
-        # The cancel button is still gated on "queued", which is exactly the
+        self.assertIn("const holding = job.waiting_for_display === true;", sending)
+        self.assertIn("\u010cek\u00e1 na displej", sending)
+        # The cancel button is still drawn for "queued", which is exactly the
         # status a held job keeps - that is the point of holding it there.
-        self.assertIn('status === "queued" ? `<button', mixin)
-        self.assertIn("Zrušit čekající nahrání", mixin)
+        queued = sending.split('if (status === "queued") {')[1].split("// finished")[0]
+        self.assertIn('data-cancel-queue-job="${id}"', queued)
+        self.assertIn("Zru\u0161it \u010dekaj\u00edc\u00ed nahr\u00e1n\u00ed", queued)
 
 
 if __name__ == "__main__":

@@ -30,36 +30,6 @@ export const historyMixin = {
     if (last && JSON.stringify(last) === JSON.stringify(snapshot)) return;
     this._undoStack.push(snapshot);
     if (this._undoStack.length > this._historyLimit) this._undoStack.shift();
-    this._redoStack = [];
-  },
-
-  _restoreHistory(snapshot) {
-    this._objects = structuredClone(snapshot.objects || []);
-    this._selectedIds = [...(snapshot.selectedIds || [])];
-    this._variables = structuredClone(snapshot.variables || {});
-    this._orientation = snapshot.orientation || "landscape";
-    this._displayTransform = snapshot.displayTransform || "rotate_cw";
-    this._invertColors = false;
-    this._backgroundColor = ["white", "black", "red"].includes(snapshot.backgroundColor) ? snapshot.backgroundColor : "white";
-    this._projectName = snapshot.projectName || "Novy navrh";
-    this._selectedProjectId = snapshot.selectedProjectId || "";
-    this._nextId = snapshot.nextId || this._nextObjectId();
-    this._fitZoom();
-    this._render();
-    this._paint();
-    this._scheduleDraftSave();
-  },
-
-  _undo() {
-    if (!this._undoStack.length) return;
-    this._redoStack.push(this._historySnapshot());
-    this._restoreHistory(this._undoStack.pop());
-  },
-
-  _redo() {
-    if (!this._redoStack.length) return;
-    this._undoStack.push(this._historySnapshot());
-    this._restoreHistory(this._redoStack.pop());
   },
 
   _isTypingEvent(event) {
@@ -71,25 +41,24 @@ export const historyMixin = {
   },
 
   _onKeyDown(event) {
-    if (event.key === "Escape" && this._templateSettingsDialogOpen) {
+    // Editor šablon v3 má vlastní klávesy (panel-editor-v3.mixin.js).
+    if (this._e3Open) return;
+    if (event.key === "Escape" && this._confirmDeleteTemplateId) {
       event.preventDefault();
-      this._templateSettingsDialogOpen = false;
-      this._render();
-      this._paint();
+      this._cancelTemplateDeleteConfirm(true);
       return;
     }
-    if (event.key === "Escape" && this._symbolPickerOpen) {
+    if (event.key === "Escape" && this._templateEditMenuId) {
       event.preventDefault();
-      this._symbolPickerOpen = false;
-      this._render();
-      this._paint();
+      this._setTemplateEditMenu("");
       return;
     }
-    if (event.key === "Escape" && this._displayCatalogOpen) {
+    if (event.key === "Escape" && this._displayTemplateLayoutMenuOpen) {
       event.preventDefault();
-      this._displayCatalogOpen = false;
+      this._displayTemplateLayoutMenuOpen = false;
       this._render();
       this._paint();
+      this.shadowRoot?.querySelector("[data-display-grid-layout-menu]")?.focus?.({ preventScroll: true });
       return;
     }
     if (this._isTypingEvent(event)) return;
@@ -122,44 +91,5 @@ export const historyMixin = {
       }
       return;
     }
-    if (this._activeTab !== "designer" || !this._device()) return;
-    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key) && this._selectedIds.length) {
-      event.preventDefault();
-      const step = event.shiftKey ? 10 : 1;
-      const dx = event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0;
-      const dy = event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0;
-      this._moveSelectedByKeyboard(dx, dy);
-      return;
-    }
-    if ((event.key === "Delete" || event.key === "Backspace") && this._selectedIds.length) {
-      event.preventDefault();
-      this._deleteSelected();
-      return;
-    }
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && !event.shiftKey) {
-      event.preventDefault();
-      this._undo();
-      return;
-    }
-    if ((event.ctrlKey || event.metaKey) && (event.key.toLowerCase() === "y" || (event.shiftKey && event.key.toLowerCase() === "z"))) {
-      event.preventDefault();
-      this._redo();
-    }
-  },
-
-  _moveSelectedByKeyboard(dx, dy) {
-    if (!this._selectedIds.length || (!dx && !dy)) return;
-    this._pushHistory();
-    for (const object of this._objects.filter((item) => this._selectedIds.includes(item.id))) {
-      object.x = Math.round(Number(object.x || 0) + dx);
-      object.y = Math.round(Number(object.y || 0) + dy);
-      if (object.type === "line") {
-        object.x2 = Math.round(Number(object.x2 || 0) + dx);
-        object.y2 = Math.round(Number(object.y2 || 0) + dy);
-      }
-    }
-    this._paint();
-    this._syncProperties();
-    this._scheduleDraftSave();
   },
 };

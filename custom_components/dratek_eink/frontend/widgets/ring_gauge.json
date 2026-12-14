@@ -1,0 +1,254 @@
+{
+ "id": "ring_gauge",
+ "group": "values",
+ "icon": "chart-donut",
+ "title": {
+  "cs": "Kruhový ukazatel",
+  "en": "Ring gauge"
+ },
+ "desc": {
+  "cs": "Hodnota v kruhu podle rozsahu, s popiskem. Pro vlhkost, zaplnění, výkon.",
+  "en": "A value on a ring against a range, with a label."
+ },
+ "min": [
+  48,
+  48
+ ],
+ "rec": [
+  96,
+  96
+ ],
+ "slots": {
+  "value": {
+   "type": "number",
+   "label": {
+    "cs": "Hodnota",
+    "en": "Value"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "number"
+   ],
+   "sample": 68,
+   "unit": "%",
+   "name": "Vlhkost"
+  }
+ },
+ "props": {
+  "label": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Popisek (prázdné = název entity)",
+    "en": "Label (empty = entity name)"
+   }
+  },
+  "min": {
+   "type": "number",
+   "default": 0,
+   "section": "data",
+   "label": {
+    "cs": "Od",
+    "en": "From"
+   }
+  },
+  "max": {
+   "type": "number",
+   "default": 100,
+   "section": "data",
+   "label": {
+    "cs": "Do",
+    "en": "To"
+   }
+  },
+  "thick": {
+   "type": "select",
+   "default": "normal",
+   "section": "look",
+   "label": {
+    "cs": "Tloušťka",
+    "en": "Thickness"
+   },
+   "options": [
+    [
+     "thin",
+     {
+      "cs": "Tenký",
+      "en": "Thin"
+     }
+    ],
+    [
+     "normal",
+     {
+      "cs": "Střední",
+      "en": "Medium"
+     }
+    ],
+    [
+     "thick",
+     {
+      "cs": "Tlustý",
+      "en": "Thick"
+     }
+    ]
+   ]
+  },
+  "tone": {
+   "type": "select",
+   "default": "off",
+   "section": "data",
+   "label": {
+    "cs": "Barva podle hodnoty",
+    "en": "Colour by value"
+   },
+   "options": [
+    [
+     "off",
+     {
+      "cs": "Bez barev",
+      "en": "No colours"
+     }
+    ],
+    [
+     "hi",
+     {
+      "cs": "Vyšší = horší",
+      "en": "Higher is worse"
+     }
+    ],
+    [
+     "lo",
+     {
+      "cs": "Nižší = horší",
+      "en": "Lower is worse"
+     }
+    ]
+   ]
+  },
+  "warn": {
+   "type": "number",
+   "default": 70,
+   "section": "data",
+   "label": {
+    "cs": "Výstraha od",
+    "en": "Warning from"
+   },
+   "when": [
+    "tone",
+    "!=",
+    "off"
+   ]
+  },
+  "bad": {
+   "type": "number",
+   "default": 90,
+   "section": "data",
+   "label": {
+    "cs": "Problém od",
+    "en": "Problem from"
+   },
+   "when": [
+    "tone",
+    "!=",
+    "off"
+   ]
+  }
+ },
+ "let": {
+  "lab": "label != '' ? label : value_n",
+  "st": "tone == 'off' ? 'none' : status(value, warn, bad, tone)",
+  "frac": "pct(value, min, max)",
+  "rc": "tone == 'off' ? (pal == 'color' ? info : hot) : tone(st)",
+  "side": "shape == 'wide' || (shape == 'land' && w >= 150)",
+  "lh": "side || szi <= 1 || lab == '' ? 0 : clamp(round(h * 0.2), 14, 56)",
+  "gp": "lh > 0 ? p : 0",
+  "dia": "round(side ? min(h, w * 0.5) : min(w, h - lh - gp))",
+  "th": "clamp(round(dia * (thick == 'thin' ? 0.07 : thick == 'thick' ? 0.17 : 0.11)), 3, 48)",
+  "top": "side ? round((h - dia) / 2) : round((h - dia - lh - gp) / 2)",
+  "cx": "side ? dia / 2 : w / 2",
+  "cy": "top + dia / 2",
+  "ib": "(dia - th * 2) * 0.8",
+  "lw": "w - dia - g",
+  "lf": "fs(clamp(h * 0.18, 10, 56))",
+  "nl": "len(wrap(lab, lw, lf, true, 3))"
+ },
+ "draw": [
+  {
+   "t": "arc",
+   "cx": "cx",
+   "cy": "cy",
+   "r": "dia / 2 - th / 2",
+   "a0": 0,
+   "a1": 360,
+   "sw": "th",
+   "color": "shade('light', fg)"
+  },
+  {
+   "t": "if",
+   "cond": "frac > 0 && value_ok",
+   "children": [
+    {
+     "t": "arc",
+     "cx": "cx",
+     "cy": "cy",
+     "r": "dia / 2 - th / 2",
+     "a0": 0,
+     "a1": "frac >= 1 ? 360 : frac * 360",
+     "sw": "th",
+     "color": "rc"
+    }
+   ]
+  },
+  {
+   "t": "bignum",
+   "x": "cx - ib / 2",
+   "y": "cy - ib * 0.3",
+   "w": "ib",
+   "h": "ib * 0.6",
+   "anchor": "'middle'",
+   "text": "value_t",
+   "unit": "value_ok ? value_u : ''",
+   "color": "tonet(st)"
+  },
+  {
+   "t": "if",
+   "cond": "lh > 0",
+   "children": [
+    {
+     "t": "text",
+     "text": "lab",
+     "x": "w / 2",
+     "y": "top + dia + gp + lh / 2",
+     "size": "fs(lh * 0.62)",
+     "anchor": "'middle'",
+     "maxw": "w",
+     "color": "ink"
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "side && lab != ''",
+   "children": [
+    {
+     "t": "para",
+     "text": "lab",
+     "x": "dia + g",
+     "y": "(h - nl * round(lf * 1.2)) / 2",
+     "w": "lw",
+     "size": "lf",
+     "lines": 3,
+     "color": "ink"
+    }
+   ]
+  }
+ ],
+ "cat": "gauges",
+ "kw": {
+  "cs": "kruh kruhový procenta ukazatel vlhkost zaplnění",
+  "en": "ring circle percent gauge humidity fill level"
+ },
+ "feat": 7
+}

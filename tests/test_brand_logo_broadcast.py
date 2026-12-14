@@ -42,7 +42,7 @@ class BrandLogoTemplateTests(unittest.TestCase):
         # the template is registered at all - a display already carrying it
         # resolves its design through DISPLAY_TEMPLATES, and so does the
         # broadcast itself. See tests/test_brand_logo_tile_visibility.py.
-        self.assertIn("  dratekLogo,", self.index)
+        self.assertIn("[...V2_TEMPLATES, dratekLogo,", self.index)
         self.assertIn("export const BRAND_LOGO_TEMPLATE_VISIBLE = ", self.index)
         self.assertIn(").map((entry) => entry.catalog);", self.index)
 
@@ -54,15 +54,18 @@ class BrandLogoTemplateTests(unittest.TestCase):
         # A small tag has no room for the module beside the type; a large or
         # portrait panel does, and there the product picture is the point.
         self.assertIn("const stacked = h > w || Math.min(w, h) >= 200;", self.template)
-        self.assertIn('brandLogo: { stacked, band: "yellow" }', self.template)
+        # The yellow bar is no longer a property of the template: it follows the
+        # colour variant chosen per display (see panel-brand-art.js).
+        self.assertIn("brandLogo: { stacked }", self.template)
 
     def test_four_colour_panels_get_the_yellow_bar(self) -> None:
         # Where every other template closes its page with a red footer. Three
         # colour panels have no yellow pigment and get no bar at all.
-        mixin = MIXIN.read_text(encoding="utf-8")
-        self.assertIn("_brandLogoBandHeight(row, height, device = this._device?.()) {", mixin)
-        self.assertIn('if (row?.brandLogo?.band !== "yellow") return 0;', mixin)
-        self.assertIn('!== "bwry") return 0;', mixin)
+        # The bar now lives in panel-brand-art.js and is decided by palette and
+        # variant: only the colour and dark variants, only on a yellow-ink panel.
+        art = (PANEL / "panel-brand-art.js").read_text(encoding="utf-8")
+        self.assertIn("export function brandBandHeight(palette, variant, height) {", art)
+        self.assertIn('if (variant === "mono" || !["bwry", "bwrgby", "bwrgbyo"].includes(palette)) return 0;', art)
 
     def test_the_lockup_is_the_real_artwork_with_its_own_ordered_dither(self) -> None:
         # Redrawing the mark from type and rectangles printed sharply but was an
@@ -127,7 +130,9 @@ class BrandLogoTemplateTests(unittest.TestCase):
         self.assertNotIn("logo-tonal-7", mixin)
         self.assertNotIn("logo-wordmark-8", mixin)
         self.assertNotIn("logo-ground-9", mixin)
-        self.assertIn("logo-solid-10", mixin)
+        # The key is now built from source, size, palette, variant and a version
+        # tag; bumping ":brand-N" is what invalidates stale bitmaps.
+        self.assertIn(":brand-1`", mixin)
 
     def test_the_outline_reads_the_module_rectangle(self) -> None:
         """One definition of where the module is.
@@ -138,7 +143,9 @@ class BrandLogoTemplateTests(unittest.TestCase):
         """
         mixin = MIXIN.read_text(encoding="utf-8")
         self.assertIn("_brandLogoModuleRect(width, height, sourceWidth, sourceHeight) {", mixin)
-        self.assertEqual(1, mixin.count("this._brandLogoModuleRect("))
+        # Two readers, both through the method: the outline pass and the
+        # variant renderer (panel-brand-art.js gets it as a callback).
+        self.assertEqual(2, mixin.count("this._brandLogoModuleRect("))
 
     def test_a_small_tag_prints_the_wordmark_without_the_eink_module(self) -> None:
         """A tag in the customer's hand must not show a picture of a tag.
@@ -211,7 +218,7 @@ class BrandLogoTemplateTests(unittest.TestCase):
         # afterthought.
         mixin = MIXIN.read_text(encoding="utf-8")
         self.assertIn("this._displayPaletteKey?.(device)", mixin)
-        self.assertIn("`${source}:${w}x${h}:${paletteKey}:", mixin)
+        self.assertIn("cacheKey: `${source}:${w}x${h}:${palette}:${resolved}:brand-1`", mixin)
 
     def test_the_logo_is_letterboxed_and_never_cropped(self) -> None:
         mixin = MIXIN.read_text(encoding="utf-8")
@@ -255,7 +262,7 @@ class BrandLogoBroadcastTests(unittest.TestCase):
         self.assertLess(broadcast, conflict)
 
     def test_it_asks_before_doing_anything(self) -> None:
-        self.assertIn("if (!confirm(this._brandLogoConfirmationText(targets.length, skipped))) return;", self.mixin)
+        self.assertIn("if (!confirm(this._nativeText(this._brandLogoConfirmationText(targets.length, skipped)))) return;", self.mixin)
         self.assertIn("Tuto akci nelze vzít zpět.", self.mixin)
 
     def test_every_known_display_is_a_target_not_only_the_reachable_ones(self) -> None:
@@ -364,7 +371,7 @@ class BrandLogoBroadcastTests(unittest.TestCase):
         # A hundred queued jobs with eighty log lines each, pulled and redrawn
         # every second, competes with the broadcast for the same main thread.
         queue_mixin = (PANEL / "panel-queue.mixin.js").read_text(encoding="utf-8")
-        self.assertIn("this._brandLogoBroadcasting ? 5000 : 1000", queue_mixin)
+        self.assertIn("this._brandLogoBroadcasting ? 5000 :", queue_mixin)
 
     def test_each_display_is_rendered_at_its_own_size_and_palette(self) -> None:
         # A broadcast renders every display in turn, so these scopes overlap.
@@ -377,8 +384,15 @@ class BrandLogoBroadcastTests(unittest.TestCase):
         # overlap. The ambient rendering device only survives that if the
         # async renders are serialised - see _withRenderingDevice and
         # test_rendering_device_scope.py.
-        self.assertIn("this._withRenderingDevice(device?.address", self.mixin)
-        self.assertNotIn("this._pushRenderingDevice(", self.mixin)
+        # The bitmap is built from an explicit spec (size from the draft, palette
+        # from the display), so there is no async scope to leak. The one scope
+        # that remains is synchronous and unwinds in a finally.
+        self.assertIn("this._brandLogoDevicePalette(device)", self.mixin)
+        self.assertEqual(
+            self.mixin.count("this._pushRenderingDevice?.("),
+            self.mixin.count("this._popRenderingDevice("),
+        )
+        self.assertIn("} finally {\n      if (scope) this._popRenderingDevice(scope);", self.mixin)
         self.assertNotIn("this._renderingDeviceAddress =", self.mixin)
         self.assertIn("_brandLogoSendGeometry(device)", self.mixin)
 

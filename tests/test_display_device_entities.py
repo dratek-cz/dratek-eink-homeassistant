@@ -150,10 +150,9 @@ class DisplayDeviceEntityTests(unittest.TestCase):
         self.assertIn("_isDratekDisplayDiagnosticEntity(entityId)", self.variables)
         self.assertIn("registryEntry?.platform !== \"dratek_eink\"", self.variables)
         self.assertIn("exclude_entities: excludeEntities", self.variables)
-        self.assertEqual(
-            self.inspector.count("selector.selector = this._variableEntitySelector();"),
-            1,
-        )
+        # The old classic-designer `configureEntitySelector` helper (one
+        # `selector.selector = ...` line) was dead code and is gone; every
+        # remaining entity picker still takes its selector from the same place.
         self.assertGreaterEqual(
             self.inspector.count("picker.selector = this._variableEntitySelector();"),
             2,

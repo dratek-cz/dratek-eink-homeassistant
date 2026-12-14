@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 import base64
 import io
+import re
 import time
 
 from homeassistant.components import bluetooth, websocket_api
@@ -19,6 +20,14 @@ from .const import (
     LOCAL_ROUTE_ID,
     PARTIAL_UPDATE_CONFIRMED_SDK_TYPES,
 )
+from .display_locks import (
+    MAX_LOCK_ADDRESSES,
+    async_load_display_locks,
+    async_locked_addresses,
+    async_set_display_locks,
+    normalize_lock_addresses,
+)
+from .palettes import palette_info
 from .discovery import parse_dratek_advertisement, parse_dratek_manufacturer_data
 from .device_registry import integration_entry_id, register_display_device
 from .gateway import (
@@ -28,6 +37,11 @@ from .gateway import (
 from .queue import get_transfer_queue
 from .radio import get_radio_lock
 from .routing import paths_allowed_by_gateway_lock, route_preference_key
+from .virtual_displays import (
+    VIRTUAL_GATEWAYS,
+    async_virtual_scan_devices,
+    is_virtual_address,
+)
 from .transfer import DratekTransfer
 from .ws_shared import (
     _battery_payload,
@@ -58,9 +72,13 @@ async def websocket_render_preview(
             msg["address"],
             msg["automation"],
         )
-        output = io.BytesIO()
-        image.save(output, format="PNG")
-        encoded = base64.b64encode(output.getvalue()).decode("ascii")
+        def _encode() -> str:
+            output = io.BytesIO()
+            image.save(output, format="PNG")
+            return base64.b64encode(output.getvalue()).decode("ascii")
+
+        # PNG-encoding a large panel takes long enough to stall the event loop.
+        encoded = await hass.async_add_executor_job(_encode)
     except Exception as exc:  # render failures must reach the designer
         connection.send_error(msg["id"], "preview_failed", str(exc))
         return
@@ -138,6 +156,7 @@ async def websocket_scan(
                 "model": device.model,
                 "partial_update": True,
                 "partial_update_confirmed": device.sdk_type in PARTIAL_UPDATE_CONFIRMED_SDK_TYPES,
+                **palette_info(device.sdk_type),
                 "paths": [{
                     "type": "local",
                     "id": "local",
@@ -194,7 +213,11 @@ async def websocket_scan(
         if not scan_result or not scan_result.get("ok"):
             debug.append(f"Gateway {gateway_name}: scan failed: {(scan_result or {}).get('error', 'offline')}")
             continue
-        remote_devices = scan_result.get("devices", [])
+        # A gateway answering with null or odd entries must cost its own result,
+        # not the whole scan of every other gateway and the local adapter.
+        remote_devices = [
+            item for item in (scan_result.get("devices") or []) if isinstance(item, dict)
+        ]
         debug.append(f"Gateway {gateway_name}: {len(remote_devices)} BLE advertisements")
         for remote in remote_devices:
             if not remote.get("dratek"):
@@ -242,6 +265,7 @@ async def websocket_scan(
                 "model": parsed.model,
                 "partial_update": True,
                 "partial_update_confirmed": parsed.sdk_type in PARTIAL_UPDATE_CONFIRMED_SDK_TYPES,
+                **palette_info(parsed.sdk_type),
                 "paths": [path],
             }
 
@@ -432,6 +456,24 @@ async def websocket_scan(
         for device in devices:
             register_display_device(hass, entry_id, device, gateways)
 
+    # Virtual test displays (virtual_displays.py) join the result only while the
+    # user has switched the set on. They are not cached or registered here.
+    try:
+        devices.extend(
+            await async_virtual_scan_devices(
+                hass, now, device_names, gateway_preferences
+            )
+        )
+    except Exception as exc:  # never let the test feature break a real scan
+        debug.append(f"Virtual displays unavailable: {exc}")
+
+    # Content lock (display_locks.py): shown on every card, enforced elsewhere.
+    display_locks = await async_load_display_locks(hass)
+    for device in devices:
+        lock_key = _normalize_address(device.get("address"))
+        device["locked"] = lock_key in display_locks
+        device["locked_at"] = display_locks.get(lock_key) or None
+
     try:
         auto_manager = get_entity_auto_update_manager(hass)
         automation_configs = await auto_manager.async_list_configs()
@@ -532,7 +574,16 @@ async def websocket_set_device_gateway(
         (item for item in gateways if str(item.get("id") or "") == gateway_id),
         None,
     )
-    if gateway_id and not local_route and gateway is None:
+    if is_virtual_address(address):
+        # A virtual test display can only be pinned to Home Assistant Bluetooth
+        # or a virtual gateway; a real gateway must never be tied to it.
+        if gateway_id and not local_route and gateway_id not in VIRTUAL_GATEWAYS:
+            connection.send_error(
+                msg["id"], "gateway_not_found", "Gateway was not found."
+            )
+            return
+        gateway = {"name": VIRTUAL_GATEWAYS[gateway_id]["name"]} if gateway_id in VIRTUAL_GATEWAYS else None
+    elif gateway_id and not local_route and gateway is None:
         connection.send_error(msg["id"], "gateway_not_found", "Gateway was not found.")
         return
 
@@ -561,5 +612,176 @@ async def websocket_set_device_gateway(
             "gateway_selection": "manual" if gateway_id else "auto",
             "gateway_id": gateway_id,
             "transport_name": transport_name,
+        },
+    )
+
+
+_ADDRESS_RE = re.compile(r"^[0-9A-F]{2}(:[0-9A-F]{2}){5}$")
+_VIRTUAL_ADDRESS_RE = re.compile(r"^VR:TU:AL:[0-9A-Z:]{1,24}$")
+
+
+def _is_valid_display_address(address: str) -> bool:
+    return bool(_ADDRESS_RE.match(address) or _VIRTUAL_ADDRESS_RE.match(address))
+
+
+def _split_addresses(raw: Any) -> tuple[list[str], list[str]]:
+    """Normalized unique valid addresses, plus the entries that were not valid."""
+    valid: list[str] = []
+    invalid: list[str] = []
+    for address in normalize_lock_addresses(raw):
+        (valid if _is_valid_display_address(address) else invalid).append(address)
+    return valid, invalid
+
+
+def _real_colour_display(address: str, cached: Any) -> bool:
+    """True for a real (non-virtual) display with a 6/7-colour panel."""
+    if is_virtual_address(address) or not isinstance(cached, dict):
+        return False
+    palette = str(cached.get("palette") or "")
+    if not palette and cached.get("sdk_type") is not None:
+        try:
+            palette = str(palette_info(int(cached["sdk_type"])).get("palette") or "")
+        except (TypeError, ValueError):
+            palette = ""
+    return palette in ("bwrgby", "bwrgbyo")
+
+
+_ADDRESS_LIST = vol.All([str], vol.Length(max=MAX_LOCK_ADDRESSES))
+
+# include_locked: broadcast_prepare accepts it. keep_automation: a design upload that
+# asks to keep the display's automation really keeps it (see ws_sending.py).
+BULK_FEATURES = ("include_locked", "keep_automation")
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        "type": "dratek_eink/devices/set_lock",
+        vol.Optional("address"): str,
+        vol.Optional("addresses"): _ADDRESS_LIST,
+        "locked": bool,
+    }
+)
+@websocket_api.async_response
+async def websocket_set_device_lock(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Lock or unlock one or more displays (content lock, not the route lock)."""
+    raw = list(msg.get("addresses") or [])
+    if msg.get("address"):
+        raw.append(msg["address"])
+    valid, invalid = _split_addresses(raw)
+    if not valid and not invalid:
+        connection.send_error(msg["id"], "invalid_format", "Chybí adresa displeje.")
+        return
+    if invalid:
+        connection.send_error(
+            msg["id"], "invalid_address", f"Neplatná adresa displeje: {invalid[0]}"
+        )
+        return
+    result = await async_set_display_locks(hass, valid, bool(msg["locked"]))
+    connection.send_result(
+        msg["id"],
+        {
+            "ok": True,
+            "locked": result["locked"],
+            "addresses": result["addresses"],
+            "changed": result["changed"],
+            "locks": await async_load_display_locks(hass),
+        },
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({"type": "dratek_eink/devices/get_locks"})
+@websocket_api.async_response
+async def websocket_get_device_locks(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Every locked display, including ones that are not currently scanned."""
+    connection.send_result(
+        msg["id"],
+        # What the panel may rely on; an older backend sends no list at all.
+        {"locks": await async_load_display_locks(hass), "features": list(BULK_FEATURES)},
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        "type": "dratek_eink/devices/broadcast_prepare",
+        "addresses": vol.All([str], vol.Length(min=1, max=MAX_LOCK_ADDRESSES)),
+        vol.Optional("cancel_automations", default=False): bool,
+        vol.Optional("include_locked", default=False): bool,
+    }
+)
+@websocket_api.async_response
+async def websocket_broadcast_prepare(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Server side of a multi-display send of the shared "Drátek" template.
+
+    The image itself is rendered by the panel (per display palette and size) and
+    sent display by display through the normal send commands. This command does
+    the part that must be decided on the server before that: which of the chosen
+    displays may be touched at all (locked ones come back in ``skipped_locked``),
+    dropping their waiting queue jobs and, only when asked, their automations.
+    Nothing is written to a display here.
+
+    ``include_locked`` is the user's explicit "send to locked displays too" for
+    this one write: they are accepted (and listed in ``locked_included``). The
+    lock itself is not touched, and the write that follows still has to carry
+    ``override_lock`` or it is refused.
+    """
+    valid, invalid = _split_addresses(msg["addresses"])
+    locked = set(await async_locked_addresses(hass, valid))
+    blocked = set() if msg.get("include_locked") else locked
+    # A real 6/7-colour display cannot be written yet (SIX_COLOUR_WIRE_READY is
+    # empty), so it is refused here. A virtual test display is simulated and is
+    # accepted whatever palette it pretends to have. A display with content of
+    # its own is accepted too: overwriting it is the user's explicit choice.
+    cache = hass.data.get(DISCOVERY_CACHE_KEY, {})
+    unsupported = [
+        address for address in valid
+        if address not in blocked and _real_colour_display(address, cache.get(address))
+    ]
+    accepted = [address for address in valid if address not in blocked and address not in unsupported]
+    cancelled_jobs = 0
+    queue = get_transfer_queue(hass)
+    if accepted:
+        wanted = set(accepted)
+        snapshot = await queue.async_snapshot(include_logs=False)
+        for job in snapshot.get("jobs", []):
+            if (
+                str(job.get("address") or "").upper() in wanted
+                and job.get("status") == "queued"
+                and queue.async_cancel_job(str(job.get("id") or ""))
+            ):
+                cancelled_jobs += 1
+    cleared_automations: list[str] = []
+    if accepted and msg["cancel_automations"]:
+        manager = get_entity_auto_update_manager(hass)
+        await manager.async_initialize()
+        for address in accepted:
+            if address in manager._configs:
+                await manager.async_set_config(address, None)
+                cleared_automations.append(address)
+    connection.send_result(
+        msg["id"],
+        {
+            "ok": True,
+            "accepted": accepted,
+            "skipped_locked": [address for address in valid if address in blocked],
+            "locked_included": [address for address in accepted if address in locked],
+            "skipped_unsupported": unsupported,
+            "invalid": invalid,
+            "cancelled_jobs": cancelled_jobs,
+            "cleared_automations": cleared_automations,
         },
     )

@@ -13,14 +13,33 @@ export const inspectorMixin = {
       const orientation = node.dataset.templatePreviewOrientation === "portrait" ? "portrait" : "landscape";
       const width = Math.max(1, Number(node.dataset.templatePreviewWidth) || 250);
       const height = Math.max(1, Number(node.dataset.templatePreviewHeight) || 128);
-      node.innerHTML = this._renderDisplayTemplateCatalogPreview(template, orientation, { width, height });
+      // Barevný náhled / virtuální displej: jen pro kreslení tohoto náhledu (viz _previewPaletteFor).
+      const scope = this._pushRenderingDevice(this._renderingDeviceAddress || this._selectedDeviceAddress, node.dataset.templatePreviewPalette || null);
+      try { node.innerHTML = this._renderDisplayTemplateCatalogPreview(template, orientation, { width, height }); } finally { this._popRenderingDevice(scope); }
       node.dataset.templatePreviewReady = "true";
       node.classList.add("is-ready");
     };
-    if (typeof IntersectionObserver !== "function") {
-      nodes.slice(0, 8).forEach(hydrate);
-      return;
-    }
+    // Náhledy se kreslí hned po vykreslení galerie, po malých dávkách (do ~12 ms na snímek), viditelné první:
+    // karta nikdy nezůstane na kostře, dokud ji uživatel nedoroluje, a stránka se při tom netrhá.
+    if (this._templateWarmFrame) cancelAnimationFrame(this._templateWarmFrame);
+    const queue = nodes.filter((node) => node.dataset.templatePreviewReady !== "true");
+    const vh = window.innerHeight || 800;
+    queue.sort((a, b) => {
+      const ta = a.getBoundingClientRect().top;
+      const tb = b.getBoundingClientRect().top;
+      const va = ta < vh + 200 && ta > -200 ? 0 : 1;
+      const vb = tb < vh + 200 && tb > -200 ? 0 : 1;
+      return va - vb;
+    });
+    const pump = () => {
+      this._templateWarmFrame = 0;
+      const started = performance.now();
+      while (queue.length && performance.now() - started < 12) hydrate(queue.shift());
+      if (queue.length) this._templateWarmFrame = requestAnimationFrame(pump);
+    };
+    pump();
+    if (typeof IntersectionObserver !== "function") return;
+    try { this._templateCatalogPreviewObserver?.disconnect(); } catch (_e) { /* ignore */ }
     this._templateCatalogPreviewObserver = new IntersectionObserver((entries, observer) => {
       entries.forEach((entry) => {
         if (!entry.isIntersecting) return;
@@ -42,11 +61,17 @@ export const inspectorMixin = {
     // Going through _selectDevice fetches the authoritative draft from the
     // backend first, so the custom image preview is correct on first open
     // instead of only appearing once something else happens to reload it.
-    await this._selectDevice?.(address, { render: false });
+    const opened = await this._selectDevice?.(address, { render: false, useLoadedDraft: true });
     // The await above can outlast the click that started it. If the user has
     // since opened a different display, that one is the current selection and
     // this call must not drag the page back onto the display they left.
     if (String(this._selectedDeviceAddress || "").toUpperCase() !== String(address || "").toUpperCase()) return;
+    // A fresh opening shows what is really on the display, not the unsent
+    // concept the autosave kept from the last visit.
+    this._discardUnsentTemplateConcept?.(address, { opening: true });
+    // Persist the reset only if it really changed the stored draft - debounced,
+    // never in the way of the first paint.
+    this._deferDraftSave?.();
     this._displaySettingsView = "templates";
     this._activeTab = "display-settings";
     // _selectedDevice(), not _device(): opening a display is not a drawing
@@ -63,10 +88,15 @@ export const inspectorMixin = {
     // Automatické zápisy tab itself is opened. Loaded in the background so
     // it never delays the page render; the section shows its own
     // "not sent yet" state until this resolves and re-renders.
-    if (!this._automations) this._loadAutomations();
+    // Always refreshed on opening: a cached list kept step 3 of the detail on "not
+    // updating by itself" for a display whose automation was created after a send.
+    this._loadAutomations();
     this._render();
     this._paint();
     this.shadowRoot.querySelector(".page")?.scrollIntoView({ block: "start" });
+    // Opened from the copy the list already holds: confirm it with the server
+    // without blocking anything.
+    if (opened === "loaded") this._revalidateDeviceDraft?.(address);
   },
 
   _bind() {
@@ -78,39 +108,30 @@ export const inspectorMixin = {
       this.shadowRoot.querySelector(".page")?.scrollIntoView({ block: "start" });
     });
     this._bindAutomationEvents?.();
+    this._bindStudioOverview?.();
+    this._bindGatewayWizard?.();
+    this._bindNavigation?.();
+    this._bindDisplayDetail?.();
+    this._bindGallery?.();
+    this._bindTemplateSettings?.();
+    this._bindSending?.();
+    this._bindWizard?.();
+    this._bindParity?.();
     this._bindLazyTemplateCatalogPreviews();
     this.shadowRoot.querySelector("#scan")?.addEventListener("click", () => this._scan());
-    this.shadowRoot.querySelector("#resetDevicesView")?.addEventListener("click", () => {
-      this._deviceSearchQuery = "";
-      this._scan();
-    });
     this.shadowRoot.querySelector("#deviceSearch")?.addEventListener("input", (event) => {
       this._deviceSearchQuery = event.target.value;
       this._renderKeepingSearchFocus();
     });
-    this.shadowRoot.querySelector("#refreshQueue")?.addEventListener("click", () => this._loadQueue(true));
     this.shadowRoot.querySelector("#queueSearch")?.addEventListener("input", (event) => {
       this._queueSearch = event.target.value;
-      this._renderQueueKeepingFocus();
+      // The search field lives in the "Více" menu, which blocks background
+      // redraws while it is open - a typed character must redraw at once.
+      this._renderKeepingSearchFocus();
     });
-    // Dlaždice stavu je zároveň filtr; opakovaný klik na aktivní stav ho zruší.
-    this.shadowRoot.querySelectorAll("[data-queue-status]").forEach((button) => button.addEventListener("click", () => {
-      const value = button.dataset.queueStatus;
-      this._queueStatusFilter = this._queueStatusFilter === value ? "all" : value;
-      this._render();
-    }));
     this.shadowRoot.querySelectorAll("[data-queue-menu]").forEach((button) => button.addEventListener("click", (event) => {
       event.stopPropagation();
       this._toggleQueueMenu(button.dataset.queueMenu);
-    }));
-    this.shadowRoot.querySelectorAll("[data-queue-filter]").forEach((button) => button.addEventListener("click", (event) => {
-      event.stopPropagation();
-      this._setQueueFilter(button.dataset.queueFilter, button.dataset.queueValue);
-    }));
-    this.shadowRoot.querySelectorAll("[data-queue-open-automation]").forEach((button) => button.addEventListener("click", (event) => {
-      event.stopPropagation();
-      this._queueOpenMenu = "";
-      this._openDisplaySettings(button.dataset.queueOpenAutomation);
     }));
     // Klik mimo rozbalený filtr ho zavře. Posluchač se váže jednou za život
     // komponenty, ne při každém _bind(), aby se nehromadil.
@@ -137,28 +158,25 @@ export const inspectorMixin = {
       this._queueOperationFilter = "all";
       this._queueOpenMenu = "";
     };
-    this.shadowRoot.querySelector("#clearQueueFilters")?.addEventListener("click", () => {
-      resetQueueFilters();
-      this._render();
-    });
     this.shadowRoot.querySelector("#resetQueueView")?.addEventListener("click", async () => {
       resetQueueFilters();
       await this._loadQueue(true);
     });
     this.shadowRoot.querySelector("#exportQueueLog")?.addEventListener("click", () => this._exportQueueLog());
     this.shadowRoot.querySelector("#clearQueueHistory")?.addEventListener("click", async () => {
-      await this._hass.callWS({ type: "dratek_eink/queue/clear" });
+      try { await this._hass.callWS({ type: "dratek_eink/queue/clear" }); } catch (err) { console.warn("DRATEK eInk: queue clear failed", err); }
       await this._loadQueue(true);
     });
     this.shadowRoot.querySelectorAll("[data-cancel-queue-job]").forEach((button) => button.addEventListener("click", async (event) => {
       event.stopPropagation();
-      await this._hass.callWS({ type: "dratek_eink/queue/cancel", job_id: button.dataset.cancelQueueJob });
+      try { await this._hass.callWS({ type: "dratek_eink/queue/cancel", job_id: button.dataset.cancelQueueJob }); } catch (err) { console.warn("DRATEK eInk: queue cancel failed", err); }
       await this._loadQueue(true);
     }));
-    this.shadowRoot.querySelector("#discoverGateways")?.addEventListener("click", () => this._discoverGateways());
     this.shadowRoot.querySelector("#refreshGateways")?.addEventListener("click", () => this._loadGateways(true));
     this.shadowRoot.querySelectorAll("[data-gateway-tab]").forEach((button) => button.addEventListener("click", () => {
       this._gatewaySubtab = button.dataset.gatewayTab;
+      this._advancedFrom = false;
+      if (this._gatewaySubtab === "discover") { this._gwStep = "choose"; this._gwAdded = null; }
       this._gatewayResult = null;
       this._gatewayScrollTop = 0;
       this._render();
@@ -250,6 +268,7 @@ export const inspectorMixin = {
       }
     }));
     this.shadowRoot.querySelectorAll("[data-gateway-delete]").forEach((button) => button.addEventListener("click", () => this._deleteGateway(button.dataset.gatewayDelete)));
+    this._bindGatewayWatchdog?.();
     this.shadowRoot.querySelectorAll("[data-gateway-rename]").forEach((button) => button.addEventListener("click", () => {
       const gateway = this._gateways.find((item) => item.id === button.dataset.gatewayRename);
       if (!gateway) return;
@@ -262,26 +281,24 @@ export const inspectorMixin = {
     this.shadowRoot.querySelectorAll("[data-gateway-name-save]").forEach((button) => button.addEventListener("click", () => this._renameGateway(button.dataset.gatewayNameSave)));
     this.shadowRoot.querySelectorAll("[data-gateway-name-cancel]").forEach((button) => button.addEventListener("click", () => { this._editingGatewayId = ""; this._render(); this._paint(); }));
     this.shadowRoot.querySelectorAll("[data-language]").forEach((button) => button.addEventListener("click", () => this._setUiLanguage(button.dataset.language)));
-    this.shadowRoot.querySelectorAll("[data-template-settings-open]").forEach((button) => button.addEventListener("click", () => {
-      this._templateSettingsDialogOpen = true;
-      this._templateSettingsDialogMode = "settings";
-      this._render(); this._paint();
-    }));
-    this.shadowRoot.querySelectorAll("[data-template-settings-close]").forEach((control) => control.addEventListener("click", (event) => {
-      if (control.classList.contains("template-settings-backdrop") && event.target !== control) return;
-      this._templateSettingsDialogOpen = false;
-      this._render(); this._paint();
-    }));
     this.shadowRoot.querySelectorAll("[data-tab]").forEach((button) => button.addEventListener("click", async () => {
       const nextTab = button.dataset.tab;
+      this._advancedFrom = false;
       if (nextTab === "devices") {
-        await this._saveCurrentDeviceDraft();
+        // Leaving the detail drops template choices that were never sent.
+        this._discardUnsentTemplateConcept?.();
+        // The request snapshots the draft synchronously, so the list can be
+        // shown without waiting for the websocket round trip (and the save is
+        // skipped altogether when nothing was edited).
+        this._saveCurrentDeviceDraft?.({ onlyIfDirty: true });
         this._selectedDeviceAddress = "";
         this._loadedDraftAddress = "";
         this._selectedGatewayId = "";
         this._selectedTemplateEditorElementId = "";
         this._selectedTemplatePart = "";
       }
+      // Mapa připojení / Seznam / Podrobná mapa are three views of the "topology" tab.
+      if (button.dataset.connView) this._mapView = button.dataset.connView;
       this._activeTab = nextTab;
       this._render();
       this._paint();
@@ -325,18 +342,6 @@ export const inspectorMixin = {
         ]);
       }
     }));
-    this.shadowRoot.querySelector("#closeDisplayCatalog")?.addEventListener("click", () => {
-      this._displayCatalogOpen = false;
-      this._render();
-      this._paint();
-      window.requestAnimationFrame(() => this.shadowRoot.querySelector("#openDisplayCatalog")?.focus());
-    });
-    this.shadowRoot.querySelector("#displayCatalogBackdrop")?.addEventListener("click", (event) => {
-      if (event.target !== event.currentTarget) return;
-      this._displayCatalogOpen = false;
-      this._render();
-      this._paint();
-    });
     // The whole tile is a button that opens the display's settings, so the
     // tools inside its header have to keep their clicks to themselves.
     this.shadowRoot.querySelectorAll("[data-device-rename]").forEach((button) => button.addEventListener("click", () => {
@@ -385,16 +390,10 @@ export const inspectorMixin = {
         const templateId = bar.dataset.displayTemplateConfigure || "";
         if (!templateId) return;
         if (templateId === "custom_image") {
-          this._templateSettingsDialogOpen = false;
           this._openCustomImageStudioView?.("images");
           return;
         }
-        this._templateEditMenuId = "";
-        this._templateSettingsDialogOpen = true;
-        this._templateSettingsDialogMode = "variables";
-        this._templateSettingsDialogTemplateId = templateId;
-        this._render();
-        this._paint();
+        this._openTemplateSettings?.(templateId);
       };
       bar.addEventListener("click", (event) => {
         const blocker = event.target.closest("button,input,select,textarea,a,details,summary");
@@ -427,11 +426,18 @@ export const inspectorMixin = {
       this._displayTemplateSearchQuery = event.target.value;
       this._renderKeepingSearchFocus();
     });
-    this.shadowRoot.querySelector("[data-display-refresh-settings]")?.addEventListener("click", (event) => {
+    this.shadowRoot.querySelectorAll("[data-display-detail-tab]").forEach((button) => button.addEventListener("click", (event) => {
       event.stopPropagation();
-      this._displayRefreshSettingsOpen = !this._displayRefreshSettingsOpen;
+      const next = button.dataset.displayDetailTab === "settings" ? "settings" : "templates";
+      if (this._displayDetailTab === next) return;
+      this._displayDetailTab = next;
       this._render();
       this._paint();
+    }));
+    this.shadowRoot.querySelector("[data-display-route-select]")?.addEventListener("change", (event) => {
+      event.stopPropagation();
+      const select = event.currentTarget;
+      this._saveDeviceGateway(select.dataset.displayRouteSelect, select.value);
     });
     this.shadowRoot.querySelector("[data-display-grid-layout-menu]")?.addEventListener("click", (event) => {
       event.stopPropagation();
@@ -482,7 +488,9 @@ export const inspectorMixin = {
       // click handler so dragging it onto a layout slot cannot smuggle it into
       // the ordinary assignment path either.
       if (template?.broadcast) {
-        this._broadcastBrandLogoToAllDisplays?.();
+        // The picker replaces the blind "send to every display": choose displays, locked ones stay out.
+        if (this._dkOpen) this._dkOpen({ mode: "send", preselect: device ? [device.address] : [] });
+        else this._broadcastBrandLogoToAllDisplays?.();
         return;
       }
       if (templateId === "custom_image" && !this._customImageDataUrl) {
@@ -556,7 +564,6 @@ export const inspectorMixin = {
       this._selectedDisplayTemplateSecondaryId = assigned[1] || "";
       if (forcedLayout) this._displayTemplateLargeLayout = forcedLayout;
       else if (!largeDisplay) this._displayTemplateLargeLayout = "single";
-      this._templateOrientationMenuOpen = false;
       this._selectedTemplateCanvasSlot = assigned.indexOf(templateId) === 1 ? "secondary" : "primary";
       if (!largeDisplay) {
         const format = this._displayTemplateOrientation === "landscape" ? "wide" : "narrow";
@@ -564,7 +571,6 @@ export const inspectorMixin = {
         this._displayTemplateFormats.secondary = format;
       }
       this._pendingDisplayTemplateConflict = null;
-      this._templateDesignerReturnView = "templates";
       this._displaySettingsView = stayInCatalog ? "templates" : "designer";
 
       // Load template objects into canvas state. _applyTemplate ends with its
@@ -619,10 +625,7 @@ export const inspectorMixin = {
       this._selectedDisplayTemplateSecondaryId = "";
       this._selectedTemplateCanvasSlot = "primary";
       this._displayTemplateLargeLayout = "single";
-      this._templateOrientationMenuOpen = false;
-      this._templateSettingsDialogOpen = false;
       this._pendingDisplayTemplateConflict = null;
-      this._templateDesignerReturnView = "templates";
       this._displaySettingsView = "designer";
       // See the matching branch in openDisplayTemplate above for why this
       // must not render+paint a second time after _applyTemplate already did.
@@ -657,9 +660,32 @@ export const inspectorMixin = {
       button.addEventListener("click", (event) => {
         event.stopPropagation();
         const templateId = button.dataset.displayTemplateEditMenu || "";
-        this._templateEditMenuId = this._templateEditMenuId === templateId ? "" : templateId;
-        this._render();
-        this._paint();
+        this._setTemplateEditMenu(this._templateEditMenuId === templateId ? "" : templateId, event.detail === 0);
+      });
+    });
+    this.shadowRoot.querySelectorAll(".tpl-more").forEach((menu) => {
+      menu.addEventListener("keydown", (event) => {
+        const confirmRow = event.target.closest?.("[data-tpl-del-confirm]");
+        if (confirmRow) {
+          // Uvnitř potvrzení smazání se Tab a šipky točí mezi dvěma tlačítky (menu zůstane otevřené).
+          if (["Tab", "ArrowLeft", "ArrowRight"].includes(event.key)) {
+            const buttons = [...confirmRow.querySelectorAll("button")];
+            const next = buttons.indexOf(this.shadowRoot.activeElement) + (event.shiftKey || event.key === "ArrowLeft" ? -1 : 1);
+            event.preventDefault();
+            buttons[(next + buttons.length) % buttons.length]?.focus();
+          }
+          return;
+        }
+        const items = [...menu.querySelectorAll(".tpl-more-item:not([disabled])")];
+        const at = items.indexOf(this.shadowRoot.activeElement);
+        const move = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[event.key];
+        if (move !== undefined && items.length) {
+          event.preventDefault();
+          items[(move + items.length) % items.length].focus();
+        } else if (event.key === "Tab") {
+          event.preventDefault();
+          this._setTemplateEditMenu("");
+        }
       });
     });
     this.shadowRoot.querySelectorAll("[data-display-template-edit-choice]").forEach((button) => {
@@ -673,16 +699,10 @@ export const inspectorMixin = {
           return;
         }
         if (choice === "variables") {
-          this._templateSettingsDialogOpen = true;
-          this._templateSettingsDialogMode = "variables";
-          this._templateSettingsDialogTemplateId = templateId;
           this._displaySettingsView = "templates";
-          this._render();
-          this._paint();
+          this._openTemplateSettings?.(templateId);
           return;
         }
-        this._templateSettingsDialogOpen = false;
-        this._templateSettingsDialogMode = "settings";
         openTemplateDesigner(templateId);
       });
     });
@@ -694,9 +714,6 @@ export const inspectorMixin = {
       });
       button.addEventListener("click", () => {
       const templateId = button.dataset.displayTemplateOpen || "";
-      // The setup window offers this button too; leaving it open would put a modal
-      // over the settings it just sent the user to.
-      this._displayTemplateSetupId = "";
       openTemplateDesigner(templateId);
       });
     });
@@ -718,7 +735,8 @@ export const inspectorMixin = {
         // checked before hasTemplateSlotConflict, which would otherwise open a
         // "which slot?" dialog for a template that occupies no slot.
         if (this._displayTemplateCards().find((item) => item.id === templateId)?.broadcast) {
-          this._broadcastBrandLogoToAllDisplays?.();
+          if (this._dkOpen) this._dkOpen({ mode: "send", preselect: this._device?.() ? [this._device().address] : [] });
+          else this._broadcastBrandLogoToAllDisplays?.();
           return;
         }
         if (hasTemplateSlotConflict(templateId)) {
@@ -812,11 +830,6 @@ export const inspectorMixin = {
       const placement = largeDisplay ? (pendingZone || "slot-0") : "full";
       openDisplayTemplate(templateId, null, true, placement);
     });
-    this.shadowRoot.querySelectorAll("[data-display-template-replace]").forEach((button) => button.addEventListener("click", () => {
-      const card = button.closest(".display-template-card-replace");
-      const target = Number(card?.querySelector("[data-template-replace-target]")?.value);
-      openDisplayTemplate(button.dataset.displayTemplateReplace || "", Number.isInteger(target) ? target : 0);
-    }));
     this.shadowRoot.querySelectorAll("[data-template-placement]").forEach((button) => button.addEventListener("click", async () => {
       const pendingTemplateId = this._pendingDisplayTemplateConflict?.templateId || "";
       const placement = button.dataset.templatePlacement;
@@ -851,7 +864,6 @@ export const inspectorMixin = {
         this._displayTemplateFormats.primary = format;
         this._displayTemplateFormats.secondary = format;
       }
-      this._templateOrientationMenuOpen = false;
       if (this._displayTemplateOrientation !== previousOrientation) {
         // The physical canvas just changed shape - re-fit every stored custom
         // image to it instead of leaving last orientation's pixels to be
@@ -863,65 +875,6 @@ export const inspectorMixin = {
       this._render();
       this._paint();
     }));
-    const designerViewport = this.shadowRoot.querySelector("[data-template-designer-viewport-canvas]");
-    if (designerViewport) {
-      const applyDesignerViewport = () => {
-        const zoom = Math.max(0.5, Math.min(16, Number(this._displayTemplatePreviewZoom || 1)));
-        // Set on the stage, read by the artboard inside it - so one write
-        // moves and scales the whole panel, bezel included.
-        designerViewport.style.setProperty("--template-preview-zoom", String(zoom));
-        designerViewport.style.setProperty("--template-designer-pan-x", `${this._templateDesignerPan?.x || 0}px`);
-        designerViewport.style.setProperty("--template-designer-pan-y", `${this._templateDesignerPan?.y || 0}px`);
-        // Wheel zooming used to leave no trace anywhere on screen: there was
-        // no way to tell 140 % from 160 %, and no way back to 100 % except a
-        // double-click nobody knew about. The readout is both.
-        const readout = this.shadowRoot.querySelector("[data-template-designer-zoom-value]");
-        if (readout) readout.textContent = `${Math.round(zoom * 100)} %`;
-      };
-      const resetDesignerViewport = () => {
-        this._displayTemplatePreviewZoom = 1;
-        this._templateDesignerPan = { x: 0, y: 0 };
-        applyDesignerViewport();
-      };
-      this.shadowRoot.querySelector("[data-template-designer-zoom-reset]")?.addEventListener("click", (event) => {
-        event.stopPropagation();
-        resetDesignerViewport();
-      });
-      applyDesignerViewport();
-      designerViewport.addEventListener("wheel", (event) => {
-        event.preventDefault();
-        const current = Math.max(0.5, Math.min(16, Number(this._displayTemplatePreviewZoom || 1)));
-        const factor = event.deltaY < 0 ? 1.22 : 1 / 1.22;
-        this._displayTemplatePreviewZoom = Math.max(0.5, Math.min(16, Math.round(current * factor * 100) / 100));
-        applyDesignerViewport();
-      }, { passive: false });
-      let designerPan = null;
-      designerViewport.addEventListener("pointerdown", (event) => {
-        if (event.button !== 0 || event.target.closest("button,input,select,a,[data-template-editable-part],[data-template-editor-element]")) return;
-        event.preventDefault();
-        designerPan = { x: event.clientX, y: event.clientY, left: this._templateDesignerPan?.x || 0, top: this._templateDesignerPan?.y || 0 };
-        try {
-          // Throws InvalidStateError on some browser/input combos (seen with
-          // trackpad/touch-emulated pointers) when the pointer isn't in a
-          // state that can be captured - panning still works fine via the
-          // pointermove listener below without capture, it just won't keep
-          // tracking if the cursor leaves the viewport mid-drag.
-          designerViewport.setPointerCapture?.(event.pointerId);
-        } catch (_error) {
-          // no-op - see comment above
-        }
-        designerViewport.classList.add("is-panning");
-      });
-      designerViewport.addEventListener("pointermove", (event) => {
-        if (!designerPan) return;
-        this._templateDesignerPan = { x: designerPan.left + event.clientX - designerPan.x, y: designerPan.top + event.clientY - designerPan.y };
-        applyDesignerViewport();
-      });
-      const stopDesignerPan = () => { designerPan = null; designerViewport.classList.remove("is-panning"); };
-      designerViewport.addEventListener("pointerup", stopDesignerPan);
-      designerViewport.addEventListener("pointercancel", stopDesignerPan);
-      designerViewport.addEventListener("dblclick", resetDesignerViewport);
-    }
     const imageDropzone = this.shadowRoot.querySelector(".display-template-dropzone.has-template");
     if (imageDropzone) {
       const applyImageViewport = () => {
@@ -969,21 +922,6 @@ export const inspectorMixin = {
     // The format buttons are all on the bar now, so there is no popup to open
     // or close - picking one either changes the viewport or is already the
     // active choice, in which case there is nothing at all to do.
-    this.shadowRoot.querySelectorAll("[data-template-designer-viewport]").forEach((button) => button.addEventListener("click", () => {
-      const viewport = button.dataset.templateDesignerViewport || "wide";
-      if (!["narrow", "wide", "large", "large-portrait"].includes(viewport)) return;
-      if (viewport === this._templateDesignerViewport) return;
-      this._templateDesignerViewport = viewport;
-      const portrait = viewport === "narrow" || viewport === "large-portrait";
-      this._displayTemplateOrientation = portrait ? "portrait" : "landscape";
-      this._displayTemplateFormats ||= { primary: "wide", secondary: "narrow" };
-      this._displayTemplateFormats.primary = portrait ? "narrow" : "wide";
-      this._templateSaveResult = null;
-      this._rememberActiveTemplateEditorState?.();
-      this._render();
-      this._paint();
-      this._saveDisplayTemplateDraft?.().catch(() => {});
-    }));
     this.shadowRoot.querySelectorAll("[data-template-canvas-slot]:not(.is-auto-fit):not(.is-full-bleed)").forEach((item) => {
       item.addEventListener("click", (event) => {
         event.stopPropagation();
@@ -1043,46 +981,11 @@ export const inspectorMixin = {
       item.addEventListener("pointerup", finishTemplateDrag);
       item.addEventListener("pointercancel", finishTemplateDrag);
     });
-    this.shadowRoot.querySelectorAll("[data-template-size]").forEach((button) => button.addEventListener("click", () => {
-      const device = this._device();
-      const size = this._devicePreviewSize(device);
-      const largeDisplay = Math.max(size.width, size.height) >= 400 && Math.min(size.width, size.height) >= 300;
-      if (!largeDisplay) return;
-      const slot = this._selectedTemplateCanvasSlot === "secondary" && this._displayTemplateLargeLayout !== "single"
-        ? "secondary"
-        : "primary";
-      const templateSize = button.dataset.templateSize === "small" ? "small" : "large";
-      this._displayTemplateSizes ||= { primary: "large", secondary: "small" };
-      const address = String(device?.address || "").toUpperCase();
-      if (templateSize === "large") {
-        const activeTemplateId = slot === "secondary"
-          ? this._selectedDisplayTemplateSecondaryId
-          : this._selectedDisplayTemplateId;
-        this._selectedDisplayTemplateId = activeTemplateId || this._selectedDisplayTemplateId;
-        this._selectedDisplayTemplateSecondaryId = "";
-        this._selectedTemplateCanvasSlot = "primary";
-        this._displayTemplateSizes.primary = "large";
-        this._displayTemplateSizes.secondary = "small";
-        this._displayTemplateLargeLayout = "single";
-        const format = this._displayTemplateFormats.primary === "wide" ? "wide" : "narrow";
-        this._templateCanvasPlacements.primary = format === "wide" ? { x: 3, y: 6 } : { x: 14, y: 3 };
-        if (address) this._displayTemplateAssignments[address] = [this._selectedDisplayTemplateId].filter(Boolean);
-      } else {
-        this._displayTemplateSizes[slot] = "small";
-        const format = this._displayTemplateFormats?.[slot] === "wide" ? "wide" : "narrow";
-        const placement = this._templateCanvasPlacements?.[slot] || { x: 9, y: 9 };
-        const width = format === "wide" ? 82 : 46;
-        const height = format === "wide" ? 46 : 82;
-        this._templateCanvasPlacements[slot] = {
-          x: Math.max(0, Math.min(100 - width, Number(placement.x || 0))),
-          y: Math.max(0, Math.min(100 - height, Number(placement.y || 0))),
-        };
-        if (this._selectedDisplayTemplateSecondaryId) {
-          this._displayTemplateSizes.primary = "small";
-          this._displayTemplateSizes.secondary = "small";
-          this._displayTemplateLargeLayout = "side-by-side";
-        }
-      }
+    // Built-in weather (Open-Meteo): one click binds the slot to builtin:weather, a second one lets go of it.
+    this.shadowRoot.querySelectorAll("[data-template-builtin-weather]").forEach((button) => button.addEventListener("click", () => {
+      const bindingKey = button.dataset.templateBuiltinWeather;
+      this._displayTemplateBindings ||= {};
+      this._displayTemplateBindings[bindingKey] = this._isBuiltinWeather(this._displayTemplateBindings[bindingKey]) ? "" : "builtin:weather";
       this._render();
       this._paint();
     }));
@@ -1091,7 +994,7 @@ export const inspectorMixin = {
       picker.hass = this._hass;
       picker.selector = this._variableEntitySelector();
       const storedBinding = this._displayTemplateBindings?.[bindingKey] || picker.dataset.templateDefaultEntity || "";
-      picker.value = String(storedBinding).startsWith("literal:") ? "" : storedBinding;
+      picker.value = String(storedBinding).startsWith("literal:") || this._isBuiltinWeather(storedBinding) ? "" : storedBinding;
       picker.required = false;
       picker.addEventListener("value-changed", (event) => {
         this._displayTemplateBindings ||= {};
@@ -1147,23 +1050,55 @@ export const inspectorMixin = {
         this._paint();
       });
     });
-    this.shadowRoot.querySelectorAll("[data-display-template-setup]").forEach((button) => button.addEventListener("click", (event) => {
-      // The tile is draggable and its preview sends the template on click, so the
-      // help button has to keep its click to itself.
-      event.stopPropagation();
-      this._displayTemplateSetupId = button.dataset.displayTemplateSetup;
-      this._render();
-      this._paint();
-    }));
+    // Smazání vlastní šablony se nejdřív potvrdí inline (karta / menu „⋯“); Escape nebo klepnutí jinam to zruší.
     this.shadowRoot.querySelectorAll("[data-delete-user-template]").forEach((button) => button.addEventListener("click", (event) => {
       event.stopPropagation();
       const templateId = button.dataset.deleteUserTemplate;
       if (!templateId) return;
-      this._deleteUserDisplayTemplate?.(templateId);
+      const fromMenu = !!button.closest(".tpl-more");
+      if (!fromMenu) this._templateEditMenuId = "";
+      this._confirmDeleteTemplateId = templateId;
+      this._confirmDeleteWhere = fromMenu ? "menu" : "card";
+      this._confirmDeleteFocus = true;
+      this._render();
+      this._paint();
     }));
+    this.shadowRoot.querySelectorAll("[data-delete-user-template-yes]").forEach((button) => button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const templateId = button.dataset.deleteUserTemplateYes;
+      this._confirmDeleteTemplateId = "";
+      this._confirmDeleteWhere = "";
+      this._templateEditMenuId = "";
+      if (templateId) this._deleteUserDisplayTemplate?.(templateId);
+      else { this._render(); this._paint(); }
+    }));
+    this.shadowRoot.querySelectorAll("[data-delete-user-template-cancel]").forEach((button) => button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      this._cancelTemplateDeleteConfirm(true);
+    }));
+    this.shadowRoot.querySelectorAll("[data-tpl-del-confirm]").forEach((group) => group.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); this._cancelTemplateDeleteConfirm(true); }
+    }));
+    if (this._confirmDeleteTemplateId) {
+      if (this._confirmDeleteFocus) {
+        this._confirmDeleteFocus = false;
+        this.shadowRoot.querySelector("[data-delete-user-template-cancel]")?.focus({ preventScroll: true });
+      }
+      if (!this._confirmDeleteDismissBound) {
+        this._confirmDeleteDismissBound = true;
+        // Klepnutí mimo potvrzovací řádek (a mimo tlačítka smazání) potvrzení zruší.
+        this.shadowRoot.addEventListener("pointerdown", (event) => {
+          if (!this._confirmDeleteTemplateId) return;
+          const path = typeof event.composedPath === "function" ? event.composedPath() : [event.target];
+          if (path.some((node) => node?.matches?.("[data-tpl-del-confirm],[data-delete-user-template]"))) return;
+          this._cancelTemplateDeleteConfirm(false);
+        }, true);
+      }
+    }
     this.shadowRoot.querySelectorAll("[data-display-template-export]").forEach((button) => button.addEventListener("click", (event) => {
       event.stopPropagation();
       const templateId = button.dataset.displayTemplateExport;
+      if (this._templateEditMenuId) this._setTemplateEditMenu("", event.detail === 0);
       this._exportDisplayTemplate?.(templateId);
     }));
     const importTrigger = this.shadowRoot.querySelector("[data-display-template-import-trigger]");
@@ -1181,27 +1116,6 @@ export const inspectorMixin = {
         }
       });
     }
-    this.shadowRoot.querySelectorAll("[data-template-setup-close]").forEach((element) => element.addEventListener("click", (event) => {
-      // The backdrop carries the same attribute as the buttons do, so a click that
-      // bubbled up from inside the dialog must not close it. On a button any target
-      // counts - the click usually lands on its ha-icon rather than the button.
-      if (element.classList.contains("modal-backdrop") && event.target !== element) return;
-      this._displayTemplateSetupId = "";
-      this._render();
-      this._paint();
-    }));
-    this.shadowRoot.querySelectorAll("[data-template-option]").forEach((input) => input.addEventListener("change", (event) => {
-      this._displayTemplateOptions ||= {};
-      this._displayTemplateOptions[input.dataset.templateOption] = !!event.target.checked;
-      this._render();
-      this._paint();
-    }));
-    this.shadowRoot.querySelectorAll("[data-template-palette-category]").forEach((button) => button.addEventListener("click", () => {
-      const category = button.dataset.templatePaletteCategory || "";
-      this._templateElementPaletteCategory = this._templateElementPaletteCategory === category ? "" : category;
-      this._render();
-      this._paint();
-    }));
     this.shadowRoot.querySelector("[data-template-palette-close]")?.addEventListener("click", () => {
       this._templateElementPaletteCategory = "";
       this._render();
@@ -1385,44 +1299,6 @@ export const inspectorMixin = {
       this._pushTemplateHistory?.();
       updateTemplateElement("textAlign", button.dataset.templateElementAlign);
     }));
-    this.shadowRoot.querySelectorAll("[data-template-element-format]").forEach((button) => button.addEventListener("click", () => {
-      const item = this._templateEditorElement?.();
-      if (!item) return;
-      this._pushTemplateHistory?.();
-      if (button.dataset.templateElementFormat === "bold") {
-        updateTemplateElement("fontWeight", Number(item.fontWeight || 400) >= 700 ? "400" : "700");
-      }
-    }));
-    this.shadowRoot.querySelectorAll("[data-template-element-rotate]").forEach((button) => button.addEventListener("click", () => {
-      const item = this._templateEditorElement?.();
-      const part = this._selectedTemplatePart ? this._templateElementAdjustments?.[this._selectedTemplatePart] : null;
-      if (!item && !part) return;
-      this._pushTemplateHistory?.();
-      const rotation = Number(item?.rotation ?? part?.rotation ?? 0) + Number(button.dataset.templateElementRotate || 0);
-      updateTemplateElement("rotation", ((rotation + 180) % 360 + 360) % 360 - 180);
-    }));
-    this.shadowRoot.querySelectorAll("[data-template-element-area-orientation]").forEach((button) => button.addEventListener("click", () => {
-      const item = this._templateEditorElement?.();
-      const part = this._selectedTemplatePart ? this._templateElementAdjustments?.[this._selectedTemplatePart] : null;
-      if (!item && !part) return;
-      const requested = button.dataset.templateElementAreaOrientation;
-      const quarterTurn = Math.abs(Math.round(Number(part?.rotation || 0) / 90)) % 2 === 1;
-      const baseLandscape = Number(part?.baseWidth || 0) >= Number(part?.baseHeight || 0);
-      const isLandscape = item ? Number(item.w || 0) >= Number(item.h || 0) : (quarterTurn ? !baseLandscape : baseLandscape);
-      if ((requested === "landscape") === isLandscape) return;
-      this._pushTemplateHistory?.();
-      if (part) {
-        updateTemplateElement("rotation", Number(part.rotation || 0) + 90);
-        return;
-      }
-      const centerX = Number(item.x || 0) + Number(item.w || 0) / 2;
-      const centerY = Number(item.y || 0) + Number(item.h || 0) / 2;
-      [item.w, item.h] = [Number(item.h || 2), Number(item.w || 2)];
-      item.x = Math.max(0, Math.min(100 - item.w, centerX - item.w / 2));
-      item.y = Math.max(0, Math.min(100 - item.h, centerY - item.h / 2));
-      this._templateSaveResult = null;
-      this._render(); this._paint();
-    }));
     this.shadowRoot.querySelector("[data-template-element-deselect]")?.addEventListener("click", () => { this._selectedTemplateEditorElementId = ""; this._render(); this._paint(); });
     this.shadowRoot.querySelector("[data-template-element-delete]")?.addEventListener("click", () => {
       if (!this._selectedTemplateEditorElementId && this._selectedTemplatePart) {
@@ -1482,10 +1358,6 @@ export const inspectorMixin = {
       if (button.dataset.templateElementOrder === "front") this._templateEditorElements.push(item); else this._templateEditorElements.unshift(item);
       this._render(); this._paint();
     }));
-    this.shadowRoot.querySelectorAll("[data-template-history]").forEach((button) => button.addEventListener("click", () => {
-      if (button.dataset.templateHistory === "undo") this._undoTemplateHistory?.();
-      else this._redoTemplateHistory?.();
-    }));
     this._bindTemplatePartEditor?.();
     this._bindTemplateBlockInspector?.();
     this._bindTemplateEditorOverlays?.();
@@ -1522,18 +1394,6 @@ export const inspectorMixin = {
       this._selectedTemplatePart = "";
       this._render(); this._paint();
     });
-    this.shadowRoot.querySelectorAll("[data-template-part-scale]").forEach((input) => input.addEventListener("input", () => {
-      const key = input.dataset.templatePartScale || "";
-      const adjustment = this._templateElementAdjustments?.[key];
-      if (!adjustment) return;
-      adjustment.scale = Math.max(0.5, Math.min(2, Number(input.value) / 100));
-      const selected = this.shadowRoot.querySelector(`[data-template-editable-part="${CSS.escape(key)}"]`);
-      const surface = selected?.closest(".display-template-surface");
-      if (selected && surface) this._applyTemplatePartAdjustment(selected, surface, adjustment);
-      const label = this.shadowRoot.querySelector("[data-template-part-scale-value]");
-      if (label) label.textContent = `${Math.round(adjustment.scale * 100)} %`;
-      this._templateSaveResult = null;
-    }));
     this.shadowRoot.querySelectorAll("[data-template-part-reset]").forEach((button) => button.addEventListener("click", () => {
       const key = button.dataset.templatePartReset || "";
       this._pushTemplateHistory?.();
@@ -1541,59 +1401,7 @@ export const inspectorMixin = {
       this._render();
       this._paint();
     }));
-    this.shadowRoot.querySelector("[data-template-save]")?.addEventListener("click", async () => {
-      try {
-        const savedUserTemplate = this._storeCurrentUserDisplayTemplate();
-        if (savedUserTemplate) {
-          try {
-            const preview = await this._renderCurrentDisplayTemplateImage(this._device());
-            const previewSize = this._devicePreviewSize(this._device());
-            const landscape = this._displayTemplateOrientation === "landscape";
-            savedUserTemplate.preview_image = preview;
-            savedUserTemplate.preview_template_id = savedUserTemplate.id;
-            savedUserTemplate.preview_width = landscape ? Math.max(previewSize.width, previewSize.height) : Math.min(previewSize.width, previewSize.height);
-            savedUserTemplate.preview_height = landscape ? Math.min(previewSize.width, previewSize.height) : Math.max(previewSize.width, previewSize.height);
-            savedUserTemplate.preview_orientation = this._displayTemplateOrientation;
-            savedUserTemplate.updated_at = new Date().toISOString();
-            this._userDisplayTemplates = (this._userDisplayTemplates || []).map((template) => template.id === savedUserTemplate.id ? savedUserTemplate : template);
-          } catch (_previewError) {
-            // The editable template data is still authoritative; older browsers
-            // can fall back to the live catalog compositor below.
-          }
-        }
-        if (savedUserTemplate) await this._saveUserDisplayTemplate(savedUserTemplate);
-        await this._saveDisplayTemplateDraft();
-        this._templateSaveResult = savedUserTemplate
-          ? { ok: true, message: `Šablona „${savedUserTemplate.title}“ byla uložena do seznamu.` }
-          : { ok: true, message: "Šablona a její úpravy byly uloženy pro tento displej." };
-        if (savedUserTemplate) {
-          this._displaySettingsView = "templates";
-        }
-      } catch (err) {
-        this._templateSaveResult = { ok: false, message: `Uložení selhalo: ${this._message(err)}` };
-      }
-      this._render();
-      this._paint();
-    });
     this.shadowRoot.querySelector("[data-template-send]")?.addEventListener("click", () => this._sendDisplayTemplatePreview());
-    this.shadowRoot.querySelectorAll("[data-display-template-canvas-open]").forEach((button) => {
-      button.addEventListener("click", () => {
-        const templateId = button.dataset.displayTemplateCanvasOpen || "";
-        this._applyTemplate(templateId, true);
-        const device = this._device();
-        if (device) this._selectedDeviceAddress = device.address;
-        this._displaySettingsView = "designer";
-        this._render();
-        this._paint();
-      });
-    });
-    this.shadowRoot.querySelectorAll("[data-photoshop-tab]").forEach((button) => {
-      button.addEventListener("click", () => {
-        this._photoshopSidebarTab = button.dataset.photoshopTab;
-        this._render();
-        this._paint();
-      });
-    });
     this.shadowRoot.querySelectorAll("[data-template-part-color]").forEach((button) => {
       button.addEventListener("click", () => {
         const key = String(this._selectedTemplatePart || "");
@@ -1602,35 +1410,6 @@ export const inspectorMixin = {
         this._templateElementAdjustments[key] ||= { x: 0, y: 0, scale: 1 };
         this._pushTemplateHistory?.();
         this._templateElementAdjustments[key].color = button.dataset.templatePartColor;
-        this._render();
-        this._paint();
-      });
-    });
-    this.shadowRoot.querySelectorAll("[data-layer-select]").forEach((button) => {
-      button.addEventListener("click", () => {
-        this._selectedTemplatePart = button.dataset.layerSelect;
-        this._render();
-        this._paint();
-      });
-    });
-    this.shadowRoot.querySelectorAll("[data-layer-toggle-hide]").forEach((button) => {
-      button.addEventListener("click", () => {
-        const key = button.dataset.layerToggleHide;
-        this._templateElementAdjustments ||= {};
-        this._templateElementAdjustments[key] ||= { x: 0, y: 0, scale: 1 };
-        this._pushTemplateHistory?.();
-        this._templateElementAdjustments[key].hidden = !this._templateElementAdjustments[key].hidden;
-        this._render();
-        this._paint();
-      });
-    });
-    this.shadowRoot.querySelectorAll("[data-layer-toggle-lock]").forEach((button) => {
-      button.addEventListener("click", () => {
-        const key = button.dataset.layerToggleLock;
-        this._templateElementAdjustments ||= {};
-        this._templateElementAdjustments[key] ||= { x: 0, y: 0, scale: 1 };
-        this._pushTemplateHistory?.();
-        this._templateElementAdjustments[key].locked = !this._templateElementAdjustments[key].locked;
         this._render();
         this._paint();
       });
@@ -1720,13 +1499,6 @@ export const inspectorMixin = {
       // be corrected, while it is still being typed.
       const noteEl = this.shadowRoot.querySelector("#priceSaleCodeNote");
       if (noteEl) noteEl.innerHTML = this._priceSaleCodeNote(values.code);
-      const unitEl = this.shadowRoot.querySelector("#priceSaleAmountNote");
-      if (unitEl) {
-        unitEl.innerHTML = this._priceSaleUnitNote(
-          this._priceTagUnitPrice(values.newPrice, values.amount, "Kč"),
-          values.unitPrice,
-        );
-      }
 
       writePriceSaleDraft(address, values);
       this._paint();
@@ -1845,45 +1617,6 @@ export const inspectorMixin = {
         await this._saveDeviceGateway(button.dataset.topologyLock, locked ? "" : gatewayId);
       });
     });
-    this.shadowRoot.querySelector("#sendDesign")?.addEventListener("click", () => this._sendDesign());
-    this.shadowRoot.querySelector("#sendPartialDesign")?.addEventListener("click", () => this._sendPartialDesign());
-    this.shadowRoot.querySelector("#sendGatewayDesign")?.addEventListener("click", () => this._sendDesignViaGateway());
-    this.shadowRoot.querySelectorAll("[data-device-refresh-interval], #refreshInterval").forEach((select) => {
-      select.addEventListener("change", (event) => {
-        event.stopPropagation();
-        const address = select.dataset.deviceRefreshInterval || this._selectedDeviceAddress;
-        const seconds = Math.max(30, Math.min(86400, Number(event.target.value) || 60));
-        this._refreshIntervalSeconds = seconds;
-        const upperAddr = String(address || "").toUpperCase();
-        if (upperAddr) {
-          if (!this._deviceDrafts) this._deviceDrafts = {};
-          const draft = this._deviceDrafts[upperAddr] || {};
-          draft.refresh_interval_seconds = seconds;
-          this._deviceDrafts[upperAddr] = draft;
-        }
-        this._scheduleDraftSave();
-        this._render();
-        this._paint();
-      });
-    });
-    this.shadowRoot.querySelectorAll("[data-device-refresh-trigger-mode]").forEach((select) => {
-      select.addEventListener("change", (event) => {
-        event.stopPropagation();
-        const address = select.dataset.deviceRefreshTriggerMode || this._selectedDeviceAddress;
-        const mode = ["both", "change_only", "interval_only"].includes(event.target.value) ? event.target.value : "interval_only";
-        this._refreshTriggerMode = mode;
-        const upperAddr = String(address || "").toUpperCase();
-        if (upperAddr) {
-          if (!this._deviceDrafts) this._deviceDrafts = {};
-          const draft = this._deviceDrafts[upperAddr] || {};
-          draft.refresh_trigger_mode = mode;
-          this._deviceDrafts[upperAddr] = draft;
-        }
-        this._scheduleDraftSave();
-        this._render();
-        this._paint();
-      });
-    });
     this.shadowRoot.querySelectorAll("[data-meteoradar-country]").forEach((element) => {
       element.addEventListener("click", (event) => {
         event.stopPropagation();
@@ -1898,6 +1631,44 @@ export const inspectorMixin = {
           const draft = this._deviceDrafts[upperAddr] || {};
           if (!draft.template_config) draft.template_config = {};
           draft.template_config.meteoradar_country = country;
+          this._deviceDrafts[upperAddr] = draft;
+        }
+        this._scheduleDraftSave();
+        this._render();
+        this._paint();
+      });
+    });
+    this.shadowRoot.querySelectorAll("[data-meteoradar-range]").forEach((element) => {
+      element.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const rangeKm = [50, 100, 200].includes(Number(element.dataset.meteoradarRange)) ? Number(element.dataset.meteoradarRange) : 100;
+        if (!this._displayTemplateConfig) this._displayTemplateConfig = {};
+        this._displayTemplateConfig.meteoradar_range_km = rangeKm;
+        const upperAddr = String(element.dataset.deviceAddress || this._selectedDeviceAddress || "").toUpperCase();
+        if (upperAddr) {
+          if (!this._deviceDrafts) this._deviceDrafts = {};
+          const draft = this._deviceDrafts[upperAddr] || {};
+          if (!draft.template_config) draft.template_config = {};
+          draft.template_config.meteoradar_range_km = rangeKm;
+          this._deviceDrafts[upperAddr] = draft;
+        }
+        this._scheduleDraftSave();
+        this._render();
+        this._paint();
+      });
+    });
+    this.shadowRoot.querySelectorAll("[data-meteoradar-flow-density]").forEach((element) => {
+      element.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const density = this._meteoradarFlowDensity({ meteoradar_flow_density: element.dataset.meteoradarFlowDensity });
+        if (!this._displayTemplateConfig) this._displayTemplateConfig = {};
+        this._displayTemplateConfig.meteoradar_flow_density = density;
+        const upperAddr = String(element.dataset.deviceAddress || this._selectedDeviceAddress || "").toUpperCase();
+        if (upperAddr) {
+          if (!this._deviceDrafts) this._deviceDrafts = {};
+          const draft = this._deviceDrafts[upperAddr] || {};
+          if (!draft.template_config) draft.template_config = {};
+          draft.template_config.meteoradar_flow_density = density;
           this._deviceDrafts[upperAddr] = draft;
         }
         this._scheduleDraftSave();
@@ -2102,8 +1873,7 @@ export const inspectorMixin = {
       imageStage.addEventListener("pointercancel", stopStagePan);
     }
     [
-      { id: "mrOptPrecipitation", key: "meteoradar_show_precipitation" },
-      { id: "mrOptWind", key: "meteoradar_show_wind" },
+      { id: "mrOptFlow", key: "meteoradar_show_flow" },
     ].forEach(({ id, key }) => {
       const input = this.shadowRoot.querySelector(`#${id}`);
       if (input) {
@@ -2126,70 +1896,12 @@ export const inspectorMixin = {
         });
       }
     });
-    this.shadowRoot.querySelector("#fileMenuToggle")?.addEventListener("click", () => { this._fileMenuOpen = !this._fileMenuOpen; this._viewMenuOpen = false; this._toolsMenuOpen = false; this._layoutMenuOpen = false; this._render(); this._paint(); });
-    this.shadowRoot.querySelector("#fileMenuClose")?.addEventListener("click", () => { this._fileMenuOpen = false; this._render(); this._paint(); });
-    this.shadowRoot.querySelector("#viewMenuToggle")?.addEventListener("click", () => { this._viewMenuOpen = !this._viewMenuOpen; this._fileMenuOpen = false; this._toolsMenuOpen = false; this._layoutMenuOpen = false; this._render(); this._paint(); });
-    this.shadowRoot.querySelector("#toolsMenuToggle")?.addEventListener("click", () => { this._toolsMenuOpen = !this._toolsMenuOpen; this._fileMenuOpen = false; this._viewMenuOpen = false; this._layoutMenuOpen = false; this._render(); this._paint(); });
-    this.shadowRoot.querySelector("#layoutMenuToggle")?.addEventListener("click", () => { this._layoutMenuOpen = !this._layoutMenuOpen; this._fileMenuOpen = false; this._viewMenuOpen = false; this._toolsMenuOpen = false; this._render(); this._paint(); });
-    this.shadowRoot.querySelector("#variablesDialogOpen")?.addEventListener("click", () => { this._variablesDialogOpen = true; this._fileMenuOpen = false; this._viewMenuOpen = false; this._toolsMenuOpen = false; this._layoutMenuOpen = false; this._render(); this._paint(); });
-    this.shadowRoot.querySelector("#variablesDialogClose")?.addEventListener("click", () => { this._variablesDialogOpen = false; this._render(); this._paint(); });
-    this.shadowRoot.querySelector("#openTemplateFromFile")?.addEventListener("click", () => { this._fileMenuOpen = false; this._templateDialogOpen = true; this._render(); this._paint(); });
-    this.shadowRoot.querySelector("#exportProjectFile")?.addEventListener("click", () => this._downloadProjectFile());
-    this.shadowRoot.querySelector("#importProjectFile")?.addEventListener("click", () => this.shadowRoot.querySelector("#projectFileInput")?.click());
-    this.shadowRoot.querySelector("#projectFileInput")?.addEventListener("change", (event) => this._importProjectFile(event.target.files?.[0]));
-    this.shadowRoot.querySelector("#templateDialogClose")?.addEventListener("click", () => { this._templateDialogOpen = false; this._render(); this._paint(); });
-    this.shadowRoot.querySelector("#newProject")?.addEventListener("click", () => this._newProject());
-    this.shadowRoot.querySelector("#newProjectDialogClose")?.addEventListener("click", () => { this._newProjectDialogOpen = false; this._render(); this._paint(); });
-    this.shadowRoot.querySelector("#createBlankProject")?.addEventListener("click", () => this._createBlankProject());
-    this.shadowRoot.querySelector("#newProjectFromTemplate")?.addEventListener("click", () => { this._newProjectDialogOpen = false; this._templateDialogOpen = true; this._render(); this._paint(); });
-    this.shadowRoot.querySelector("#saveProject")?.addEventListener("click", () => { this._fileMenuOpen = false; this._saveProject(); });
-    this.shadowRoot.querySelector("#loadProject")?.addEventListener("click", () => { this._fileMenuOpen = false; this._loadSelectedProject(); });
-    this.shadowRoot.querySelector("#deleteProject")?.addEventListener("click", () => { this._fileMenuOpen = false; this._deleteProject(); });
-    this.shadowRoot.querySelector("#projectName")?.addEventListener("input", (event) => { this._projectName = event.target.value; this._scheduleDraftSave(); });
-    this.shadowRoot.querySelector("#projectSelect")?.addEventListener("change", (event) => { this._selectedProjectId = event.target.value; const project = this._projects.find((item) => item.id === this._selectedProjectId); if (project) this._projectName = project.name; this._render(); this._paint(); });
-    this.shadowRoot.querySelector("#openSymbols")?.addEventListener("click", () => { this._symbolPickerOpen = true; this._symbolSearch = ""; this._render(); this._paint(); });
-    this.shadowRoot.querySelector("#closeSymbols")?.addEventListener("click", () => { this._symbolPickerOpen = false; this._render(); this._paint(); });
-    this.shadowRoot.querySelector("#symbolSearch")?.addEventListener("input", (event) => { this._symbolSearch = event.target.value; this._renderKeepingSearchFocus(); });
-    this.shadowRoot.querySelectorAll("[data-symbol-category]").forEach((button) => button.addEventListener("click", () => { this._symbolCategory = button.dataset.symbolCategory; this._render(); this._paint(); }));
-    this.shadowRoot.querySelectorAll("[data-symbol]").forEach((button) => button.addEventListener("click", () => this._addSymbol(button.dataset.symbol)));
-    this.shadowRoot.querySelector("#addImage")?.addEventListener("click", () => this.shadowRoot.querySelector("#imageFile")?.click());
-    this.shadowRoot.querySelector("#imageFile")?.addEventListener("change", (event) => this._addImage(event.target.files[0]));
-    this.shadowRoot.querySelectorAll("[data-add]").forEach((button) => button.addEventListener("click", () => this._addObject(button.dataset.add)));
-    this.shadowRoot.querySelectorAll("[data-template]").forEach((button) => button.addEventListener("click", () => this._applyTemplate(button.dataset.template)));
-    this.shadowRoot.querySelector("#undoAction")?.addEventListener("click", () => this._undo());
-    this.shadowRoot.querySelector("#redoAction")?.addEventListener("click", () => this._redo());
-    this.shadowRoot.querySelector("#duplicateSelected")?.addEventListener("click", () => this._duplicateSelected());
-    this.shadowRoot.querySelector("#deleteSelected")?.addEventListener("click", () => this._deleteSelected());
-    this.shadowRoot.querySelector("#clearDesign")?.addEventListener("click", () => this._clearDesign());
-    this.shadowRoot.querySelector("#rotateSelected")?.addEventListener("click", () => this._rotateSelected());
-    this.shadowRoot.querySelector("#mirrorSelected")?.addEventListener("click", () => this._mirrorSelected());
-    this.shadowRoot.querySelector("#alignLeft")?.addEventListener("click", () => this._alignSelected("left"));
-    this.shadowRoot.querySelector("#alignCenter")?.addEventListener("click", () => this._alignSelected("center"));
-    this.shadowRoot.querySelector("#alignRight")?.addEventListener("click", () => this._alignSelected("right"));
-    this.shadowRoot.querySelector("#alignTop")?.addEventListener("click", () => this._alignSelected("top"));
-    this.shadowRoot.querySelector("#alignMiddle")?.addEventListener("click", () => this._alignSelected("middle"));
-    this.shadowRoot.querySelector("#alignBottom")?.addEventListener("click", () => this._alignSelected("bottom"));
-    this.shadowRoot.querySelector("#distributeH")?.addEventListener("click", () => this._alignSelected("distributeH"));
-    this.shadowRoot.querySelector("#distributeV")?.addEventListener("click", () => this._alignSelected("distributeV"));
-    this.shadowRoot.querySelector("#layerFront")?.addEventListener("click", () => this._moveLayer("front"));
-    this.shadowRoot.querySelector("#layerBack")?.addEventListener("click", () => this._moveLayer("back"));
-    this.shadowRoot.querySelectorAll("[data-zoom-step]").forEach((button) => button.addEventListener("click", () => this._setZoom(button.dataset.zoomStep)));
-    this.shadowRoot.querySelector("#btnZoomFit")?.addEventListener("click", () => { this._fitZoom(); this._render(); this._paint(); });
-    this.shadowRoot.querySelector("#snap")?.addEventListener("change", (event) => { this._snap = event.target.checked; });
-    this.shadowRoot.querySelector("#snapStep")?.addEventListener("change", (event) => { this._snapStep = Number(event.target.value); });
-    this.shadowRoot.querySelectorAll("[data-background]").forEach((button) => button.addEventListener("click", () => this._setBackgroundColor(button.dataset.background)));
     this.shadowRoot.querySelectorAll("[data-view-scope]").forEach((button) => button.addEventListener("click", () => {
       const scope = button.dataset.viewScope;
       const mode = button.dataset.viewMode;
       if (scope === "devices") this._deviceViewMode = mode;
       else this._topologyViewMode = mode;
       this._saveUiPreference(`${scope === "devices" ? "device" : "topology"}-view-mode`, mode);
-      this._render();
-      this._paint();
-    }));
-    this.shadowRoot.querySelectorAll("[data-gateway-map-mode]").forEach((button) => button.addEventListener("click", () => {
-      this._gatewayMapMode = button.dataset.gatewayMapMode;
-      this._saveUiPreference("gateway-map-mode", this._gatewayMapMode);
       this._render();
       this._paint();
     }));
@@ -2217,599 +1929,5 @@ export const inspectorMixin = {
     if (this._gwmapPanEnd) window.removeEventListener("mouseup", this._gwmapPanEnd);
     const gwmapSvg = this.shadowRoot.querySelector(".gwmap-svg");
     if (gwmapSvg) this._bindGatewayMapViewport(gwmapSvg);
-    this.shadowRoot.querySelectorAll("[data-layer-select]").forEach((button) => button.addEventListener("click", (event) => {
-      const id = button.dataset.layerSelect;
-      if (event.shiftKey) {
-        this._selectedIds = this._selectedIds.includes(id) ? this._selectedIds.filter((item) => item !== id) : [...this._selectedIds, id];
-      } else {
-        this._selectedIds = [id];
-      }
-      this._render();
-      this._paint();
-    }));
-    this.shadowRoot.querySelectorAll("[data-layer-front]").forEach((button) => button.addEventListener("click", () => this._moveLayerStep(button.dataset.layerFront, "front")));
-    this.shadowRoot.querySelectorAll("[data-layer-back]").forEach((button) => button.addEventListener("click", () => this._moveLayerStep(button.dataset.layerBack, "back")));
-    this.shadowRoot.querySelectorAll("[data-layer-toggle-hide]").forEach((button) => button.addEventListener("click", () => {
-      const object = this._objects.find((item) => item.id === button.dataset.layerToggleHide);
-      if (object) {
-        object.hidden = !object.hidden;
-        this._render();
-        this._paint();
-        this._scheduleDraftSave();
-      }
-    }));
-    this.shadowRoot.querySelectorAll("[data-layer-toggle-lock]").forEach((button) => button.addEventListener("click", () => {
-      const object = this._objects.find((item) => item.id === button.dataset.layerToggleLock);
-      if (object) {
-        object.locked = !object.locked;
-        this._render();
-        this._paint();
-        this._scheduleDraftSave();
-      }
-    }));
-    this.shadowRoot.querySelector("#deviceSelect")?.addEventListener("change", (event) => this._selectDevice(event.target.value));
-    this.shadowRoot.querySelector("#gatewaySendSelect")?.addEventListener("change", (event) => { this._selectedGatewayId = event.target.value; this._render(); this._paint(); });
-    this.shadowRoot.querySelectorAll("[data-orientation]").forEach((button) => button.addEventListener("click", () => this._setOrientation(button.dataset.orientation)));
-    this.shadowRoot.querySelector("#displayTransform")?.addEventListener("change", (event) => this._setDisplayTransform(event.target.value));
-    this.shadowRoot.querySelectorAll("[data-variable]").forEach((input) => input.addEventListener("input", () => {
-      this._variables[input.dataset.variable] = input.value;
-      this._paint();
-      this._scheduleDraftSave();
-    }));
-    const setEntityBinding = (object, rawValue) => {
-      const entityId = String(rawValue || "").trim();
-      if (entityId === (object.entityId || "")) return;
-      this._pushHistory();
-      object.entityId = entityId;
-      if (!entityId) object.entityAttribute = "";
-      if (entityId && ["text", "chart", "bar_gauge", "pie", "slider", "gauge", "potentiometer"].includes(object.type) && object.autoUpdate === undefined) object.autoUpdate = true;
-      this._render();
-      this._paint();
-      this._scheduleDraftSave();
-    };
-    const configureEntitySelector = (selector, value) => {
-      selector.hass = this._hass;
-      selector.selector = this._variableEntitySelector();
-      selector.value = value || "";
-      selector.required = false;
-    };
-    this.shadowRoot.querySelectorAll("[data-variable-entity-picker]").forEach((picker) => {
-      const object = this._objects.find((item) => item.id === picker.dataset.variableEntityPicker);
-      if (!object) return;
-      configureEntitySelector(picker, object.entityId);
-      picker.addEventListener("value-changed", (event) => setEntityBinding(object, event.detail?.value));
-    });
-    this.shadowRoot.querySelectorAll("[data-variable-entity-attribute]").forEach((input) => {
-      const object = this._objects.find((item) => item.id === input.dataset.variableEntityAttribute);
-      if (!object) return;
-      input.addEventListener("change", () => {
-        object.entityAttribute = String(input.value || "").trim();
-        this._render();
-        this._paint();
-        this._scheduleDraftSave();
-      });
-    });
-    this.shadowRoot.querySelectorAll("[data-entity-picker]").forEach((picker) => {
-      const object = this._objects.find((item) => item.id === picker.dataset.entityPicker);
-      if (!object) return;
-      configureEntitySelector(picker, object.entityId);
-      picker.addEventListener("value-changed", (event) => setEntityBinding(object, event.detail?.value));
-    });
-    this.shadowRoot.querySelectorAll("[data-entity-input]").forEach((input) => {
-      const object = this._objects.find((item) => item.id === input.dataset.entityInput);
-      if (!object) return;
-      input.addEventListener("change", () => setEntityBinding(object, input.value));
-      input.addEventListener("keydown", (event) => {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          setEntityBinding(object, input.value);
-        }
-      });
-    });
-    this.shadowRoot.querySelectorAll("[data-custom-type]").forEach((button) => button.addEventListener("click", () => {
-      this._customElementForm.element_type = button.dataset.customType;
-      this._customElementResult = null;
-      if ((this._customElementInspection.collections || []).length) this._adoptCustomInspection(this._customElementInspection.collections);
-      this._stableCustomRender();
-    }));
-    this.shadowRoot.querySelectorAll("[data-condition-template]").forEach((button) => button.addEventListener("click", () => {
-      const templates = {
-        socket: [
-          { operator: "is_on", value: "", symbol: "⚡" },
-          { operator: "is_off", value: "", symbol: "○" },
-        ],
-        temperature: [
-          { operator: "greater_equal", value: "30", symbol: "▲" },
-          { operator: "less_equal", value: "10", symbol: "▼" },
-          { operator: "greater", value: "10", symbol: "✓" },
-        ],
-        limit: [
-          { operator: "greater", value: "100", symbol: "!" },
-          { operator: "less_equal", value: "100", symbol: "✓" },
-        ],
-        time: [
-          { operator: "time_between", value: "06:00|12:00", symbol: "●" },
-          { operator: "time_between", value: "12:00|18:00", symbol: "▲" },
-          { operator: "time_between", value: "18:00|06:00", symbol: "○" },
-        ],
-      };
-      this._customElementForm.condition_rules = structuredClone(templates[button.dataset.conditionTemplate] || []);
-      this._customElementForm.default_symbol = "?";
-      this._stableCustomRender();
-    }));
-    this.shadowRoot.querySelector("#addConditionRule")?.addEventListener("click", () => {
-      const rules = Array.isArray(this._customElementForm.condition_rules) ? this._customElementForm.condition_rules : [];
-      if (rules.length < 8) rules.push({ operator: "equals", value: "", symbol: "●" });
-      this._customElementForm.condition_rules = rules;
-      this._stableCustomRender();
-    });
-    this.shadowRoot.querySelectorAll("[data-condition-remove]").forEach((button) => button.addEventListener("click", () => {
-      this._customElementForm.condition_rules.splice(Number(button.dataset.conditionRemove), 1);
-      this._stableCustomRender();
-    }));
-    this.shadowRoot.querySelectorAll("[data-condition-operator]").forEach((input) => input.addEventListener("change", () => {
-      const rule = this._customElementForm.condition_rules[Number(input.dataset.conditionOperator)];
-      if (rule) {
-        rule.operator = input.value;
-        if (input.value === "time_between" && !String(rule.value || "").includes("|")) rule.value = "08:00|16:00";
-      }
-      this._stableCustomRender();
-    }));
-    this.shadowRoot.querySelectorAll("[data-condition-value]").forEach((input) => input.addEventListener("input", () => {
-      const rule = this._customElementForm.condition_rules[Number(input.dataset.conditionValue)];
-      if (rule) rule.value = input.value;
-      this._paint();
-    }));
-    this.shadowRoot.querySelectorAll("[data-condition-value]").forEach((input) => input.addEventListener("change", () => {
-      this._stableCustomRender();
-    }));
-    this.shadowRoot.querySelectorAll("[data-condition-time-start],[data-condition-time-end]").forEach((input) => input.addEventListener("change", () => {
-      const index = Number(input.dataset.conditionTimeStart ?? input.dataset.conditionTimeEnd);
-      const rule = this._customElementForm.condition_rules[index];
-      if (!rule) return;
-      const [start = "08:00", end = "16:00"] = String(rule.value || "").split("|");
-      rule.value = input.dataset.conditionTimeStart !== undefined ? `${input.value || start}|${end}` : `${start}|${input.value || end}`;
-      this._stableCustomRender();
-    }));
-    this.shadowRoot.querySelectorAll("[data-condition-symbol]").forEach((input) => input.addEventListener("change", () => {
-      const rule = this._customElementForm.condition_rules[Number(input.dataset.conditionSymbol)];
-      if (rule) rule.symbol = input.value;
-      this._stableCustomRender();
-    }));
-    this.shadowRoot.querySelectorAll("[data-custom-element-field]").forEach((input) => {
-      const update = () => {
-        const key = input.dataset.customElementField;
-        const previous = this._customElementForm[key];
-        this._customElementForm[key] = input.type === "range" ? Number(input.value) : input.value;
-        if (key === "url" && previous !== input.value) {
-          this._customElementFields = [];
-          this._customElementInspection = { collections: [] };
-        }
-        const save = this.shadowRoot.querySelector("#customElementSave");
-        if (save) save.disabled = this._customElementBusy || !this._customElementFormValid();
-        const fetchButton = this.shadowRoot.querySelector("#customElementFetch");
-        if (fetchButton) fetchButton.disabled = this._customElementBusy || !this._customElementForm.url.trim();
-      };
-      input.addEventListener("input", update);
-      input.addEventListener("change", () => { update(); this._stableCustomRender(); });
-    });
-    this.shadowRoot.querySelector("#customCollectionPath")?.addEventListener("change", (event) => {
-      const collection = (this._customElementInspection.collections || []).find((item) => item.path === event.target.value);
-      this._customElementForm.collection_path = event.target.value;
-      const fields = collection?.fields || [];
-      this._customElementForm.value_field = (this._customElementForm.element_type === "chart" ? fields.find((field) => field.kind === "number") : fields[0])?.key || "";
-      this._customElementForm.label_field = this._customElementForm.element_type === "chart" ? fields.find((field) => field.kind === "text")?.key || "" : "";
-      this._applyCustomMappingPaths();
-      this._fetchCustomElementUrl(false);
-    });
-    this.shadowRoot.querySelector("#customValueField")?.addEventListener("change", (event) => {
-      this._customElementForm.value_field = event.target.value;
-      this._applyCustomMappingPaths();
-      this._fetchCustomElementUrl(false);
-    });
-    this.shadowRoot.querySelector("#customLabelField")?.addEventListener("change", (event) => {
-      this._customElementForm.label_field = event.target.value;
-      this._applyCustomMappingPaths();
-      this._fetchCustomElementUrl(false);
-    });
-    this.shadowRoot.querySelectorAll("[data-custom-entity-picker]").forEach((customEntity) => {
-      configureEntitySelector(customEntity, this._customElementForm.entity_id);
-      customEntity.addEventListener("value-changed", (event) => {
-        const entityId = event.detail?.value || "";
-        if (entityId === this._customElementForm.entity_id) return;
-        this._customElementForm.entity_id = entityId;
-        this._stableCustomRender();
-      });
-    });
-    this.shadowRoot.querySelectorAll("[data-layer-object-entity]").forEach((picker) => {
-      const object = this._customSelectedLayerObject();
-      if (!object || object.id !== picker.dataset.layerObjectEntity) return;
-      configureEntitySelector(picker, object.entity_id || object.entityId);
-      picker.addEventListener("value-changed", (event) => {
-        const entityId = event.detail?.value || "";
-        if (entityId === (object.entity_id || object.entityId || "")) return;
-        object.entity_id = entityId;
-        object.entityId = entityId;
-        this._paintCustomLayerCanvases();
-        this._stableCustomRender();
-      });
-    });
-    const customIconFile = this.shadowRoot.querySelector("#customIconFile");
-    const customIconDrop = this.shadowRoot.querySelector("#customIconDrop");
-    customIconDrop?.addEventListener("click", () => customIconFile?.click());
-    customIconFile?.addEventListener("change", (event) => this._setCustomIconFile(event.target.files?.[0]));
-    customIconDrop?.addEventListener("dragover", (event) => {
-      event.preventDefault();
-      customIconDrop.classList.add("dragging");
-    });
-    customIconDrop?.addEventListener("dragleave", () => customIconDrop.classList.remove("dragging"));
-    customIconDrop?.addEventListener("drop", (event) => {
-      event.preventDefault();
-      customIconDrop.classList.remove("dragging");
-      this._setCustomIconFile(event.dataTransfer?.files?.[0]);
-    });
-    const createLayeredElement = () => {
-      this._customElementForm = this._emptyCustomElementForm();
-      this._customWorkspaceView = "editor";
-      this._customLayerStep = "design";
-      this._customActiveLayerId = this._customElementForm.layers[0].id;
-      this._customSelectedObjectId = "";
-      this._customLayerHistory = [];
-      this._customLayerFuture = [];
-      this._customLayerZoom = "fit";
-      this._customElementResult = null;
-      this._stableCustomRender();
-    };
-    this.shadowRoot.querySelector("#customElementNew")?.addEventListener("click", createLayeredElement);
-    this.shadowRoot.querySelector("#customElementEmptyNew")?.addEventListener("click", createLayeredElement);
-    this.shadowRoot.querySelector("#customBackToLibrary")?.addEventListener("click", () => {
-      this._customWorkspaceView = "library";
-      this._customElementResult = null;
-      this._stableCustomRender();
-    });
-    this.shadowRoot.querySelectorAll("[data-custom-step]").forEach((button) => button.addEventListener("click", () => {
-      this._customLayerStep = button.dataset.customStep;
-      this._stableCustomRender();
-    }));
-    this.shadowRoot.querySelector("#addCustomLayer")?.addEventListener("click", () => this._addCustomLayer());
-    this.shadowRoot.querySelectorAll("[data-custom-layer]").forEach((card) => card.addEventListener("click", (event) => {
-      if (event.target.closest("button,input")) return;
-      this._customActiveLayerId = card.dataset.customLayer;
-      this._customSelectedObjectId = "";
-      this._stableCustomRender();
-    }));
-    this.shadowRoot.querySelectorAll("[data-custom-layer-name]").forEach((input) => input.addEventListener("input", () => {
-      const layer = this._customElementForm.layers.find((item) => item.id === input.dataset.customLayerName);
-      if (layer) layer.name = input.value;
-    }));
-    this.shadowRoot.querySelectorAll("[data-custom-layer-name]").forEach((input) => input.addEventListener("change", () => this._stableCustomRender()));
-    this.shadowRoot.querySelectorAll("[data-custom-layer-copy]").forEach((button) => button.addEventListener("click", () => this._duplicateCustomLayer(button.dataset.customLayerCopy)));
-    this.shadowRoot.querySelectorAll("[data-custom-layer-delete]").forEach((button) => button.addEventListener("click", () => this._deleteCustomLayer(button.dataset.customLayerDelete)));
-    this.shadowRoot.querySelectorAll("[data-add-layer-object]").forEach((button) => button.addEventListener("click", () => this._addCustomLayerObject(button.dataset.addLayerObject)));
-    this.shadowRoot.querySelectorAll("[data-custom-layer-action]").forEach((button) => button.addEventListener("click", () => {
-      const action = button.dataset.customLayerAction;
-      if (action === "undo") this._undoCustomLayerChange();
-      else if (action === "redo") this._redoCustomLayerChange();
-      else if (action === "duplicate") this._duplicateCustomLayerObject();
-      else if (action === "front" || action === "back") this._arrangeCustomLayerObject(action);
-      else if (["left", "center", "right", "top", "middle", "bottom"].includes(action)) this._alignCustomLayerObject(action);
-      else if (action === "rotate-left" || action === "rotate-right") this._rotateCustomLayerObject(action === "rotate-left" ? -90 : 90);
-      else if (action === "delete") this._deleteCustomLayerObject();
-      else if (action === "clear") this._clearCustomLayer();
-    }));
-    this.shadowRoot.querySelectorAll("[data-custom-layer-zoom]").forEach((button) => button.addEventListener("click", () => {
-      const value = button.dataset.customLayerZoom;
-      this._customLayerZoom = value === "fit" ? "fit" : Number(value);
-      this._stableCustomRender();
-    }));
-    this.shadowRoot.querySelectorAll("[data-default-layer-icon]").forEach((button) => button.addEventListener("click", () => this._addDefaultLayerIcon(button.dataset.defaultLayerIcon)));
-    this.shadowRoot.querySelector("#addLayerImage")?.addEventListener("click", () => this.shadowRoot.querySelector("#layerImageFile")?.click());
-    this.shadowRoot.querySelector("#layerImageFile")?.addEventListener("change", (event) => this._setCustomLayerImage(event.target.files?.[0]));
-    this.shadowRoot.querySelectorAll("[data-layer-object]").forEach((input) => {
-      const update = () => {
-        const object = this._customSelectedLayerObject();
-        if (!object || (input.type === "radio" && !input.checked)) return;
-        if (input.dataset.customHistoryCaptured !== "true") {
-          this._rememberCustomLayerState();
-          input.dataset.customHistoryCaptured = "true";
-        }
-        const key = input.dataset.layerObject;
-        object[key] = input.type === "checkbox" ? input.checked : input.type === "number" ? Number(input.value) : input.value;
-        if (input.type === "radio") {
-          this._stableCustomRender();
-          return;
-        }
-        this._paintCustomLayerCanvases();
-      };
-      if (input.type === "radio") input.addEventListener("change", update);
-      else {
-        input.addEventListener("input", update);
-        input.addEventListener("change", update);
-      }
-    });
-    this.shadowRoot.querySelector("#deleteLayerObject")?.addEventListener("click", () => this._deleteCustomLayerObject());
-    const layerCanvas = this.shadowRoot.querySelector("#customLayerCanvas");
-    layerCanvas?.addEventListener("pointerdown", (event) => this._onCustomLayerPointerDown(event));
-    layerCanvas?.addEventListener("pointermove", (event) => this._onCustomLayerPointerMove(event));
-    layerCanvas?.addEventListener("pointerup", () => { this._customLayerDrag = null; this._stableCustomRender(); });
-    layerCanvas?.addEventListener("pointercancel", () => { this._customLayerDrag = null; this._stableCustomRender(); });
-    this.shadowRoot.querySelector("#addLayerRule")?.addEventListener("click", () => {
-      if (this._customElementForm.condition_rules.length >= 12) return;
-      this._customElementForm.condition_rules.push({ operator: "equals", value: "", layer_id: this._customElementForm.layers[0]?.id || "" });
-      this._stableCustomRender();
-    });
-    this.shadowRoot.querySelector("#addLayerTimeRule")?.addEventListener("click", () => {
-      if (this._customElementForm.condition_rules.length >= 12) return;
-      this._customElementForm.condition_rules.push({ operator: "time_between", value: "08:00|16:00", layer_id: this._customElementForm.layers[0]?.id || "" });
-      this._stableCustomRender();
-    });
-    this.shadowRoot.querySelectorAll("[data-layer-rule-operator]").forEach((input) => input.addEventListener("change", () => {
-      const rule = this._customElementForm.condition_rules[Number(input.dataset.layerRuleOperator)];
-      if (rule) {
-        rule.operator = input.value;
-        if (input.value === "time_between" && !String(rule.value || "").includes("|")) rule.value = "08:00|16:00";
-      }
-      this._stableCustomRender();
-    }));
-    this.shadowRoot.querySelectorAll("[data-layer-rule-value]").forEach((input) => input.addEventListener("input", () => {
-      const rule = this._customElementForm.condition_rules[Number(input.dataset.layerRuleValue)];
-      if (rule) rule.value = input.value;
-    }));
-    this.shadowRoot.querySelectorAll("[data-layer-rule-value]").forEach((input) => input.addEventListener("change", () => this._stableCustomRender()));
-    this.shadowRoot.querySelectorAll("[data-layer-rule-time-start],[data-layer-rule-time-end]").forEach((input) => input.addEventListener("change", () => {
-      const index = Number(input.dataset.layerRuleTimeStart ?? input.dataset.layerRuleTimeEnd);
-      const rule = this._customElementForm.condition_rules[index];
-      if (!rule) return;
-      const [start = "08:00", end = "16:00"] = String(rule.value || "").split("|");
-      rule.value = input.dataset.layerRuleTimeStart !== undefined ? `${input.value || start}|${end}` : `${start}|${input.value || end}`;
-      this._stableCustomRender();
-    }));
-    this.shadowRoot.querySelectorAll("[data-layer-rule-target]").forEach((input) => input.addEventListener("change", () => {
-      const rule = this._customElementForm.condition_rules[Number(input.dataset.layerRuleTarget)];
-      if (rule) rule.layer_id = input.value;
-      this._stableCustomRender();
-    }));
-    this.shadowRoot.querySelectorAll("[data-layer-rule-delete]").forEach((button) => button.addEventListener("click", () => {
-      this._customElementForm.condition_rules.splice(Number(button.dataset.layerRuleDelete), 1);
-      this._stableCustomRender();
-    }));
-    this.shadowRoot.querySelector("#customElementSave")?.addEventListener("click", () => this._saveCustomElement());
-    this.shadowRoot.querySelector("#customElementFetch")?.addEventListener("click", () => this._fetchCustomElementUrl());
-    this.shadowRoot.querySelectorAll("[data-custom-edit]").forEach((button) => button.addEventListener("click", () => {
-      const element = this._customElements.find((item) => item.id === button.dataset.customEdit);
-      if (!element) return;
-      try {
-        this._customElementForm = this._migrateCustomElementToLayers(element);
-      } catch (err) {
-        this._customElementResult = { ok: false, error: `Nepodařilo se načíst uložený prvek: ${this._message(err)}` };
-        this._stableCustomRender();
-        return;
-      }
-      this._customWorkspaceView = "editor";
-      this._customLayerStep = "design";
-      this._customActiveLayerId = this._customElementForm.layers?.[0]?.id || "";
-      this._customSelectedObjectId = "";
-      this._customLayerHistory = [];
-      this._customLayerFuture = [];
-      this._customLayerZoom = "fit";
-      this._customElementFields = [];
-      this._customElementInspection = { collections: [] };
-      this._customElementResult = null;
-      this._stableCustomRender();
-    }));
-    this.shadowRoot.querySelectorAll("[data-custom-delete]").forEach((button) => button.addEventListener("click", () => this._deleteCustomElement(button.dataset.customDelete)));
-    this.shadowRoot.querySelectorAll("[data-custom-insert]").forEach((button) => button.addEventListener("click", () => {
-      const element = this._customElements.find((item) => item.id === button.dataset.customInsert);
-      if (element) this._insertCustomElement(element, true);
-    }));
-    this.shadowRoot.querySelectorAll("[data-custom-all]").forEach((button) => button.addEventListener("click", () => {
-      const element = this._customElements.find((item) => item.id === button.dataset.customAll);
-      if (element) this._applyCustomElementToAll(element);
-    }));
-    const canvas = this.shadowRoot.querySelector("#editor");
-    canvas?.addEventListener("pointerdown", (event) => this._onPointerDown(event));
-    canvas?.addEventListener("pointermove", (event) => this._onPointerMove(event));
-    canvas?.addEventListener("pointerup", () => this._onPointerUp());
-    canvas?.addEventListener("pointerleave", () => this._onPointerUp());
-    this.shadowRoot.querySelectorAll("[data-prop]").forEach((input) => input.addEventListener("input", (event) => this._readProperties(event)));
-    this.shadowRoot.querySelectorAll("[data-inspector-prop]").forEach((button) => button.addEventListener("click", () => {
-      this._setInspectorProperty(button.dataset.inspectorProp, button.dataset.inspectorValue);
-    }));
-  },
-
-  _inspectorSection(icon, title, body, open = false) {
-    return `<details class="inspector-section" ${open ? "open" : ""}><summary class="inspector-section-title"><ha-icon icon="${icon}"></ha-icon><span>${title}</span><ha-icon class="inspector-chevron" icon="mdi:chevron-down"></ha-icon></summary><div class="inspector-section-body">${body}</div></details>`;
-  },
-
-  _renderInspectorGeometry(object) {
-    return this._inspectorSection("mdi:move-resize", "Pozice a rozměry", `
-      <div class="row"><div class="field"><label><ha-icon icon="mdi:axis-x-arrow"></ha-icon>X</label><input data-prop="x" type="number" value="${object.x}"></div><div class="field"><label><ha-icon icon="mdi:axis-y-arrow"></ha-icon>Y</label><input data-prop="y" type="number" value="${object.y}"></div></div>
-      <div class="row"><div class="field"><label><ha-icon icon="mdi:arrow-left-right"></ha-icon>Šířka</label><input data-prop="w" type="number" min="1" value="${object.w || 1}"></div><div class="field"><label><ha-icon icon="mdi:arrow-up-down"></ha-icon>Výška</label><input data-prop="h" type="number" min="1" value="${object.h || 1}"></div></div>
-      ${this._inspectorSegments("rotation", Number(object.rotation || 0), [
-      { value: 0, label: "Bez otočení", icon: "mdi:format-rotate-90" },
-      { value: 90, label: "Otočit 90°", icon: "mdi:rotate-right" },
-      { value: 180, label: "Otočit 180°", icon: "mdi:rotate-3d-variant" },
-      { value: 270, label: "Otočit 270°", icon: "mdi:rotate-left" },
-    ], "Rotace")}`);
-  },
-
-  _renderProperties(object) {
-    if (!object) return `<div class="inspector-empty"><ha-icon icon="mdi:cursor-default-click-outline"></ha-icon><p>${this._selectedIds.length > 1 ? `Vybráno ${this._selectedIds.length} objektů.` : "Vyberte objekt v návrhu."}</p></div>`;
-    const geometry = this._renderInspectorGeometry(object);
-
-    if (object.type === "text") {
-      const content = this._inspectorSection("mdi:format-text", object.statusIcons ? "Signalizace" : "Text", `
-        <div class="field"><label><ha-icon icon="mdi:text-box-edit-outline"></ha-icon>Obsah</label><input data-prop="text" value="${this._escape(object.text)}"></div>
-        <div class="row text-font-row"><div class="field"><label><ha-icon icon="mdi:format-size"></ha-icon>Velikost</label><input data-prop="fontSize" type="number" min="${this._textMinFontSize(object)}" value="${object.autoFit !== false && Number.isFinite(Number(object._renderedFontSize)) ? object._renderedFontSize : object.fontSize}"></div><div class="field"><label><ha-icon icon="mdi:format-font"></ha-icon>Font displeje</label><input value="DRATEK eInk Sans" disabled title="Stejný vestavěný font používá náhled i backend při automatické aktualizaci."></div></div>
-        ${this._inspectorSegments("textAlign", object.textAlign || "center", [{ value: "left", label: "Vlevo", icon: "mdi:format-align-left" }, { value: "center", label: "Na střed", icon: "mdi:format-align-center" }, { value: "right", label: "Vpravo", icon: "mdi:format-align-right" }], "Vodorovné zarovnání")}
-        ${this._inspectorSegments("verticalAlign", object.verticalAlign || "middle", [{ value: "top", label: "Nahoru", icon: "mdi:format-vertical-align-top" }, { value: "middle", label: "Na střed", icon: "mdi:format-vertical-align-center" }, { value: "bottom", label: "Dolů", icon: "mdi:format-vertical-align-bottom" }], "Svislé zarovnání")}
-        ${object.statusIcons ? `<div class="row"><div class="field"><label>Symbol zapnuto</label><input data-prop="statusOnSymbol" value="${this._escape(object.statusOnSymbol || "●")}"></div><div class="field"><label>Symbol vypnuto</label><input data-prop="statusOffSymbol" value="${this._escape(object.statusOffSymbol || "○")}"></div></div><div class="field"><label>Hodnoty zapnutého stavu</label><input data-prop="statusOnValues" value="${this._escape(object.statusOnValues || "on,true,1,open,home")}"><small>Oddělte čárkou, například on, true, open.</small></div>` : ""}`, true);
-      const appearance = this._inspectorSection("mdi:palette-outline", "Vzhled", `${this._inspectorColor("color", object.color, "Barva textu")}<div class="toggle-stack">${this._inspectorToggle("bold", !!object.bold, "mdi:format-bold", "Tučné písmo")}${this._inspectorToggle("autoFit", object.autoFit !== false, "mdi:fit-to-page-outline", "Přizpůsobit text boxu")}</div>`);
-      const variable = this._inspectorSection("mdi:variable", "Proměnná", `<div class="toggle-stack">${this._inspectorToggle("variable", !!object.variable, "mdi:variable-box", "Proměnný text")}</div>${object.variable ? `<div class="field" style="margin-top:10px"><label><ha-icon icon="mdi:identifier"></ha-icon>Interní název</label><input data-prop="variableName" value="${this._escape(object.variableName || "")}" placeholder="napr_teplota"><p class="inspector-help"><ha-icon icon="mdi:information-outline"></ha-icon><span>Název patří šabloně a není samostatnou entitou Home Assistantu.</span></p></div>${object.statusIcons ? "" : this._renderEntityBinding(object)}` : ""}`);
-      const statusSource = object.statusIcons
-        ? this._inspectorSection("mdi:database-sync-outline", "Vstup signalizace", this._renderEntityBinding(object), true)
-        : "";
-      return `${geometry}${content}${appearance}${variable}${statusSource}`;
-    }
-
-    if (object.type === "rect") return `${geometry}${this._inspectorSection("mdi:palette-outline", "Výplň a rámeček", `${this._inspectorColor("fill", object.fill, "Výplň", ["none", "black", "red", "white"])}${this._inspectorColor("stroke", object.stroke, "Rámeček", ["none", "black", "red"])}<div class="field"><label><ha-icon icon="mdi:format-line-weight"></ha-icon>Síla rámečku</label><input data-prop="strokeWidth" type="number" min="0" value="${object.strokeWidth || 0}"></div>`)}`;
-
-    if (object.type === "chart") {
-      const chart = this._inspectorSection("mdi:chart-box-outline", "Graf", `
-        ${this._inspectorSegments("chartType", object.chartType || "bar", [{ value: "line", label: "Spojnicový", icon: "mdi:chart-line" }, { value: "bar", label: "Sloupcový", icon: "mdi:chart-bar" }, { value: "area", label: "Plošný", icon: "mdi:chart-areaspline" }], "Typ grafu")}
-        <div class="field"><label><ha-icon icon="mdi:format-title"></ha-icon>Název</label><input data-prop="chartTitle" value="${this._escape(object.chartTitle || "")}"></div>
-        <div class="field"><label><ha-icon icon="mdi:code-array"></ha-icon>Data</label><textarea data-prop="data" rows="3" placeholder="2.10, 2.35, 2.18">${this._escape(object.data || "")}</textarea></div>
-        <div class="field"><label><ha-icon icon="mdi:label-multiple-outline"></ha-icon>Popisky bodů</label><input data-prop="chartLabels" value="${this._escape(object.chartLabels || "")}" placeholder="00, 03, 06, 09"></div>
-        <div class="row"><div class="field"><label>Osa X</label><input data-prop="xLabel" value="${this._escape(object.xLabel || "")}"></div><div class="field"><label>Osa Y</label><input data-prop="yLabel" value="${this._escape(object.yLabel || "")}"></div></div>
-        <div class="row"><div class="field"><label>Časové okno (historie)</label><select data-prop="time_range_hours"><option value="1" ${Number(object.time_range_hours) === 1 ? "selected" : ""}>1 hodina</option><option value="6" ${Number(object.time_range_hours) === 6 ? "selected" : ""}>6 hodin</option><option value="24" ${Number(object.time_range_hours || 24) === 24 ? "selected" : ""}>24 hodin (1 den)</option><option value="168" ${Number(object.time_range_hours) === 168 ? "selected" : ""}>7 dní</option></select></div><div class="field"><label>Velikost textu</label><input data-prop="legendFontSize" type="number" min="10" max="24" value="${Number(object.legendFontSize || 12)}"></div></div>
-        <div class="row"><div class="field"><label>Minimum</label><input data-prop="chartMin" type="number" step="any" value="${this._escape(object.chartMin ?? "")}" placeholder="Auto"></div><div class="field"><label>Maximum</label><input data-prop="chartMax" type="number" step="any" value="${this._escape(object.chartMax ?? "")}" placeholder="Auto"></div></div>`, true);
-      const appearance = this._inspectorSection("mdi:palette-outline", "Barvy a zobrazení", `${this._inspectorColor("backgroundColor", object.backgroundColor || "white", "Pozadí")}${this._inspectorColor("color", object.color || "black", "Čára grafu")}${this._inspectorColor("graphColor", object.graphColor || "black", "Osy a popisky")}${object.chartType === "bar" ? this._inspectorColor("barColor", object.barColor || "red", "Sloupce") : ""}<div class="toggle-stack">${this._inspectorToggle("showAxes", object.showAxes !== false, "mdi:axis-arrow", "Zobrazit osy")}${this._inspectorToggle("showGrid", object.showGrid !== false, "mdi:grid", "Zobrazit mřížku")}${this._inspectorToggle("showValues", !!object.showValues, "mdi:numeric", "Zobrazit hodnoty")}</div>`);
-      const source = this._inspectorSection("mdi:database-sync-outline", "Datový zdroj", `<div class="field"><label><ha-icon icon="mdi:identifier"></ha-icon>Název proměnné</label><input data-prop="variableName" value="${this._escape(object.variableName || "")}" placeholder="ceny_spot_24h"></div>${this._renderEntityBinding(object)}`);
-      return `${geometry}${chart}${appearance}${source}`;
-    }
-
-    if (object.type === "weather") {
-      const settings = this._inspectorSection("mdi:weather-partly-cloudy", "Předpověď počasí", `
-        <div class="field"><label>Náhled teploty</label><input data-prop="sample_temp" value="${this._escape(object.sample_temp || "21.5")}"></div>
-        <div class="field"><label>Náhled stavu</label><input data-prop="sample_value" value="${this._escape(object.sample_value || "sunny")}" placeholder="sunny, rainy, cloudy, snowy"></div>`, true);
-      const appearance = this._inspectorSection("mdi:palette-outline", "Vzhled", this._inspectorColor("color", object.color || "black", "Barva ikon a textu"));
-      const source = this._inspectorSection("mdi:home-assistant", "Zdroj dat počasí", this._renderEntityBinding(object));
-      return `${geometry}${settings}${appearance}${source}`;
-    }
-
-    if (["bar_gauge", "pie", "slider", "gauge", "potentiometer"].includes(object.type)) {
-      const isBar = object.type === "bar_gauge";
-      const isPie = object.type === "pie";
-      const isGauge = object.type === "gauge" || object.type === "potentiometer";
-      const settings = this._inspectorSection("mdi:gauge", "Ukazatel hodnoty", `
-        <div class="field"><label><ha-icon icon="mdi:label-outline"></ha-icon>Popisek</label><input data-prop="label" value="${this._escape(object.label || "")}"></div>
-        <div class="row"><div class="field"><label>Minimum</label><input data-prop="min_value" type="number" step="any" value="${Number(object.min_value ?? 0)}"></div><div class="field"><label>Maximum</label><input data-prop="max_value" type="number" step="any" value="${Number(object.max_value ?? 100)}"></div></div>
-        <div class="row"><div class="field"><label>Náhled hodnoty</label><input data-prop="sample_value" type="number" step="any" value="${Number(object.sample_value ?? 50)}"></div><div class="field"><label>Jednotka</label><input data-prop="unit" value="${this._escape(object.unit || "")}" placeholder="%"></div></div>
-        ${isBar ? this._inspectorSegments("orientation", object.orientation || "horizontal", [{ value: "horizontal", label: "Vodorovně", icon: "mdi:arrow-left-right" }, { value: "vertical", label: "Svisle", icon: "mdi:arrow-up-down" }], "Orientace") : ""}
-        ${isPie ? `<div class="field"><label>Velikost otvoru (%)</label><input data-prop="hole_percent" type="number" min="0" max="80" value="${Number(object.hole_percent ?? 45)}"></div>` : ""}
-        ${isGauge ? `${this._inspectorSegments("arc_mode", object.arc_mode || "240", [{ value: "180", label: "180°", icon: "mdi:gauge-low" }, { value: "240", label: "240°", icon: "mdi:gauge" }, { value: "360", label: "360°", icon: "mdi:circle-outline" }], "Rozsah budíku")}<div class="field"><label>Síla oblouku</label><input data-prop="stroke_width" type="number" min="1" max="20" value="${Number(object.stroke_width ?? 6)}"></div>` : ""}
-        <div class="toggle-stack">${this._inspectorToggle("show_value", object.show_value !== false, "mdi:numeric", "Zobrazit hodnotu")}${isGauge ? `${this._inspectorToggle("show_arc", object.show_arc !== false, "mdi:chart-arc", "Zobrazit oblouk")}${this._inspectorToggle("show_needle", object.show_needle !== false, "mdi:ray-start-arrow", "Zobrazit ručičku")}` : ""}</div>`, true);
-      const appearance = this._inspectorSection("mdi:palette-outline", "Vzhled", `${this._inspectorColor(isBar ? "fill" : "color", isBar ? (object.fill || "red") : (object.color || "red"), "Aktivní barva")}${isBar ? `${this._inspectorColor("stroke", object.stroke || "black", "Rámeček", ["none", "black", "red"])}<div class="field"><label>Síla rámečku</label><input data-prop="stroke_width" type="number" min="0" max="12" value="${Number(object.stroke_width ?? 2)}"></div>` : ""}`);
-      const source = this._inspectorSection("mdi:home-assistant", "Zdroj dat", this._renderEntityBinding(object));
-      return `${geometry}${settings}${appearance}${source}`;
-    }
-
-    if (object.type === "line") {
-      const points = this._inspectorSection("mdi:vector-line", "Koncové body", `<div class="row"><div class="field"><label>X1</label><input data-prop="x" type="number" value="${object.x}"></div><div class="field"><label>Y1</label><input data-prop="y" type="number" value="${object.y}"></div></div><div class="row"><div class="field"><label>X2</label><input data-prop="x2" type="number" value="${object.x2}"></div><div class="field"><label>Y2</label><input data-prop="y2" type="number" value="${object.y2}"></div></div>`);
-      return `${points}${this._inspectorSection("mdi:palette-outline", "Vzhled", `${this._inspectorColor("color", object.color, "Barva čáry", ["black", "red"])}<div class="field"><label><ha-icon icon="mdi:format-line-weight"></ha-icon>Síla čáry</label><input data-prop="strokeWidth" type="number" min="1" value="${object.strokeWidth || 2}"></div>`)}`;
-    }
-
-    if (object.type === "barcode" || object.type === "qr") {
-      const title = object.type === "qr" ? "QR kód" : "EAN kód";
-      const data = this._inspectorSection(object.type === "qr" ? "mdi:qrcode" : "mdi:barcode", title, `<div class="field"><label><ha-icon icon="mdi:text-box-outline"></ha-icon>Data</label><input data-prop="text" value="${this._escape(object.text)}"></div>${this._inspectorColor("color", object.color || "black", "Barva kódu")}${this._inspectorColor("backgroundColor", object.backgroundColor || "white", "Pozadí kódu")}<div class="toggle-stack">${this._inspectorToggle("keepRatio", object.keepRatio !== false, "mdi:aspect-ratio", "Zachovat poměr stran")}</div>`);
-      return `${geometry}${data}`;
-    }
-
-    return `${geometry}${this._inspectorSection("mdi:image-outline", "Obrázek", `${object.type === "image" ? `${this._inspectorColor("tint", object.tint || "original", "Přebarvení obrázku", ["original", "black", "red", "white"])}<div class="field"><label>Režim stínování (Dither)</label><select data-prop="dither_mode"><option value="none" ${object.dither_mode === "none" || !object.dither_mode ? "selected" : ""}>Přímý práh (Threshold)</option><option value="floyd_steinberg" ${object.dither_mode === "floyd_steinberg" ? "selected" : ""}>Floyd-Steinberg Tečkování (Pro fotky)</option></select></div>` : ""}<div class="toggle-stack">${this._inspectorToggle("keepRatio", !!object.keepRatio, "mdi:aspect-ratio", "Zachovat poměr stran")}</div><p class="inspector-help"><ha-icon icon="mdi:information-outline"></ha-icon><span>Režim Floyd-Steinberg zachovává jemné detaily a polotóny fotografií.</span></p>`)}`;
-  },
-
-  _inspectorColor(prop, value, label, colors = ["black", "red", "white"]) {
-    if (this._displaySupportsYellow?.() && colors.includes("red") && !colors.includes("yellow")) {
-      const whiteIndex = colors.indexOf("white");
-      colors = [...colors];
-      colors.splice(whiteIndex >= 0 ? whiteIndex : colors.length, 0, "yellow");
-    }
-    const names = { none: "Žádná", original: "Původní", black: "Černá", red: "Červená", yellow: "Žlutá", white: "Bílá" };
-    const selected = value || (colors.includes("none") ? "none" : "black");
-    return `<div class="field"><label><ha-icon icon="mdi:palette"></ha-icon>${label}</label><div class="color-options">${colors.map((color) => `<button type="button" class="color-option ${selected === color ? "selected" : ""}" data-inspector-prop="${prop}" data-inspector-value="${color}" title="${names[color]}"><span class="color-dot ${color}"></span><span>${names[color]}</span></button>`).join("")}</div></div>`;
-  },
-
-  _inspectorSegments(prop, value, options, label) {
-    return `<div class="field"><label>${label}</label><div class="segment-control">${options.map((option) => `<button type="button" class="segment-button ${String(value) === String(option.value) ? "selected" : ""}" data-inspector-prop="${prop}" data-inspector-value="${option.value}" title="${option.label}"><ha-icon icon="${option.icon}"></ha-icon></button>`).join("")}</div></div>`;
-  },
-
-  _inspectorToggle(prop, checked, icon, label) {
-    return `<label class="toggle-card"><ha-icon icon="${icon}"></ha-icon><span>${label}</span><input data-prop="${prop}" type="checkbox" ${checked ? "checked" : ""}></label>`;
-  },
-
-  _setInspectorProperty(prop, value) {
-    const object = this._selectedObject();
-    if (!object) return;
-    const nextValue = prop === "rotation" ? Number(value) : value;
-    if (object[prop] === nextValue) return;
-    this._pushHistory();
-    object[prop] = nextValue;
-    this._render();
-    this._paint();
-    this._scheduleDraftSave();
-  },
-
-  _readProperties(event = null) {
-    const object = this._selectedObject();
-    if (!object) return;
-    const oldFontSize = Number(object.fontSize || 0);
-    const changedProp = event && event.target ? event.target.dataset.prop : "";
-    const wasVariable = !!object.variable;
-    const oldVariableName = object.variableName || "";
-    if (!this._propertyEditActive) {
-      this._pushHistory();
-      this._propertyEditActive = true;
-      window.clearTimeout(this._propertyEditTimer);
-    }
-    window.clearTimeout(this._propertyEditTimer);
-    this._propertyEditTimer = window.setTimeout(() => {
-      this._propertyEditActive = false;
-    }, 700);
-    this.shadowRoot.querySelectorAll("[data-prop]").forEach((input) => {
-      const key = input.dataset.prop;
-      if (input.type === "checkbox") object[key] = input.checked;
-      else if (["x", "y", "x2", "y2", "w", "h", "rotation", "fontSize", "minFontSize", "strokeWidth", "maxPoints", "legendFontSize", "min_value", "max_value", "sample_value", "hole_percent", "stroke_width"].includes(key)) object[key] = Number(input.value);
-      else object[key] = input.value;
-    });
-    if (object.type === "text") {
-      if (changedProp === "fontSize") {
-        object.autoFit = false;
-        delete object._renderedFontSize;
-        const autoFitInput = this.shadowRoot.querySelector('[data-prop="autoFit"]');
-        if (autoFitInput) autoFitInput.checked = false;
-      }
-      object.minFontSize = this._textMinFontSize(object);
-      object.fontSize = Math.max(object.minFontSize, Number(object.fontSize || object.minFontSize));
-      if (object.fontSize !== oldFontSize) {
-        const lineCount = String(object.text || "").split("\n").length || 1;
-        object.h = Math.max(Number(object.h || 1), Math.ceil(object.fontSize * 1.18 * lineCount));
-      }
-    }
-    if (["text", "chart"].includes(object.type)) {
-      if (object.type === "chart") object.variable = true;
-      const defaultValue = object.type === "chart" ? (object.data || "") : (object.text || "");
-      if (object.variable) {
-        object.variableName = this._uniqueVariableName(object.variableName || (object.type === "chart" ? "data_grafu" : object.text) || "promenna", object.id);
-        if (oldVariableName && oldVariableName !== object.variableName && this._variables[oldVariableName] !== undefined) {
-          this._variables[object.variableName] = this._variables[oldVariableName];
-          delete this._variables[oldVariableName];
-        } else if (this._variables[object.variableName] === undefined) this._variables[object.variableName] = defaultValue;
-      } else if (object.variableName) {
-        delete this._variables[object.variableName];
-        object.variableName = "";
-      }
-      if (changedProp === "variable" || wasVariable !== !!object.variable) this._render();
-    }
-    if (object.type === "chart") object.legendFontSize = Math.max(10, Math.min(24, Number(object.legendFontSize || 12)));
-    this._paint();
-    this._scheduleDraftSave();
-  },
-
-  _textMinFontSize(object = null) {
-    if (object && Number.isFinite(Number(object.minFontSize))) return Math.max(10, Number(object.minFontSize));
-    return this._readableMinFontSize();
-  },
-
-  _syncProperties() {
-    const object = this._selectedObject();
-    if (!object) return;
-    this.shadowRoot.querySelectorAll("[data-prop]").forEach((input) => {
-      const key = input.dataset.prop;
-      const value = key === "fontSize" && object.autoFit !== false && Number.isFinite(Number(object._renderedFontSize))
-        ? object._renderedFontSize
-        : object[key];
-      if (input.type === "checkbox") input.checked = !!value;
-      else input.value = value ?? "";
-    });
   },
 };

@@ -156,7 +156,7 @@
             ha-selector{display:block;width:100%;font:inherit;color:var(--primary-text-color,#172127)}
             button,input{font:inherit}
             details{width:100%}summary{list-style:none}summary::-webkit-details-marker{display:none}.trigger{box-sizing:border-box;width:100%;min-height:42px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 11px;border:1px solid var(--divider-color,#d8dfdf);border-radius:8px;background:var(--card-background-color,#fff);color:inherit;text-align:left;cursor:pointer}
-            .trigger:hover{border-color:#009b9b}.trigger-copy{display:grid;min-width:0}.trigger-copy strong,.trigger-copy small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.trigger-copy strong{font-size:12px}.trigger-copy small{margin-top:2px;color:var(--secondary-text-color,#64727b);font-size:9px}.chevron{color:#009b9b;font-size:17px}
+            .trigger:hover{border-color:#009b9b}.trigger-copy{display:grid;min-width:0}.trigger-copy strong,.trigger-copy small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.trigger-copy strong{font-size:13px}.trigger-copy small{margin-top:2px;color:var(--secondary-text-color,#64727b);font-size:9px}.chevron{color:#009b9b;font-size:17px}
             details[open] .chevron{transform:rotate(180deg)}
             .backdrop{position:fixed;inset:0;z-index:900;background:rgba(15,23,42,.42)}
             .dialog{position:fixed;z-index:901;left:50%;top:50%;width:min(620px,calc(100vw - 32px));max-height:min(680px,calc(100vh - 32px));transform:translate(-50%,-50%);display:grid;grid-template-rows:auto auto minmax(0,1fr);overflow:hidden;border:1px solid var(--divider-color,#d8dfdf);border-radius:14px;background:var(--card-background-color,#fff);box-shadow:0 24px 70px rgba(0,0,0,.34)}
@@ -205,6 +205,10 @@
         }
       });
     }
+    // ?pref-<key>=<value> presets a panel UI preference (view mode, filter, ...).
+    for (const [key, value] of new URLSearchParams(window.location.search)) {
+      if (key.startsWith("pref-")) window.localStorage.setItem(`dratek-eink-${key.slice(5)}`, value);
+    }
     await import(`../custom_components/dratek_eink/frontend/dratek-eink-panel.js?t=${Date.now()}`);
 
     const gateways = [
@@ -227,6 +231,61 @@
     const settingsTemplate = new URLSearchParams(window.location.search).get("template") || "";
     const initialTab = new URLSearchParams(window.location.search).get("tab") || "";
     const demoQueue = new URLSearchParams(window.location.search).get("queue") === "demo";
+    // ?queue=send: a living queue for the Odesílání tab - one write per route that
+    // advances with time (the first shows a phase estimate, the second reports
+    // "block N/M" in its log), two waiting jobs, one waiting for a display and
+    // a history with every outcome. queue/cancel and queue/clear work on it.
+    const sendDemo = new URLSearchParams(window.location.search).get("queue") === "send";
+    const sendState = { t0: Math.floor(Date.now() / 1000), cancelled: new Set(), cleared: false };
+    const sendQueue = (includeLogs) => {
+      const now = Math.floor(Date.now() / 1000);
+      const hist = sendState.t0 + 6; // history is anchored, so only live jobs change between polls
+      const el = now - sendState.t0 + 6;
+      const A = "FF:FF:92:81:46:32", B = "FF:FF:94:20:10:78", C = "FF:FF:99:80:41:52", D = "FF:FF:91:31:18:11", E = "FF:FF:96:41:12:54";
+      const logA = ["Rendering text 'Vrtačka' for SDK type 46."];
+      if (el > 3) logA.push("Packing image 296x128 for SDK type 46.", "Payload size: 4736 bytes.");
+      if (el > 8) logA.push("Streaming binary transfer job to gateway 192.168.1.41.");
+      if (el > 14) logA.push("Gateway accepted transfer job a1b2c3d4; free heap 182340 bytes.", "Write block size: 244");
+      if (el > 26) logA.push("Gateway transfer job completed successfully.");
+      const total = 61, done = Math.min(total, Math.max(0, (el - 2) * 3));
+      const logB = ["Packing image 400x300 for SDK type 75.", "Payload size: 15000 bytes.", "Negotiated ATT MTU: 247 bytes.", `Block size: 244. Payload: 15000 bytes, ${total} blocks.`, `Display acknowledged block ${done}/${total}`];
+      // Job C: the backend's job.progress (transfer_progress.py) - the gateway reports
+      // a block line every 10 blocks, so the numbers move in steps like the real ones.
+      // ?queue=send&phase=connect|prepare|finish shows the other phases.
+      const phaseParam = new URLSearchParams(window.location.search).get("phase") || "transfer";
+      const cStart = sendState.t0 - 4, cTotal = 40, cRate = 3;
+      const cRaw = Math.floor((now - cStart) * cRate);
+      const cDone = phaseParam !== "transfer" ? (phaseParam === "finish" ? cTotal : 0) : cRaw < 1 ? 0 : cRaw >= cTotal ? cTotal : cRaw < 11 ? 1 : Math.floor(cRaw / 10) * 10 + 1;
+      const cUpdated = cDone <= 1 ? cStart + 1 : Math.min(now, cStart + (cDone - 1) / cRate + 0.3);
+      const progressC = {
+        phase: phaseParam, phase_index: ["prepare", "connect", "transfer", "finish"].indexOf(phaseParam),
+        blocks_done: cDone, blocks_total: phaseParam === "prepare" ? null : cTotal,
+        percent: phaseParam === "prepare" ? null : Math.round(100 * cDone / cTotal),
+        bytes_done: phaseParam === "prepare" ? null : Math.min(9472, cDone * 240), bytes_total: 9472, block_size: 244,
+        first_block_at: phaseParam === "transfer" && cDone ? cStart + 1 : null, first_block_done: phaseParam === "transfer" && cDone ? 1 : null,
+        updated_at: cUpdated,
+      };
+      const logC = ["Packing image 296x128 for SDK type 51.", "Payload size: 9472 bytes.", "Streaming binary transfer job to gateway 192.168.0.230.", "Block size 244, payload 9472 bytes, blocks 40.", "Transfer mode: display-acknowledged GATT stream (software version 129)."];
+      for (let n = 1; n <= cDone; n += (n === 1 ? 10 : 10)) logC.push(`Display accepted block ${n}/${cTotal} (${Math.round(100 * n / cTotal)}%).`);
+      const mk = (o) => ({ resource: "", started_at: null, transfer_started_at: null, finished_at: null, error: "", log: [], attempt: 1, retry_budget: 0, ...o });
+      const jobs = [
+        mk({ id: "s-writing-a", address: A, status: "writing", operation: "design", transport_type: "gateway", transport_name: "Gateway dílna", resource: "gateway:gateway-workshop", created_at: sendState.t0 - 6, started_at: sendState.t0 - 6 + 2, transfer_started_at: sendState.t0 - 6 + 2, log: logA }),
+        mk({ id: "s-writing-b", address: B, status: "writing", operation: "partial_design", transport_type: "local", transport_name: "Home Assistant Bluetooth", resource: "local", created_at: sendState.t0 - 5, started_at: sendState.t0 - 4, transfer_started_at: sendState.t0 - 4, log: logB }),
+        mk({ id: "s-writing-c", address: "FF:FF:93:10:22:41", status: "writing", operation: "design", transport_type: "gateway", transport_name: "Gateway kancelář", resource: "gateway:gateway-office", created_at: sendState.t0 - 5, started_at: cStart, transfer_started_at: cStart, log: logC, progress: progressC }),
+        mk({ id: "s-queued-1", address: C, status: "queued", operation: "design", transport_type: "gateway", transport_name: "Gateway dílna", resource: "gateway:gateway-workshop", created_at: sendState.t0 - 3 }),
+        mk({ id: "s-queued-2", address: D, status: "queued", operation: "entity_update", transport_type: "gateway", transport_name: "Gateway dílna", resource: "gateway:gateway-workshop", created_at: sendState.t0 - 2, attempt: 2, retry_budget: 1, log: ["2. pokus - predchozi zapis do tohoto displeje selhal."] }),
+        mk({ id: "s-queued-3", address: E, status: "queued", operation: "text", transport_type: "local", transport_name: "Home Assistant Bluetooth", resource: "local", created_at: sendState.t0 - 1, waiting_for_display: true, waiting_until: now + 3000 }),
+        mk({ id: "s-ok-1", address: A, status: "succeeded", operation: "entity_update", transport_type: "gateway", transport_name: "Gateway dílna", created_at: hist - 300, started_at: hist - 298, transfer_started_at: hist - 298, finished_at: hist - 276, confirmed: true, log: ["Packing image 296x128 for SDK type 46.", "Payload size: 4736 bytes.", "Streaming binary transfer job to gateway 192.168.1.41.", "Gateway accepted transfer job 77aa; free heap 181000 bytes.", "Gateway transfer job completed successfully."] }),
+        mk({ id: "s-ok-2", address: B, status: "succeeded", operation: "design", transport_type: "local", transport_name: "Home Assistant Bluetooth", created_at: hist - 1800, started_at: hist - 1798, transfer_started_at: hist - 1798, finished_at: hist - 1760, confirmed: false, log: ["Packing image 400x300 for SDK type 75.", "Payload size: 15000 bytes.", "Block size: 244. Payload: 15000 bytes, 62 blocks.", "Design sent."] }),
+        mk({ id: "s-fail-1", address: E, status: "failed", operation: "design", transport_type: "gateway", transport_name: "Gateway kancelář", resource: "gateway:gateway-office", created_at: hist - 900, started_at: hist - 898, transfer_started_at: hist - 898, finished_at: hist - 868, attempt: 2, error: "Transfer exceeded the 600s safety timeout. Last step: Write block 4/61", log: ["2. pokus - predchozi zapis do tohoto displeje selhal.", "Packing image 296x128 for SDK type 46.", "Payload size: 4736 bytes.", "Gateway accepted transfer job 88bb; free heap 180000 bytes.", "Write block 4/61", "Transfer failed: Transfer exceeded the 600s safety timeout."] }),
+        mk({ id: "s-cancel-1", address: C, status: "failed", operation: "text", transport_type: "gateway", transport_name: "Gateway dílna", created_at: hist - 4000, started_at: null, finished_at: hist - 3990, error: "Transfer cancelled.", log: ["Transfer cancelled."] }),
+        mk({ id: "s-skip-1", address: D, status: "skipped", operation: "entity_update", transport_type: "local", transport_name: "Home Assistant Bluetooth", created_at: hist - 5000, started_at: hist - 5000, finished_at: hist - 5000, log: ["Automatic update skipped: the image is identical to the one already on the display."] }),
+      ].filter((job) => !(sendState.cleared && !["queued", "writing"].includes(job.status)))
+        .map((job) => (sendState.cancelled.has(job.id) ? { ...job, status: "failed", error: "Transfer cancelled.", finished_at: now, log: ["Transfer cancelled."] } : job))
+        .map((job) => (includeLogs === false ? { ...job, log: [], log_lines: job.log.length } : job));
+      const count = (status) => jobs.filter((job) => job.status === status).length;
+      return { jobs, queued: count("queued"), writing: count("writing"), succeeded: count("succeeded"), skipped: count("skipped"), failed: count("failed"), backend_version: "0.1.278" };
+    };
     const drafts = {
       "FF:FF:92:81:46:32": {
         width:296, height:128, background_color:"white", invert_colors:false,
@@ -273,6 +332,44 @@
       { address:"FF:FF:93:10:22:41", enabled:true, refresh_interval_seconds:1800, refresh_trigger_mode:"interval_only", binding_count:1, entity_ids:["binary_sensor.dvere_dilna"], route_type:"local", gateway_id:"", transport_name:"Home Assistant Bluetooth" },
     ];
 
+    // Virtual test displays (virtual_displays.py). virtual-displays.json is written
+    // by tests/gen_virtual_displays.py from the real backend module. ?virtual=1
+    // starts with the set already switched on; the Pokročilé buttons call the
+    // mocked virtual_displays/add|remove either way. A send is simulated like the
+    // backend does it: a queue job that ends according to the display's scenario.
+    const VIRTUAL_PREFIX = "VR:TU:AL:";
+    const virtualMock = { enabled: new URLSearchParams(window.location.search).get("virtual") === "1", data: null, jobs: [], seq: 0 };
+    const virtualData = async () => (virtualMock.data ||= await fetch("./virtual-displays.json").then((response) => response.json()));
+    const virtualDevices = async () => {
+      if (!virtualMock.enabled) return [];
+      const now = Math.floor(Date.now() / 1000);
+      return (await virtualData()).devices.map((device) => ({ ...structuredClone(device), last_seen_at: now - (device.unseen_for || 0) }));
+    };
+    const virtualStatus = async () => {
+      const data = await virtualData();
+      return { ok:true, enabled:virtualMock.enabled, count:virtualMock.enabled ? data.catalog.length : 0, total:data.catalog.length, address_prefix:VIRTUAL_PREFIX, catalog:data.catalog, devices:await virtualDevices() };
+    };
+    const virtualSend = async (address, preview) => {
+      const data = await virtualData();
+      const device = data.devices.find((item) => item.address === address);
+      const scenario = device?.virtual_scenario || "ok";
+      const now = () => Math.floor(Date.now() / 1000);
+      const job = { id:`virtual-${++virtualMock.seq}`, resource:`virtual:${address}`, address, operation:"design", status:"writing", transport_type:"gateway",
+        transport_name:"Virtuální přenos (simulace)", created_at:now(), started_at:now(), transfer_started_at:now(), finished_at:null, error:"", attempt:1, retry_budget:0,
+        log:["[Virtuální displej] Simulace odeslání: nepoužije se Bluetooth ani žádná gateway, nic se nepošle do skutečného zařízení.", `Packing image ${device?.model || ""} (simulation).`] };
+      virtualMock.jobs.unshift(job);
+      const finish = (status, error = "") => window.setTimeout(() => {
+        job.status = status; job.error = error; job.finished_at = now();
+        if (status === "succeeded") { job.confirmed = true; job.log.push("Display confirmed that the complete image was received."); sentPreviews[address] = preview; }
+        else job.log.push(error);
+      }, status === "failed" ? 2500 : 4000);
+      if (scenario === "unseen") { job.status = "queued"; job.waiting_for_display = true; job.waiting_until = now() + 86400; job.log.push("Simulation: could not connect to the display (virtual display is not responding)."); }
+      else if (scenario === "sending_slow") { /* stays "writing" for the whole test */ }
+      else if (scenario === "send_fails") finish("failed", "Simulation: display did not acknowledge block 12/23 (virtual failure scenario).");
+      else if (scenario === "gateway_offline") finish("failed", "Simulation: gateway is not responding (virtual gateway offline).");
+      else finish("succeeded");
+      return { ok:true, queued:true, address, log:["Transfer added to queue."], queue_job_id:job.id, queue_status:"queued" };
+    };
     const panel = document.querySelector("#panel");
     const renderCanonicalHarness = async (automation) => {
       const image = new Image();
@@ -350,8 +447,11 @@
       ctx.putImageData(previewPixels, 0, 0);
       return { ok:true, image:canvas.toDataURL("image/png"), width:canvas.width, height:canvas.height };
     };
+    const weatherMode = new URLSearchParams(window.location.search).get("weather") || "";
     panel.hass = {
       states: {
+        ...(weatherMode === "unavailable" ? { "weather.forecast_domov": { state:"unavailable", attributes:{ friendly_name:"Počasí Domov" } } } : {}),
+        ...(weatherMode === "available" ? { "weather.forecast_domov": { state:"rainy", attributes:{ friendly_name:"Počasí Domov", temperature:7, temperature_unit:"°C", humidity:88, wind_speed:15, pressure:1002 } } } : {}),
         "sensor.spot_prices": { state:"2.18", attributes:{ friendly_name:"Spotové ceny", prices:[1.92,2.04,2.18,2.31,2.11] } },
         "sensor.time": { state:"14:30", attributes:{ friendly_name:"Aktuální čas" } },
         "binary_sensor.dvere_dilna": { state:"on", attributes:{ friendly_name:"Dveře dílna" } },
@@ -359,29 +459,78 @@
       },
       callWS: async (msg) => {
         window.__dratekHarnessLastWs = structuredClone(msg);
+        (window.__dratekHarnessWsLog ||= []).push({ type: msg.type, address: msg.address, addresses: msg.addresses, override_lock: msg.override_lock, keep_automation: msg.keep_automation, cancel_automations: msg.cancel_automations, locked: msg.locked });
+        // Mock of display_locks.py: a locked display refuses a send unless override_lock is set.
+        const locks = (window.__dratekHarnessLocks ||= (new URLSearchParams(window.location.search).get("locked") || "").split(",").filter(Boolean).reduce((out, key) => ({ ...out, [key.toUpperCase()]: 1 }), {}));
+        if (["dratek_eink/commit_design_upload", "dratek_eink/gateways/send_design", "dratek_eink/send_design"].includes(msg.type)
+          && locks[String(msg.address || "").toUpperCase()] && msg.override_lock !== true) {
+          throw { code: "display_locked", message: "Displej je zamčený, nepřekresluje se. Nejdřív ho odemkněte." };
+        }
+        // ?fail=ADDR,ADDR makes the first send to those displays fail (to test "Zopakovat selhané").
+        const failOnce = (window.__dratekHarnessFail ||= new Set((new URLSearchParams(window.location.search).get("fail") || "").split(",").filter(Boolean).map((item) => item.toUpperCase())));
+        if (msg.type === "dratek_eink/commit_design_upload" && failOnce.has(String(msg.address || "").toUpperCase())) {
+          failOnce.delete(String(msg.address).toUpperCase());
+          throw { code: "transfer_failed", message: "Gateway neodpověděla." };
+        }
+        if (msg.type === "dratek_eink/devices/get_locks") return { locks: { ...locks } };
+        if (msg.type === "dratek_eink/devices/set_lock") {
+          const list = [...(msg.addresses || []), ...(msg.address ? [msg.address] : [])].map((item) => String(item).toUpperCase());
+          if (list.some((item) => !/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(item) && !item.startsWith("VR:TU:AL:"))) throw { code: "invalid_address", message: "Neplatná adresa displeje." };
+          const changed = [];
+          for (const item of list) {
+            if (msg.locked && !locks[item]) { locks[item] = Math.floor(Date.now() / 1000); changed.push(item); }
+            if (!msg.locked && locks[item]) { delete locks[item]; changed.push(item); }
+          }
+          return { ok: true, locked: !!msg.locked, addresses: list, changed, locks: { ...locks } };
+        }
+        if (msg.type === "dratek_eink/devices/broadcast_prepare") {
+          const list = [...new Set((msg.addresses || []).map((item) => String(item).toUpperCase()))];
+          const valid = list.filter((item) => /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(item) || item.startsWith("VR:TU:AL:"));
+          return { ok: true, accepted: valid.filter((item) => !locks[item]), skipped_locked: valid.filter((item) => locks[item]), invalid: list.filter((item) => !valid.includes(item)), cancelled_jobs: 0, cleared_automations: msg.cancel_automations ? valid.filter((item) => !locks[item]) : [] };
+        }
         if (["dratek_eink/commit_design_upload", "dratek_eink/gateways/send_design"].includes(msg.type)) {
           panel.setAttribute("data-last-automation", JSON.stringify({
             type:msg.type,
             bindingCount:msg.automation?.bindings?.length || 0,
             entities:(msg.automation?.bindings || []).map((binding) => binding.entity_id),
+            mode:msg.automation?.refresh_trigger_mode, interval:msg.automation?.refresh_interval_seconds,
           }));
+          // Stand-in for the backend creating the automation after the send.
+          if (msg.automation?.bindings?.length) {
+            const entry = { address:String(msg.address || "").toUpperCase(), enabled:true, refresh_interval_seconds:msg.automation.refresh_interval_seconds, refresh_trigger_mode:msg.automation.refresh_trigger_mode, binding_count:msg.automation.bindings.length, entity_ids:[...new Set(msg.automation.bindings.map((binding) => binding.entity_id).filter((id) => id && id !== "builtin:weather"))], route_type:"local", gateway_id:"", transport_name:"Home Assistant Bluetooth" };
+            const at = automations.findIndex((item) => item.address === entry.address);
+            if (at >= 0) automations[at] = entry; else automations.push(entry);
+          }
           const address = String(msg.address || "").toUpperCase();
           let image = msg.image || "";
           if (!image && msg.upload_id && uploadChunks[msg.upload_id]) {
             image = `data:image/png;base64,${uploadChunks[msg.upload_id].join("")}`;
           }
-          if (address && image) {
-            sentPreviews[address] = {
-              preview_image: image,
-              preview_updated_at: Date.now(),
-              preview_orientation: msg.orientation === "portrait" ? "portrait" : "landscape",
-              sent_template_ids: Array.isArray(msg.template_ids) ? msg.template_ids : [],
-            };
-          }
+          const sentPreview = address && image ? {
+            preview_image: image,
+            preview_updated_at: Date.now(),
+            preview_orientation: msg.orientation === "portrait" ? "portrait" : "landscape",
+            sent_template_ids: Array.isArray(msg.template_ids) ? msg.template_ids : [],
+          } : null;
           if (msg.upload_id) delete uploadChunks[msg.upload_id];
+          if (address.startsWith(VIRTUAL_PREFIX)) return virtualSend(address, sentPreview);
+          if (sentPreview) sentPreviews[address] = sentPreview;
         }
         const { type } = msg;
-        if (type === "dratek_eink/scan") return { ok:true, devices };
+        // Built-in weather (Open-Meteo): the recorded answer parsed by weather_source.py (tests/fixtures).
+        if (type === "dratek_eink/weather/builtin") {
+          if (new URLSearchParams(window.location.search).get("weather_ws") === "off") return { available: false };
+          return (await fetch("/tests/fixtures/builtin_weather_ws.json")).json();
+        }
+        if (type === "dratek_eink/virtual_displays/status") return virtualStatus();
+        if (type === "dratek_eink/virtual_displays/add") { virtualMock.enabled = true; return { ...(await virtualStatus()), registered_in_ha: 38 }; }
+        if (type === "dratek_eink/virtual_displays/remove") {
+          const removedJobs = virtualMock.jobs.length;
+          virtualMock.enabled = false; virtualMock.jobs.length = 0;
+          for (const key of Object.keys(sentPreviews)) if (key.startsWith(VIRTUAL_PREFIX)) delete sentPreviews[key];
+          return { ...(await virtualStatus()), removed: { queue_jobs:removedJobs, automations:0, previews:2, drafts_and_names:3, ha_devices:38 } };
+        }
+        if (type === "dratek_eink/scan") return { ok:true, devices:[...devices, ...(await virtualDevices())].map((device) => ({ ...device, locked: !!locks[String(device.address).toUpperCase()] })) };
         if (type === "dratek_eink/upload_design_chunk") {
           (uploadChunks[msg.upload_id] ||= [])[msg.index] = msg.data || "";
           return { ok:true };
@@ -428,6 +577,9 @@
         }
         if (type === "dratek_eink/gateways/list" || type === "dratek_eink/gateways/refresh") return { gateways };
         if (type === "dratek_eink/gateways/serial_ports") return { ports: [] };
+        if (sendDemo && type === "dratek_eink/queue/list") return sendQueue(msg.include_logs);
+        if (sendDemo && type === "dratek_eink/queue/cancel") { sendState.cancelled.add(msg.job_id); return { ok:true, ...sendQueue() }; }
+        if (sendDemo && type === "dratek_eink/queue/clear") { sendState.cleared = true; return sendQueue(); }
         if (type === "dratek_eink/queue/list") {
           const now = Math.floor(Date.now() / 1000);
           // ?queue=demo naplní frontu všemi stavy včetně chyby a protokolu.
@@ -442,6 +594,7 @@
           const jobs = [
             ...(writingAddress ? [{ id:"local-writing-job", address:writingAddress, status:"writing", operation:"design", transport_type:"gateway", transport_name:"Gateway dílna", resource:"gateway:gateway-workshop", created_at:now - 4, started_at:now - 4 }] : []),
             ...(uploadedAddress ? [{ id:"local-uploaded-job", address:uploadedAddress, status:"succeeded", operation:"entity_update", transport_type:"local", transport_name:"Home Assistant Bluetooth", created_at:now - 30, started_at:now - 30, finished_at:now }] : []),
+            ...virtualMock.jobs,
             ...demo,
           ];
           const count = (status) => jobs.filter((job) => job.status === status).length;
@@ -491,7 +644,7 @@
           const height = Math.max(1, Math.round(msg.height || 128));
           // Real renders always draw the home dot now (sourced from HA's own
           // configured location, meteoradar.py), so the harness mock does too.
-          const homeMarker = `<circle data-harness-home-marker cx="${width * 0.68}" cy="${height * 0.42}" r="6" fill="#d71912" stroke="#000" stroke-width="2"/>`;
+          const homeMarker = `<circle data-harness-home-marker="1" cx="${width * 0.68}" cy="${height * 0.42}" r="6" fill="#d71912" stroke="#000" stroke-width="2"/>`;
           const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">`
             + `<rect width="${width}" height="${height}" fill="#ffffff" stroke="#000000" stroke-width="2"/>`
             + `<circle cx="${width * 0.4}" cy="${height * 0.5}" r="${Math.min(width, height) * 0.18}" fill="#d71912"/>`

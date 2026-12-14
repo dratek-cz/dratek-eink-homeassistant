@@ -17,6 +17,8 @@
 //
 // Adding a block therefore costs one entry here, not a branch in the renderer.
 
+import { LEGACY_WIDGET_TYPES } from "./panel-widgets-legacy.js?v=w3";
+
 // The panel's own inks. A block spec names them ("black"/"red"/"yellow"), never
 // a hex value - _templateInk maps yellow down to red on three-colour panels.
 const BLOCK_INKS = [
@@ -484,7 +486,7 @@ const TEMPLATE_BLOCK_GROUPS = [
     id: "lists", title: "Seznamy a přehledy",
     kinds: ["list", "strip", "grid", "split", "checklist", "steps", "board", "datebox", "splitDates"],
   },
-  { id: "meters", title: "Ukazatele a grafy", kinds: ["dial", "ring", "meters", "bars", "spark"] },
+  { id: "meters", title: "Starší bloky s ukazateli", kinds: ["dial", "ring", "meters", "bars", "spark"] },
   { id: "layout", title: "Rozvržení a speciální", kinds: ["duo", "pricetag", "barcode", "footer"] },
 ];
 
@@ -497,11 +499,6 @@ const BLOCK_DETECTION_ORDER = [
 ];
 
 export const templateBlocksMixin = {
-  // Every block the palette offers, in palette order. Exposed so a guard can
-  // walk the whole catalogue rather than a list restated next to it.
-  _templateBlockKindIds() {
-    return TEMPLATE_BLOCK_GROUPS.flatMap((group) => group.kinds);
-  },
 
   _templateBlockSpec(kind) {
     return TEMPLATE_BLOCK_KINDS[String(kind || "")] || null;
@@ -577,6 +574,8 @@ export const templateBlocksMixin = {
   // work is asynchronous - an <img> has to decode - which is why it happens here
   // rather than inside the synchronous painter.
   async _prepareTemplateOverlayImages(overlays, width, height) {
+    const isWidget = (item) => item.kind === "widget" || LEGACY_WIDGET_TYPES.has(item.kind);
+    const widgetFont = (overlays || []).some(isWidget) ? (await this._widgetsLoad(), await this._widgetPrepareIcons(overlays), await this._widgetFontStyle()) : "";
     const blocks = (overlays || []).filter((item) => item.kind === "block" && item.block);
     const components = (overlays || []).filter((item) => this._isTemplateComponentKind?.(item.kind));
     const images = (overlays || []).filter((item) => item.kind === "image" && (item.source || item.src));
@@ -622,7 +621,9 @@ export const templateBlocksMixin = {
         const h = Math.max(1, Math.round(item.h * height));
         const inner = this._renderTemplateComponentSvg({ ...item, type: item.kind, w: 100, h: 100 }, w, h);
         if (!inner) return;
-        await rasterize(item, inner.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" '), w, h);
+        let markup = inner.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" ');
+        if (isWidget(item) && widgetFont) markup = markup.replace(/^(<svg[^>]*>)/, `$1${widgetFont}`);
+        await rasterize(item, markup, w, h);
       }),
     ]);
   },

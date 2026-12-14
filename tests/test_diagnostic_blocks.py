@@ -113,7 +113,7 @@ class DiagnosticBlockWiringTests(unittest.TestCase):
         # optimisation; turning it off is the opt-in.
         self.assertIn('config.get("always_send") is not False', self.automation_source)
         panel = (COMPONENT / "frontend" / "panel" / "panel-automations.mixin.js").read_text(encoding="utf-8")
-        self.assertIn("automation.always_send !== false", panel)
+        self.assertIn("selected.always_send !== false", panel)
         # Surfaced through the websocket API and listed back to the UI.
         ws_source = (COMPONENT / "ws_automations.py").read_text(encoding="utf-8")
         self.assertIn("dratek_eink/automations/update_always_send", ws_source)

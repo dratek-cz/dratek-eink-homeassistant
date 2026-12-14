@@ -81,7 +81,9 @@ class LargeDisplayUploadTests(unittest.TestCase):
         self.assertIn("DESIGN_UPLOAD_CHUNK_BYTES = 64 * 1024", backend)
         self.assertIn("websocket_upload_design_chunk", backend)
         self.assertIn("websocket_commit_design_upload", backend)
-        self.assertIn("base64.b64decode(image_data, validate=True)", backend)
+        self.assertIn("async_decode_design_image(hass, image_data, validate=True)", backend)
+        design_image = (COMPONENT / "design_image.py").read_text(encoding="utf-8")
+        self.assertIn("b64decode(", design_image)
 
     def test_manual_design_endpoints_return_after_the_job_is_queued(self) -> None:
         # The handlers live in separate ws_*.py modules; look them up by name so

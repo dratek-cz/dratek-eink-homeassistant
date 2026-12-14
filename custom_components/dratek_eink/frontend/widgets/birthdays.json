@@ -1,0 +1,202 @@
+{
+ "id": "birthdays",
+ "group": "lists",
+ "icon": "cake-variant",
+ "title": {
+  "cs": "Narozeniny a připomínky",
+  "en": "Birthdays and reminders"
+ },
+ "desc": {
+  "cs": "Kdo má brzy narozeniny nebo co se blíží: jméno a za kolik dní. Dnešek zvýrazněn.",
+  "en": "Who has a birthday soon or what is coming: name and days left. Today is highlighted."
+ },
+ "min": [
+  120,
+  48
+ ],
+ "rec": [
+  200,
+  100
+ ],
+ "slots": {
+  "ev": {
+   "type": "list",
+   "label": {
+    "cs": "Kalendář narozenin",
+    "en": "Birthday calendar"
+   },
+   "domains": [
+    "calendar"
+   ],
+   "sample": [
+    {
+     "days": 0,
+     "allday": true,
+     "d": 20,
+     "mo": 11,
+     "wd": 4,
+     "h": 0,
+     "mi": 0,
+     "title": "Eva Nováková",
+     "loc": ""
+    },
+    {
+     "days": 3,
+     "allday": true,
+     "d": 23,
+     "mo": 11,
+     "wd": 0,
+     "h": 0,
+     "mi": 0,
+     "title": "Tomáš",
+     "loc": ""
+    },
+    {
+     "days": 9,
+     "allday": true,
+     "d": 29,
+     "mo": 11,
+     "wd": 6,
+     "h": 0,
+     "mi": 0,
+     "title": "Babička",
+     "loc": ""
+    },
+    {
+     "days": 14,
+     "allday": true,
+     "d": 4,
+     "mo": 11,
+     "wd": 4,
+     "h": 0,
+     "mi": 0,
+     "title": "Petr",
+     "loc": ""
+    }
+   ],
+   "unit": "",
+   "name": "Narozeniny",
+   "source": "calendar",
+   "limit_from": "count"
+  }
+ },
+ "props": {
+  "count": {
+   "type": "int",
+   "default": 4,
+   "section": "data",
+   "label": {
+    "cs": "Počet řádků",
+    "en": "Rows"
+   },
+   "min": 1,
+   "max": 6
+  },
+  "show_icon": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Ikona dortu",
+    "en": "Cake icon"
+   }
+  }
+ },
+ "let": {
+  "n": "min(count, len(ev), max(1, floor(h / 18)))",
+  "rh": "h / max(n, 1)",
+  "rf": "fs(clamp(rh * 0.5, 10, 72))",
+  "isz": "show_icon && rh >= 22 ? round(rf * 1.3 / 4) * 4 : 0",
+  "ix": "isz > 0 ? isz + p : 0"
+ },
+ "draw": [
+  {
+   "t": "for",
+   "n": "n",
+   "children": [
+    {
+     "t": "let",
+     "vars": {
+      "it": "at(ev, i)",
+      "dd": "get(it, 'days')",
+      "rel": "dd == 0 ? (lang == 'en' ? 'Today!' : 'Dnes!') : (dd == 1 ? (lang == 'en' ? 'Tomorrow' : 'Zítra') : (lang == 'en' ? cat('in ', dd, ' d') : cat('za ', dd, ' d')))"
+     },
+     "children": [
+      {
+       "t": "if",
+       "cond": "isz > 0",
+       "children": [
+        {
+         "t": "icon",
+         "name": "'cake-variant'",
+         "x": 0,
+         "y": "i * rh + (rh - isz) / 2",
+         "size": "isz",
+         "color": "dd == 0 ? hot : info"
+        }
+       ]
+      },
+      {
+       "t": "text",
+       "text": "get(it, 'title')",
+       "x": "ix",
+       "y": "i * rh + rh / 2",
+       "size": "rf",
+       "maxw": "w - ix - tw(rel, rf) - p",
+       "color": "dd == 0 ? tonet('hot') : fg"
+      },
+      {
+       "t": "text",
+       "text": "rel",
+       "x": "w",
+       "y": "i * rh + rh / 2",
+       "size": "rf",
+       "anchor": "'end'",
+       "maxw": "w * 0.4",
+       "color": "dd == 0 ? tonet('hot') : ink",
+       "bold": "dd == 0"
+      },
+      {
+       "t": "if",
+       "cond": "i < n - 1 && rh >= 20",
+       "children": [
+        {
+         "t": "rect",
+         "x": 0,
+         "y": "round((i + 1) * rh) - 1",
+         "w": "w",
+         "h": 1,
+         "shade": "'light'",
+         "color": "fg",
+         "paper": "none"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "!ev_ok",
+   "children": [
+    {
+     "t": "text",
+     "text": "lang == 'en' ? 'No birthdays soon' : 'Žádné narozeniny'",
+     "x": "w / 2",
+     "y": "h / 2",
+     "size": "fs(h * 0.18)",
+     "anchor": "'middle'",
+     "maxw": "w",
+     "color": "ink"
+    }
+   ]
+  }
+ ],
+ "cat": "lists",
+ "kw": {
+  "cs": "narozeniny připomínky svátky",
+  "en": "birthdays reminders anniversaries"
+ },
+ "feat": 0
+}

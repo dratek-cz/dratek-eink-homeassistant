@@ -195,6 +195,9 @@ _WEATHER_POURING_EXTRA_D = (
     "0.12418-0.04127 0.22648 0.05221 0.19791 0.18168-0.065617 0.29528-0.18732 0.75741"
     "-0.33514 0.92251",
 )
+# Two thin bars under the cloud (Home Assistant draws nothing extra for fog);
+# same shapes as FOG_D in templates-v2/weather-icons.js.
+_WEATHER_FOG_D = ("M2.8 13.6H13.2V14.1H2.8Z", "M4.6 15.4H11.4V15.9H4.6Z")
 _WEATHER_WIND_D = (
     "m 13.59616,15.30968 c 0,0 -0.09137,-0.0071 -0.250472,-0.0187 -0.158045,-0.01235 "
     "-0.381353,-0.02893 -0.64382,-0.05715 -0.262466,-0.02716 -0.564444,-0.06385 "
@@ -318,6 +321,8 @@ def _weather_condition_parts(condition: str, night: bool = False) -> list[tuple[
         parts.extend((d, BLACK, 0.7) for d in _WEATHER_RAIN_D)
     if condition == "pouring":
         parts.extend((d, BLACK, 0.7) for d in _WEATHER_POURING_EXTRA_D)
+    if condition == "fog":
+        parts.extend((d, BLACK, 0.45) for d in _WEATHER_FOG_D)
     if condition in _WEATHER_WINDY_STATES:
         parts.extend((d, WEATHER_CLOUD_BACK_COLOR, 0.7) for d in _WEATHER_WIND_D)
     if condition in _WEATHER_SNOWY_STATES:
@@ -345,7 +350,10 @@ _WEATHER_TONE_MIN_PX = 30.0
 
 def _weather_outline_units(size: float) -> float:
     """Stroke width, in viewBox units, that renders ~1.45 px at `size`."""
-    units = _WEATHER_OUTLINE_PX * _WEATHER_VIEWBOX / max(1.0, size)
+    # Stroke px grows gently with the glyph (size / 12, 2.4..6 px) so big icons are not
+    # thin; same formula as weatherOutlineUnits in templates-v2/weather-icons.js.
+    px = max(_WEATHER_OUTLINE_PX, min(6.0, size / 12.0))
+    units = px * _WEATHER_VIEWBOX / max(1.0, size)
     # Clamped at both ends: an icon small enough to need a stroke wider than
     # this would be outline and nothing else, and a very large one still wants
     # a rim thick enough to survive the dither.
@@ -1114,69 +1122,6 @@ def block_checklist(
         if done and strike:
             width = min(svg_text_width(item.get("label"), font_size, bool(item.get("bold"))), right - text_x)
             parts.append(hairline(text_x, cy, width, 1))
-    return "".join(parts)
-
-
-def block_split(halves: list[dict[str, Any]], box: dict[str, float], banner: bool = False, color: str = "white") -> str:
-    """Port of `_blockSplit` - two or three readings of equal standing divided down the middle."""
-    cell_width = box["w"] / (len(halves) or 1)
-    parts: list[str] = []
-    if banner:
-        fill = RED if color == "red" else "#ffffff"
-        stroke = "none" if color == "red" else BLACK
-        parts.append(f'<rect x="{box["x"]:.2f}" y="{box["y"]:.2f}" width="{box["w"]:.2f}" height="{box["h"]:.2f}" rx="4" fill="{fill}" stroke="{stroke}" stroke-width="1.2"></rect>')
-    for index, half in enumerate(halves):
-        cx = box["x"] + cell_width * (index + 0.5)
-        if index > 0:
-            div_color = "#ffffff" if (banner and color == "red") else BLACK
-            parts.append(hairline(box["x"] + cell_width * index, box["y"] + box["h"] * 0.12, 1, box["h"] * 0.76, div_color))
-        has_icon = bool(half.get("icon"))
-        # Three bands that do not touch: the iconed variant used to draw its
-        # glyph through the reading underneath it.
-        label_y = box["y"] + box["h"] * (0.20 if has_icon else 0.28)
-        val_y = box["y"] + box["h"] * (0.77 if has_icon else 0.72)
-        label_size = max(9.0, min(box["h"] * (0.20 if has_icon else 0.22), cell_width * 0.22))
-        val_size = max(12.0, min(box["h"] * (0.40 if has_icon else 0.44), cell_width * 0.42))
-
-        is_red_banner = banner and color == "red"
-        default_text_color = "#ffffff" if is_red_banner else BLACK
-        label_color = "#ffcccc" if is_red_banner and half.get("color") == "red" else "#e0e0e0" if is_red_banner else BLACK
-        val_color = ink(half.get("color")) if half.get("color") else default_text_color
-
-        if half.get("label"):
-            parts.append(
-                svg_text(
-                    half.get("label"), cx, label_y, label_size,
-                    bold=True, color=label_color, max_width=cell_width * 0.92,
-                )
-            )
-        if half.get("icon"):
-            parts.append(
-                icon(
-                    str(half.get("icon")), cx, box["y"] + box["h"] * 0.44,
-                    min(box["h"] * 0.19, cell_width * 0.26), val_color,
-                )
-            )
-        if half.get("value"):
-            parts.append(
-                svg_text(
-                    half.get("value"), cx, val_y, val_size,
-                    bold=True, color=val_color, max_width=cell_width * 0.92,
-                )
-            )
-    return "".join(parts)
-
-
-def block_split_dates(dates: list[dict[str, Any]], box: dict[str, float]) -> str:
-    """Port of `_blockSplitDates` - multiple dateboxes side by side in one row."""
-    cell_width = box["w"] / max(1, len(dates))
-    parts: list[str] = []
-    for index, item in enumerate(dates):
-        cell_box = {"x": box["x"] + cell_width * index, "y": box["y"], "w": cell_width, "h": box["h"]}
-        if index > 0:
-            parts.append(hairline(box["x"] + cell_width * index, box["y"] + box["h"] * 0.08, 1, box["h"] * 0.84))
-        if item and item.get("datebox"):
-            parts.append(block_datebox(item["datebox"], cell_box))
     return "".join(parts)
 
 

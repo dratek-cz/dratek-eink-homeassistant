@@ -84,15 +84,17 @@ def svg_fit_font_size(
 ) -> float:
     """Shrink the font just enough to fit the box. Port of `_svgFitFontSize`."""
     text = "" if value is None else str(value)
+    # Narrow boxes may go two points below the usual floor - mirrors the JS.
+    floor = 8 if max_width and max_width <= 70 and min_size >= 10 else min_size
     try:
-        requested = max(min_size, float(size))
+        requested = max(floor, float(size))
     except (TypeError, ValueError):
-        requested = min_size
+        requested = floor
     if not max_width or not text:
         return requested
     estimated = svg_text_width(text, requested, bold)
     if estimated > max_width:
-        return max(min_size, requested * (max_width / estimated))
+        return max(floor, requested * (max_width / estimated))
     return requested
 
 
@@ -109,7 +111,10 @@ def svg_readable_text(
     """
     original = "" if value is None else str(value)
     font_size = svg_fit_font_size(original, size, max_width, bold, min_size)
-    if not max_width or svg_text_width(original, font_size, bold) <= max_width:
+    # Same 0.5 px tolerance as `_svgReadableText`: the fitted size re-measures
+    # at max_width only up to floating-point error (63.8213 vs 63.8), and a
+    # strict <= clipped strings that fit - "3 250 W" came back as "3 250…".
+    if not max_width or svg_text_width(original, font_size, bold) <= max_width + 0.5:
         return original, font_size
     ellipsis = "…"
     clipped = original

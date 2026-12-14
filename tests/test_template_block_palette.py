@@ -15,6 +15,7 @@ catalogued block through the renderer and insist it produces markup.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -49,6 +50,10 @@ class TemplateBlockPaletteTests(unittest.TestCase):
         cls.devices = DEVICES.read_text(encoding="utf-8")
 
     def test_every_catalogued_block_draws_something(self) -> None:
+        # The palette's own grouping is the catalogue: every kind it offers.
+        source = self.blocks[self.blocks.index("const TEMPLATE_BLOCK_GROUPS"):]
+        source = source[: source.index("\n];")]
+        kinds = json.dumps(re.findall(r'"(\w+)"', " ".join(re.findall(r"kinds: \[(.*?)\]", source, re.S))))
         blocks_url = json.dumps(BLOCKS.as_uri())
         svg_url = json.dumps((PANEL / "panel-template-svg.mixin.js").as_uri())
         script = f"""
@@ -66,7 +71,7 @@ class TemplateBlockPaletteTests(unittest.TestCase):
             _svgIcon: (name) => (name ? `<svg data-icon="${{name}}"></svg>` : ""),
           }});
           const report = {{}};
-          for (const kind of panel._templateBlockKindIds()) {{
+          for (const kind of {kinds}) {{
             const spec = panel._templateBlockSpec(kind);
             const item = {{ block: spec.row(), blockKind: kind, w: spec.w, h: spec.h }};
             const markup = panel._renderTemplateBlockVisual(item, 800, 480);
@@ -92,7 +97,7 @@ class TemplateBlockPaletteTests(unittest.TestCase):
 
     def test_the_palette_reaches_the_designer(self) -> None:
         # The rail entry, the palette body and the element type the tiles insert.
-        self.assertIn('["blocks", "view-dashboard-variant-outline", "Prvky šablon"]', self.devices)
+        self.assertIn('blocks: ["Prvky šablon", ', self.devices)
         self.assertIn("this._renderTemplateBlockPalette()", self.devices)
         self.assertIn('data-template-editor-tool="block"', self.blocks)
         self.assertIn('item.type === "block") content = this._renderTemplateBlockVisual', self.devices)

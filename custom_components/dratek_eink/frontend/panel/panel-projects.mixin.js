@@ -1,3 +1,4 @@
+import { migrateDraftToCatalog, migrateTemplateConfigToCatalog } from "./templates/index.js?v=thermostat-live-dial-1";
 export const projectsMixin = {
 
 
@@ -102,6 +103,7 @@ export const projectsMixin = {
         design_height: template.design_height || 128,
         design_orientation: template.design_orientation || "landscape",
         element_adjustments: template.element_adjustments || {},
+        ...(template.palette_variants ? { palette_variants: template.palette_variants } : {}),
         user_created: true,
       },
     };
@@ -122,28 +124,34 @@ export const projectsMixin = {
   async _importDisplayTemplateFile(file) {
     if (!file) return;
     try {
+      if (Number(file.size) > 5 * 1024 * 1024) { alert(this._nativeText("Soubor je příliš velký (limit 5 MB).")); return; }
       const text = await file.text();
-      const data = JSON.parse(text);
-      const rawTemplate = data.template || data;
-      if (!rawTemplate || (!rawTemplate.title && !rawTemplate.id)) {
-        alert("Neplatný soubor šablony JSON.");
+      const data = this._safeJsonParse(text);
+      const rawTemplate = data?.template || data;
+      if (!rawTemplate || typeof rawTemplate !== "object" || Array.isArray(rawTemplate) || (!rawTemplate.title && !rawTemplate.id)) {
+        alert(this._nativeText("Neplatný soubor šablony JSON."));
         return;
       }
 
       const newId = `user-template-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+      const variants = this._variantRename(this._variantSanitize(rawTemplate.palette_variants), String(rawTemplate.id || ""), newId);
       const importedTemplate = {
         id: newId,
         title: String(rawTemplate.title || "Importovaná šablona"),
         category: String(rawTemplate.category || "custom"),
-        variables: Array.isArray(rawTemplate.variables) ? rawTemplate.variables : [],
-        editor_elements: Array.isArray(rawTemplate.editor_elements) ? rawTemplate.editor_elements
-          : Array.isArray(rawTemplate.elements) ? rawTemplate.elements : [],
+        variables: Array.isArray(rawTemplate.variables) ? rawTemplate.variables.slice(0, 200) : [],
+        editor_elements: (Array.isArray(rawTemplate.editor_elements) ? rawTemplate.editor_elements
+          : Array.isArray(rawTemplate.elements) ? rawTemplate.elements : [])
+          .filter((item) => item && typeof item === "object" && !Array.isArray(item)).slice(0, 500),
         action: rawTemplate.action === "dratek_logo_broadcast" ? rawTemplate.action : "",
         base_template_id: String(rawTemplate.base_template_id || ""),
         design_width: Number(rawTemplate.design_width) || 296,
         design_height: Number(rawTemplate.design_height) || 128,
         design_orientation: rawTemplate.design_orientation === "portrait" ? "portrait" : "landscape",
-        element_adjustments: rawTemplate.element_adjustments || {},
+        // klíče částí šablony obsahují id šablony - po importu pod novým id se přejmenují
+        element_adjustments: Object.fromEntries(Object.entries(rawTemplate.element_adjustments && typeof rawTemplate.element_adjustments === "object" && !Array.isArray(rawTemplate.element_adjustments) ? rawTemplate.element_adjustments : {})
+          .map(([key, value]) => [rawTemplate.id ? key.replace(`:${rawTemplate.id}:`, `:${newId}:`) : key, value])),
+        ...(Object.keys(variants).length ? { palette_variants: variants } : {}),
         user_created: true,
         created_at: Math.floor(Date.now() / 1000),
         updated_at: Math.floor(Date.now() / 1000),
@@ -153,25 +161,12 @@ export const projectsMixin = {
       this._displayTemplateSearchQuery = "";
       this._render();
       this._paint();
-      alert(`Šablona "${importedTemplate.title}" byla úspěšně importována do vaší knihovny!`);
+      alert(this._nativeText(`Šablona "${importedTemplate.title}" byla úspěšně importována do vaší knihovny!`));
     } catch (err) {
-      alert(`Chyba při importu šablony: ${err.message || err}`);
+      alert(this._nativeText(`Chyba při importu šablony: ${err.message || err}`));
     }
   },
 
-
-  async _loadProjects() {
-    if (!this._hass) return;
-    try {
-      const result = await this._hass.callWS({ type: "dratek_eink/projects/list" });
-      this._projects = result.projects || [];
-      this._render();
-      this._paint();
-    } catch (err) {
-      this._error = this._message(err);
-      this._render();
-    }
-  },
 
   _applyDraft(draft) {
     this._restoringDraft = true;
@@ -192,6 +187,7 @@ export const projectsMixin = {
     this._objects = structuredClone(source.objects);
     this._variables = structuredClone(source.variables);
     this._meteoradarCountry = source.template_config?.meteoradar_country || "cz";
+    try { migrateTemplateConfigToCatalog(source.template_config); } catch (error) { console.warn("DRATEK eInk: migrace šablon selhala", error); }
     this._restoreDisplayTemplateConfig?.(source.template_config);
     this._selectedIds = [];
     this._selectedProjectId = source.id || "";
@@ -229,6 +225,8 @@ export const projectsMixin = {
       if (superseded()) return;
       this._applyDraft(result.draft || null);
       this._loadedDraftAddress = normalizedAddress;
+      this._draftDirty = false;
+      (this._serverDraftAt ||= {})[normalizedAddress] = Date.now();
     } catch (err) {
       // A failure for a display the user has already left must not blank the
       // one they are looking at, nor raise an error banner about it.
@@ -241,7 +239,7 @@ export const projectsMixin = {
       this._loadedDraftAddress = "";
       this._sendResult = {
         ok: false,
-        error: `Nepodarilo se nacist navrh displeje: ${this._message(err)}. Ulozeny navrh zustava zachovan, zkuste displej otevrit znovu.`,
+        error: `Nepodařilo se načíst návrh displeje: ${this._message(err)}. Uložený návrh zůstává zachován, zkuste displej otevřít znovu.`,
         log: [],
       };
     } finally {
@@ -251,13 +249,42 @@ export const projectsMixin = {
 
   async _loadDevicePreviewDrafts(devices) {
     if (!this._hass || !Array.isArray(devices) || !devices.length) return;
-    this._deviceDraftsLoading = true;
     try {
-      const result = await this._hass.callWS({ type: "dratek_eink/device_drafts/list" });
+      // Light list first: long strings (embedded images) come back as placeholders
+      // and the draft is flagged `_light`; the full draft is fetched on demand
+      // (_selectDevice / _prefetchHeavyDrafts). A backend that does not know the
+      // command yet (Home Assistant not restarted after the update) answers with an
+      // error and the old, whole-draft list is used instead.
+      let result = null;
+      if (!this._draftListLightUnsupported) {
+        try {
+          result = await this._hass.callWS({ type: "dratek_eink/device_drafts/list_light" });
+          this._draftApiLight = true;
+        } catch (_lightError) {
+          this._draftListLightUnsupported = true;
+          this._draftApiLight = false;
+        }
+      }
+      if (!result) result = await this._hass.callWS({ type: "dratek_eink/device_drafts/list" });
       for (const [address, draft] of Object.entries(result.drafts || {})) {
         const normalizedAddress = String(address).toUpperCase();
+        const local = this._deviceDrafts[normalizedAddress];
+        if (draft?._light && local && !local._light && (
+          normalizedAddress === this._loadedDraftAddress
+          || Number(local.updated_at || 0) >= Number(draft.updated_at || 0)
+        )) {
+          // A whole local copy is at least as new: keep it (a light copy must never
+          // replace the draft the editor is working on) and take only the preview fields.
+          for (const key of ["preview_image", "preview_updated_at", "preview_width", "preview_height", "preview_orientation", "sent_template_ids"]) {
+            if (draft[key] !== undefined) local[key] = draft[key];
+          }
+          if (normalizedAddress !== this._loadedDraftAddress) (this._serverDraftAt ||= {})[normalizedAddress] = Date.now();
+          continue;
+        }
         this._deviceDrafts[normalizedAddress] = this._mergeDraftWithSentPreview(normalizedAddress, draft);
+        if (!draft?._light) (this._serverDraftAt ||= {})[normalizedAddress] = Date.now();
       }
+      this._prefetchHeavyDrafts();
     } catch (_bulkError) {
       const entries = await Promise.all(devices.map(async (device) => {
         const address = String(device.address || "").toUpperCase();
@@ -273,12 +300,44 @@ export const projectsMixin = {
         this._deviceDrafts[entry[0]] = this._mergeDraftWithSentPreview(entry[0], entry[1]);
       }
     } finally {
-      this._deviceDraftsLoading = false;
       this._saveCachedDeviceDrafts();
     }
   },
 
+  // After a light list: fetch the whole draft of the few most recently changed
+  // displays in the background (one at a time, idle) so opening their detail is
+  // instant. Other displays are fetched when opened (_selectDevice).
+  _prefetchHeavyDrafts() {
+    if (this._draftPrefetchTimer || !this._hass) return;
+    const queue = Object.entries(this._deviceDrafts || {})
+      .filter(([address, draft]) => draft?._light && address !== this._loadedDraftAddress)
+      .sort((a, b) => Number(b[1].updated_at || 0) - Number(a[1].updated_at || 0))
+      .slice(0, 6)
+      .map(([address]) => address);
+    if (!queue.length) return;
+    const step = async () => {
+      this._draftPrefetchTimer = null;
+      const address = queue.shift();
+      if (!address) return;
+      if (this._deviceDrafts?.[address]?._light && !this._loadingDraft) {
+        try {
+          const result = await this._hass.callWS({ type: "dratek_eink/device_drafts/load", address });
+          const now = this._deviceDrafts?.[address];
+          if (now?._light && result?.draft && !result.draft._light
+            && Number(now.updated_at || 0) === Number(result.draft.updated_at || 0)) {
+            this._deviceDrafts[address] = this._mergeDraftWithSentPreview(address, result.draft);
+            (this._serverDraftAt ||= {})[address] = Date.now();
+          }
+        } catch (_error) { /* opened on demand instead */ }
+      }
+      if (queue.length) this._draftPrefetchTimer = window.setTimeout(step, 400);
+    };
+    this._draftPrefetchTimer = window.setTimeout(step, 800);
+  },
+
   _mergeDraftWithSentPreview(address, draft) {
+    // Koncept se zrušenou šablonou (sloučenou do nástupce) se přemapuje už při načtení ze serveru.
+    try { migrateDraftToCatalog(draft); } catch (error) { console.warn("DRATEK eInk: migrace šablon konceptu selhala", error); }
     const local = this._deviceDrafts?.[String(address || "").toUpperCase()];
     const serverPreviewAt = Number(draft?.preview_updated_at || 0);
     const localPreviewAt = Number(local?.preview_updated_at || 0);
@@ -309,9 +368,21 @@ export const projectsMixin = {
     if (this._restoringDraft || !this._hass || !this._selectedDeviceAddress) return;
     if (!this._draftIsLoadedForSelectedDevice()) return;
     const device = this._selectedDevice();
-    if (device) this._deviceDrafts[String(device.address).toUpperCase()] = structuredClone(this._projectPayload(device));
+    this._draftDirty = true;
+    this._draftEditSeq = (this._draftEditSeq || 0) + 1;
+    if (device) this._deviceDrafts[String(device.address).toUpperCase()] = structuredClone(this._draftPayload(device));
     window.clearTimeout(this._draftSaveTimer);
     this._draftSaveTimer = window.setTimeout(() => this._saveCurrentDeviceDraft(), 700);
+  },
+
+  // Save a draft that was changed by the panel itself (not by an edit): later,
+  // off the click path, and only if it is still needed then. Unlike
+  // _scheduleDraftSave it leaves the cached draft alone until the server
+  // answers, so the sent-preview fields stay in it.
+  _deferDraftSave(delay = 400) {
+    if (!this._draftDirty) return;
+    window.clearTimeout(this._draftSaveTimer);
+    this._draftSaveTimer = window.setTimeout(() => this._saveCurrentDeviceDraft({ onlyIfDirty: true }), delay);
   },
 
   _queueDeviceDraftSave(device, payload = this._projectPayload(device)) {
@@ -337,13 +408,17 @@ export const projectsMixin = {
         type: "dratek_eink/device_drafts/save",
         address: device.address,
         draft: snapshot,
+        // Only when the backend is known to support it: the answer then carries
+        // just the preview fields instead of the whole draft with its images.
+        ...(this._draftApiLight ? { light_response: true } : {}),
       });
       // Draft writes are deliberately serialized. The revision guard also
       // prevents an older response from replacing the local copy if a custom
       // websocket implementation resolves requests out of order.
       if (revision >= Number(this._draftSavedRevision || 0)) {
         this._draftSavedRevision = revision;
-        this._deviceDrafts[address] = result?.draft || snapshot;
+        this._deviceDrafts[address] = result?.partial ? { ...snapshot, ...(result.draft || {}) } : (result?.draft || snapshot);
+        (this._serverDraftAt ||= {})[address] = Date.now();
         this._saveCachedDeviceDrafts?.();
       }
       return true;
@@ -355,52 +430,24 @@ export const projectsMixin = {
     return queued;
   },
 
-  async _saveCurrentDeviceDraft() {
+  // options.onlyIfDirty: skip the request when nothing was edited since the
+  // draft was loaded/saved (opening and leaving a display used to write the
+  // untouched draft - megabytes with images - back to the server every time).
+  async _saveCurrentDeviceDraft(options = {}) {
     if (this._restoringDraft || !this._hass || !this._selectedDeviceAddress) return;
     if (!this._draftIsLoadedForSelectedDevice()) return;
     window.clearTimeout(this._draftSaveTimer);
     this._draftSaveTimer = null;
+    if (options.onlyIfDirty && !this._draftDirty) return;
     const device = this._selectedDevice();
     if (!device) return;
+    this._draftDirty = false;
     try {
-      await this._queueDeviceDraftSave(device, this._projectPayload(device));
+      await this._queueDeviceDraftSave(device, this._draftPayload(device));
     } catch (err) {
+      this._draftDirty = true;
       this._error = `Nepodarilo se ulozit pracovni navrh displeje: ${this._message(err)}`;
     }
-  },
-
-  _newProject() {
-    this._fileMenuOpen = false;
-    this._newProjectDialogOpen = true;
-    this._render();
-    this._paint();
-  },
-
-  _createBlankProject() {
-    if (this._objects.length && !confirm("Nahradit aktualni navrh prazdnym projektem?")) return;
-    this._pushHistory();
-    this._objects = [];
-    this._selectedIds = [];
-    this._variables = {};
-    this._invertColors = false;
-    this._backgroundColor = "white";
-    this._selectedProjectId = "";
-    this._projectName = "Novy navrh";
-    this._nextId = 1;
-    this._newProjectDialogOpen = false;
-    this._render();
-    this._paint();
-    this._scheduleDraftSave();
-  },
-
-  _clearDesign() {
-    if (!this._objects.length || !confirm("Smazat vsechny objekty?")) return;
-    this._pushHistory();
-    this._objects = [];
-    this._selectedIds = [];
-    this._render();
-    this._paint();
-    this._scheduleDraftSave();
   },
 
   _projectPayload(device = this._selectedDevice()) {
@@ -426,111 +473,16 @@ export const projectsMixin = {
     };
   },
 
-  async _saveProject() {
-    try {
-      const result = await this._hass.callWS({ type: "dratek_eink/projects/save", project: this._projectPayload() });
-      this._selectedProjectId = result.project.id;
-      this._projectName = result.project.name;
-      await this._loadProjects();
-    } catch (err) {
-      alert(`Projekt se nepodarilo ulozit: ${this._message(err)}`);
+  // The autosaved draft = the project payload + the record of what was last
+  // sent (sent_template_config), which the editor never edits and which must
+  // survive every autosave. Kept out of _projectPayload so that saved/exported
+  // projects do not carry it.
+  _draftPayload(device = this._selectedDevice()) {
+    const payload = this._projectPayload(device);
+    const previous = this._deviceDrafts?.[String(device?.address || this._selectedDeviceAddress || "").toUpperCase()];
+    if (previous && Object.prototype.hasOwnProperty.call(previous, "sent_template_config")) {
+      payload.sent_template_config = previous.sent_template_config;
     }
-  },
-
-  _downloadProjectFile() {
-    const project = this._projectPayload();
-    delete project.id;
-    project.format = "dratek-eink-project";
-    project.exported_at = new Date().toISOString();
-    const blob = new Blob([JSON.stringify(project, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    const safeName = String(project.name || "dratek-eink-projekt").trim().replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "dratek-eink-projekt";
-    link.href = url;
-    link.download = `${safeName}.dratek-eink.json`;
-    link.click();
-    URL.revokeObjectURL(url);
-    this._fileMenuOpen = false;
-    this._render();
-    this._paint();
-  },
-
-  async _importProjectFile(file) {
-    if (!file) return;
-    try {
-      const project = JSON.parse(await file.text());
-      if (!project || !Array.isArray(project.objects) || !Number(project.width) || !Number(project.height)) {
-        throw new Error("Soubor neobsahuje platny editovatelny projekt DRATEK eInk.");
-      }
-      const orientation = project.orientation === "portrait" ? "portrait" : "landscape";
-      const previousOrientation = this._orientation;
-      this._orientation = orientation;
-      const size = this._displaySize();
-      if (Number(project.width) !== size.width || Number(project.height) !== size.height) {
-        this._orientation = previousOrientation;
-        throw new Error(`Projekt je pro rozliseni ${project.width}x${project.height}, aktualni displej ma ${size.width}x${size.height}.`);
-      }
-      this._orientation = previousOrientation;
-      if (this._objects.length && !confirm("Nahradit aktualni navrh projektem ze souboru?")) {
-        return;
-      }
-      this._pushHistory();
-      this._orientation = orientation;
-      this._objects = structuredClone(project.objects);
-      this._variables = structuredClone(project.variables || {});
-      this._displayTransform = project.display_transform || "rotate_cw";
-      this._invertColors = false;
-      this._backgroundColor = ["white", "black", "red"].includes(project.background_color) ? project.background_color : "white";
-      this._projectName = project.name || "Importovany navrh";
-      this._selectedProjectId = "";
-      this._selectedIds = [];
-      this._nextId = this._nextObjectId();
-      this._fileMenuOpen = false;
-      this._fitZoom();
-      this._render();
-      this._paint();
-      this._scheduleDraftSave();
-    } catch (err) {
-      alert(`Projekt se nepodarilo otevrit: ${this._message(err)}`);
-    }
-  },
-
-  async _loadSelectedProject() {
-    if (!this._selectedProjectId) return;
-    try {
-      const result = await this._hass.callWS({ type: "dratek_eink/projects/load", project_id: this._selectedProjectId });
-      const project = result.project;
-      const previousOrientation = this._orientation;
-      const previousTransform = this._displayTransform;
-      this._orientation = project.orientation === "portrait" ? "portrait" : "landscape";
-      this._displayTransform = project.display_transform || "rotate_cw";
-      this._invertColors = false;
-      this._backgroundColor = ["white", "black", "red"].includes(project.background_color) ? project.background_color : "white";
-      const size = this._displaySize();
-      if (project.width !== size.width || project.height !== size.height) {
-        this._orientation = previousOrientation;
-        this._displayTransform = previousTransform;
-        alert(`Projekt je pro rozliseni ${project.width}x${project.height}, aktualni displej ma ${size.width}x${size.height}.`);
-        return;
-      }
-      this._objects = Array.isArray(project.objects) ? project.objects : [];
-      this._variables = project.variables || {};
-      this._projectName = project.name || "DRATEK eInk projekt";
-      this._selectedIds = [];
-      this._nextId = this._nextObjectId();
-      this._render();
-      this._paint();
-      this._scheduleDraftSave();
-    } catch (err) {
-      alert(`Projekt se nepodarilo nacist: ${this._message(err)}`);
-    }
-  },
-
-  async _deleteProject() {
-    if (!this._selectedProjectId || !confirm("Smazat ulozeny projekt z Home Assistantu?")) return;
-    await this._hass.callWS({ type: "dratek_eink/projects/delete", project_id: this._selectedProjectId });
-    this._selectedProjectId = "";
-    this._projectName = "Novy navrh";
-    await this._loadProjects();
+    return payload;
   },
 };

@@ -1,70 +1,36 @@
-import { template as sign } from "./sign.js?v=sign-board-1";
-import { template as dratekLogo } from "./dratek_logo.js";
-// One file per template (see ./weather.js, ./price.js, ...), each carrying
-// its catalog entry, Home Assistant setup guide and SVG design together.
-// This file just gathers them into the shapes the rest of the panel already
-// expects: an ordered list, the plain catalog array, and a lookup by id.
+// Katalog šablon: jedno místo, které je skládá do tvarů, jaké zbytek panelu očekává
+// (seřazený seznam, prosté pole katalogu a vyhledání podle id).
 //
-// Order here is display order in the catalog grid - it has no other meaning,
-// so a new template can be inserted wherever it reads best.
-import { template as weather } from "./weather.js";
-import { template as radar } from "./radar.js";
+// Šablony postavené na společném návrhovém systému (kit.js) jsou v ../templates-v2/, vlastní
+// renderery (meteoradar, vlastní obrázek, logo, cenovka) zůstávají tady. Pořadí v galerii
+// určuje pole ORDER; kategorie (skupina v galerii) je v katalogovém záznamu každé šablony.
+import { V2_TEMPLATES } from "../templates-v2/index.js";
+import { template as dratekLogo } from "./dratek_logo.js";
+import { template as radar, templateLocal as radarLocal } from "./radar.js?v=mr1";
 import { template as customImage } from "./custom_image.js";
-import { template as czSpotPrices } from "./cz_spot_prices.js";
-import { template as home } from "./home.js?v=compact-landscape-content-6";
-import { template as waste } from "./waste.js?v=compact-landscape-content-6";
-import { template as solar } from "./solar.js?v=compact-landscape-content-6";
-import { template as washer } from "./washer.js?v=compact-landscape-content-6";
-import { template as living } from "./living.js?v=compact-landscape-content-6";
-import { template as presence } from "./presence.js?v=compact-landscape-content-6";
-import { template as wifi } from "./wifi.js?v=wifi-credentials-1";
-import { template as calendar } from "./calendar.js";
-import { template as security } from "./security.js?v=yellow-shaded-accents-1";
-import { template as transport } from "./transport.js?v=transit-clock-footer-1";
-import { template as shopping } from "./shopping.js?v=shopping-live-list-1";
-import { template as air } from "./air.js?v=air-gauge-first-1";
-import { template as thermostat } from "./thermostat.js?v=thermostat-dial-curve-2";
-import { template as water } from "./water.js?v=water-chart-rebalance-1";
-import { template as parcel } from "./parcel.js?v=yellow-shaded-accents-1";
-import { template as birthdays } from "./birthdays.js?v=compact-landscape-content-6";
-import { template as server } from "./server.js?v=yellow-shaded-accents-1";
-import { template as garden } from "./garden.js?v=compact-landscape-content-6";
 import { template as price } from "./price.js?v=pricetag-barcode-rework-1";
+import { TEMPLATE_ALIASES, migrateDraft, migrateTemplateConfig, resolveTemplateId } from "./aliases.js";
 
-export const DISPLAY_TEMPLATES = [
-  // First on purpose: it is the one template that needs nothing set up,
-  // so it is what a brand-new display can be sent within a minute.
-  sign,
-  dratekLogo,
-  customImage,
-  weather,
-  radar,
-  czSpotPrices,
-  calendar,
-  transport,
-  // Next to the departures board on purpose: both are the "what do I need to
-  // know on the way out of the door" pair, and both now read a real list from
-  // Home Assistant rather than printing a sample of one.
-  shopping,
-  // Beside the shopping list on purpose: both are the household's own notes
-  // pinned to a display - one you read on the way out, one you hand to a guest.
-  wifi,
-  home,
-  living,
-  thermostat,
-  security,
-  presence,
-  air,
-  water,
-  parcel,
-  birthdays,
-  server,
-  garden,
-  price,
-  waste,
-  solar,
-  washer,
+const ORDER = [
+  // Počasí a příroda
+  "weather", "radar", "radar_local", "air", "garden",
+  // Čas a kalendář
+  "v2_clock", "calendar", "birthdays",
+  // Domácnost
+  "home", "thermostat", "security", "presence", "waste", "washer", "shopping",
+  // Energie a voda
+  "cz_spot_prices", "solar", "water",
+  // Informace a doprava
+  "transport", "parcel", "server", "wifi",
+  // Štítky a obchod
+  "v2_label", "price", "v2_value",
+  // Vlastní a obrázky
+  "dratek_logo", "custom_image",
 ];
+
+const ALL = [...V2_TEMPLATES, dratekLogo, customImage, radar, radarLocal, price];
+export const DISPLAY_TEMPLATES = ORDER.map((id) => ALL.find((entry) => entry.catalog.id === id)).filter(Boolean)
+  .concat(ALL.filter((entry) => !ORDER.includes(entry.catalog.id)));
 
 // Whether the pre-release-only tiles are offered in the catalog.
 //
@@ -81,10 +47,8 @@ export const DISPLAY_TEMPLATES = [
 // question of what can be newly chosen, nothing more.
 export const BRAND_LOGO_TEMPLATE_VISIBLE = true;
 
-// The tiles that ship only in a pre-release. Both are company tools rather
-// than something every installation wants a button for: one broadcasts the
-// DRATEK logo across a whole shelf, the other is the shop-floor sign.
-const PRERELEASE_ONLY_TEMPLATE_IDS = new Set(["dratek_logo", "sign"]);
+// Firemní nástroj, který je jen v pre-release sestavení.
+const PRERELEASE_ONLY_TEMPLATE_IDS = new Set(["dratek_logo"]);
 
 export const DISPLAY_TEMPLATE_CATALOG = DISPLAY_TEMPLATES.filter(
   (entry) => BRAND_LOGO_TEMPLATE_VISIBLE || !PRERELEASE_ONLY_TEMPLATE_IDS.has(entry.catalog.id),
@@ -93,3 +57,13 @@ export const DISPLAY_TEMPLATE_CATALOG = DISPLAY_TEMPLATES.filter(
 export const DISPLAY_TEMPLATES_BY_ID = Object.fromEntries(
   DISPLAY_TEMPLATES.map((entry) => [entry.catalog.id, entry]),
 );
+// Zrušená id se vyhledávají jako jejich nástupce (kreslení, automatika), takže nic, co ještě
+// drží starý odkaz, nespadne; úplné přepsání odkazů dělá migrace při načtení konceptu.
+for (const [oldId, alias] of Object.entries(TEMPLATE_ALIASES)) {
+  if (!DISPLAY_TEMPLATES_BY_ID[oldId] && DISPLAY_TEMPLATES_BY_ID[alias.to]) DISPLAY_TEMPLATES_BY_ID[oldId] = DISPLAY_TEMPLATES_BY_ID[alias.to];
+}
+
+const variablesOf = (id) => DISPLAY_TEMPLATES_BY_ID[id]?.catalog?.variables;
+export { TEMPLATE_ALIASES, resolveTemplateId };
+export const migrateTemplateConfigToCatalog = (config) => migrateTemplateConfig(config, variablesOf);
+export const migrateDraftToCatalog = (draft) => migrateDraft(draft, variablesOf);

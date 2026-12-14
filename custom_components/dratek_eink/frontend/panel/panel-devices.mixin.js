@@ -1,5 +1,9 @@
-import { DRATEK_EINK_VERSION } from "./panel-constants.js?v=1.0.1";
-import { DISPLAY_TEMPLATES, DISPLAY_TEMPLATE_CATALOG, DISPLAY_TEMPLATES_BY_ID } from "./templates/index.js?v=thermostat-live-dial-1";
+import { batteryChip, signalChip, batteryState, signalState, batteryIcon, signalIcon } from "./panel-status-icons.js?v=redesign-22";
+import { extendedPaletteOf, isExtendedPalette, paletteColorList, INKS, PALETTES } from "./panel-palettes.js";
+import { DRATEK_EINK_VERSION } from "./panel-constants.js?v=1.1.0";
+import { bezelOpen, bezelClose } from "./panel-bezel.js?v=bezel-1";
+import { RADAR_SAMPLES } from "./templates/radar-sample.js?v=radar-3";
+import { DISPLAY_TEMPLATES, DISPLAY_TEMPLATE_CATALOG, DISPLAY_TEMPLATES_BY_ID, migrateTemplateConfigToCatalog } from "./templates/index.js?v=thermostat-live-dial-1";
 
 // Generation of the graphic-row capture written into every series()/ratio()/
 // day()/event()/transit binding. Bumped whenever the recorded box could move,
@@ -66,11 +70,26 @@ const CZECH_NAME_DAYS = [
 export const devicesMixin = {
 
   async _scan({ background = false } = {}) {
-    if (!this._hass || this._scanInProgress) return;
+    if (!this._hass) return;
+    if (this._scanInProgress) {
+      // A manual scan requested while a background one is running used to be dropped silently.
+      if (!background && !this._scanQueuedForeground) {
+        this._scanQueuedForeground = true;
+        this._loading = true;
+        this._renderKeepingSearchFocus();
+      }
+      return;
+    }
     this._scanInProgress = true;
-    if (!background) {
+    // A scan takes ~8-14 s (the gateway listens for 8 s and can queue behind
+    // another request). With nothing cached yet, a silent background scan made
+    // the panel claim "no display nearby" for that whole time - show "Hledám".
+    const firstFill = background && !(this._result?.devices || []).length;
+    const knownBefore = new Set((this._result?.devices || []).map((device) => device.address));
+    if (!background) this._scanStatus = null;
+    if (!background || firstFill) {
       this._loading = true;
-      this._error = "";
+      if (!background) this._error = "";
       this._renderKeepingSearchFocus();
     }
     try {
@@ -81,6 +100,9 @@ export const devicesMixin = {
       const presenceChanged = this._devicePresenceSignature(this._result) !== this._devicePresenceSignature(nextResult);
       const statusChanged = this._deviceStatusSignature(this._result) !== this._deviceStatusSignature(nextResult);
       this._result = nextResult;
+      (nextResult.devices || []).forEach((device) => this._studioObserveSignal?.(device));
+      this._syncDisplayLocksFromScan?.(nextResult);
+      if (!background) this._announceScan((nextResult.devices || []).filter((device) => !knownBefore.has(device.address)).length);
       if (changed) await this._loadDevicePreviewDrafts(this._result.devices || []);
       if (background && (changed || presenceChanged || statusChanged)) {
         this._pendingDeviceBackgroundRender = true;
@@ -92,7 +114,11 @@ export const devicesMixin = {
       if (!background) this._error = this._message(err);
     } finally {
       this._scanInProgress = false;
-      if (!background) this._loading = false;
+      if (this._scanQueuedForeground) {
+        // Run the manual scan the user asked for as soon as the background one is done.
+        this._scanQueuedForeground = false;
+        window.setTimeout(() => this._scan(), 0);
+      } else if (!background || firstFill) this._loading = false;
       const signature = this._deviceStatusSignature(this._result);
       const shouldRender = !background || signature !== this._lastRenderedDeviceSignature || this._pendingDeviceBackgroundRender;
       if (shouldRender && (!background || this._backgroundUiCanRender?.() !== false)) {
@@ -103,6 +129,17 @@ export const devicesMixin = {
         this._pendingDeviceBackgroundRender = true;
       }
     }
+  },
+
+  // "Nalezeno nových: N" / "Nic nového nenalezeno." stays next to the scan button
+  // for a while, then goes (the text is cleared in place, without a re-render).
+  _announceScan(found) {
+    this._scanStatus = { found };
+    window.clearTimeout(this._scanStatusTimer);
+    this._scanStatusTimer = window.setTimeout(() => {
+      this._scanStatus = null;
+      this.shadowRoot?.querySelectorAll(".studio-scan-note").forEach((note) => { note.textContent = ""; });
+    }, 20000);
   },
 
   _scheduleDeviceStatusPoll(delay = 30000) {
@@ -145,9 +182,11 @@ export const devicesMixin = {
           battery_percent: device.battery_percent ?? null,
           battery_voltage: device.battery_voltage ?? null,
           rssi: device.rssi ?? null,
+          weak_signal: this._studioWeakSignal?.(device) === true,
           temporarily_unseen: !!device.temporarily_unseen,
           gateway_selection: device.gateway_selection || "",
           selected_gateway_id: device.selected_gateway_id || "",
+          locked: device.locked === true,
           path_type: preferredPath?.type || "",
           path_id: preferredPath?.id || "",
           path_name: preferredPath?.name || "",
@@ -197,10 +236,14 @@ export const devicesMixin = {
   // _renderingDeviceAddress permanently pinned to a display nobody is looking
   // at. A stack of tokens removed by identity always unwinds to empty however
   // the runs interleave.
-  _pushRenderingDevice(address) {
-    const token = { address: address || null };
+  _pushRenderingDevice(address, preview = null, variant = undefined) {
+    // `preview` = klíč palety jen pro náhled v panelu (Barevný náhled, virtuální displeje).
+    // Platí výhradně uvnitř tohoto scope; odesílání ho nikdy nepředává.
+    // `variant` = vynucená barevná varianta šablony ("base" = základní podoba, klíč palety, jinak podle palety).
+    const token = { address: address || null, preview: preview || null, variant };
     (this._renderingDeviceStack ||= []).push(token);
     this._renderingDeviceAddress = token.address;
+    this._renderingPreviewPalette = token.preview;
     return token;
   },
 
@@ -223,12 +266,12 @@ export const devicesMixin = {
   // (_renderTemplatePhysicalDevicePreview) has no await to be interleaved at,
   // and none of the gated functions calls another, so there is nothing to
   // deadlock on.
-  async _withRenderingDevice(address, run) {
+  async _withRenderingDevice(address, run, preview = null, variant = undefined) {
     const previous = this._renderingDeviceGate || Promise.resolve();
     let release = () => {};
     this._renderingDeviceGate = new Promise((resolve) => { release = resolve; });
     await previous.catch(() => {});
-    const scope = this._pushRenderingDevice(address);
+    const scope = this._pushRenderingDevice(address, preview, variant);
     try {
       return await run();
     } finally {
@@ -242,6 +285,27 @@ export const devicesMixin = {
     const index = stack.lastIndexOf(token);
     if (index >= 0) stack.splice(index, 1);
     this._renderingDeviceAddress = stack.length ? stack[stack.length - 1].address : null;
+    this._renderingPreviewPalette = stack.length ? stack[stack.length - 1].preview : null;
+  },
+
+  // Paleta pouze pro náhled právě kresleného scope (null = paleta displeje).
+  _activePreviewPalette() {
+    // mimo kreslení konkrétního displeje platí v editoru paleta právě upravované barevné varianty
+    return this._renderingPreviewPalette || this._variantEditorPalette?.() || null;
+  },
+
+  // Paleta, ve které se má na displeji v detailu ukázat náhled: volba "Barevný náhled"
+  // (jen pro právě otevřený detail, po odchodu se zahodí) nebo skutečná barevná paleta
+  // virtuálního displeje (odeslání na něj je jen simulované). Jinak null = paleta displeje.
+  _previewPaletteFor(device) {
+    if (!device) return null;
+    const address = String(device.address || "").toUpperCase();
+    const inDetail = this._activeTab === "display-settings" && String(this._selectedDeviceAddress || "").toUpperCase() === address;
+    if (!inDetail) { this._colorPreview = null; this._colorPreviewFor = null; }
+    else if (this._colorPreviewFor !== address) { this._colorPreview = null; this._colorPreviewFor = address; }
+    if (this._colorPreview && PALETTES[this._colorPreview]) return this._colorPreview;
+    if (device.virtual && isExtendedPalette(String(device.palette || ""))) return device.palette;
+    return null;
   },
 
   // Seconds since this display was last actually heard, from whichever source
@@ -262,16 +326,6 @@ export const devicesMixin = {
     if (typeof device?.out_of_range === "boolean") return device.out_of_range;
     if (!device?.temporarily_unseen) return false;
     return this._displayUnseenFor(device) > DISPLAY_UNSEEN_GRACE_SECONDS;
-  },
-
-  _displayReachabilityTitle(device) {
-    if (!this._displayIsOutOfRange(device)) {
-      const unseenFor = this._displayUnseenFor(device);
-      return unseenFor
-        ? `Displej je dostupný – naposledy se ohlásil před ${this._formatUnseenFor(unseenFor)}`
-        : "Displej je dostupný";
-    }
-    return `Displej se neohlásil ${this._formatUnseenFor(this._displayUnseenFor(device))}`;
   },
 
   _formatUnseenFor(seconds) {
@@ -383,34 +437,46 @@ export const devicesMixin = {
   },
 
   _displayPaletteColors(device) {
+    const extended = extendedPaletteOf(device || this._device());
+    if (extended) return paletteColorList(extended);
     return this._displaySupportsYellow(device)
       ? [["black", "Černá"], ["white", "Bílá"], ["red", "Červená"], ["yellow", "Žlutá"]]
       : [["black", "Černá"], ["white", "Bílá"], ["red", "Červená"]];
   },
 
+  // Klíč rozšířené (6/7barevné) palety, jen když ji backend hlásí jako odesílatelnou.
+  _extendedPaletteKey(device = this._device()) {
+    const preview = this._activePreviewPalette();
+    if (preview) return isExtendedPalette(preview) ? preview : null;
+    return extendedPaletteOf(device);
+  },
+
   _displaySupportsYellow(device = this._device()) {
+    const preview = this._activePreviewPalette();
+    if (preview) return preview !== "bwr" && preview !== "bw";
+    if (extendedPaletteOf(device)) return true;
     const bwrySdkTypes = new Set([46]);
     const descriptor = `${device?.model || ""} ${device?.display_type || ""}`.toUpperCase();
     return bwrySdkTypes.has(Number(device?.sdk_type)) || descriptor.includes("BWRY");
   },
 
   _displayPaletteKey(device = this._device()) {
+    const preview = this._activePreviewPalette();
+    if (preview) return preview;
+    const extended = extendedPaletteOf(device);
+    if (extended) return extended;
     return this._displaySupportsYellow(device) ? "bwry" : "bwr";
   },
 
   _paletteImageSrc(image, device = this._device()) {
     if (!image || typeof image === "string") return String(image || "");
     const key = this._displayPaletteKey(device);
-    return String(image.variants?.[key] || image.src || image.source || "");
+    const fallbackKey = key === "bwrgby" || key === "bwrgbyo" ? "bwry" : key;
+    return String(image.variants?.[key] || image.variants?.[fallbackKey] || image.src || image.source || "");
   },
 
   _importedImageRendererVersion() {
     return "bwr-optical-floyd-3";
-  },
-
-  _renderDisplayPaletteBookmarks(device) {
-    const colors = this._displayPaletteColors(device);
-    return `<span class="display-palette-strip" aria-label="Paleta displeje: ${colors.map(([, label]) => label.toLowerCase()).join(", ")}" title="Barvy podporované displejem">${colors.map(([color, label]) => `<i class="display-palette-color is-${color}" title="${label}"></i>`).join("")}</span>`;
   },
 
   _isLarge400Device(device = this._device()) {
@@ -423,27 +489,6 @@ export const devicesMixin = {
     if (!device) return false;
     const size = this._baseDisplaySize(device);
     return Math.max(size.width, size.height) === 800 && Math.min(size.width, size.height) === 480;
-  },
-
-  _transformOptions() {
-    return [
-      ["rotate_cw", "Otočit doprava"],
-      ["rotate_ccw", "Otočit doleva"],
-      ["rotate_cw_flip_lr", "Doprava + zrcadlit vodorovně"],
-      ["rotate_cw_flip_tb", "Doprava + zrcadlit svisle"],
-      ["rotate_ccw_flip_lr", "Doleva + zrcadlit vodorovně"],
-      ["rotate_ccw_flip_tb", "Doleva + zrcadlit svisle"],
-      ["none", "Bez transformace"],
-      ["rotate_180", "Otočit o 180°"],
-      ["flip_lr", "Jen zrcadlit vodorovně"],
-      ["flip_tb", "Jen zrcadlit svisle"],
-    ];
-  },
-
-  _setDisplayTransform(transform) {
-    const valid = this._transformOptions().some(([value]) => value === transform);
-    this._displayTransform = valid ? transform : "rotate_cw";
-    this._scheduleDraftSave();
   },
 
   async _selectDevice(address, options = {}) {
@@ -461,23 +506,81 @@ export const devicesMixin = {
       }
       return;
     }
-    if (saveCurrent) await this._saveCurrentDeviceDraft();
+    if (saveCurrent) {
+      // Switching straight from one display's detail to another's leaves the
+      // first one too: its unsent template concept must not be saved.
+      const previous = String(this._selectedDeviceAddress || "").toUpperCase();
+      if (previous && previous !== normalizedAddress) this._discardUnsentTemplateConcept?.(previous);
+      await this._saveCurrentDeviceDraft({ onlyIfDirty: true });
+    }
     this._selectedDeviceAddress = address;
     this._selectPreferredRoute((this._result?.devices || []).find((device) => device.address === address));
-    await this._loadDeviceDraft(address);
-    this._fitZoom();
+    // options.useLoadedDraft: the display list already pulled every draft from
+    // the server a moment ago (device_drafts/list returns them whole), so the
+    // detail can open from that copy at once instead of waiting a websocket
+    // round trip for megabytes the panel already holds. The caller re-checks
+    // against the server in the background (_revalidateDeviceDraft).
+    // A `_light` copy (list_light: images are placeholders) is never usable here.
+    const candidate = options.useLoadedDraft ? this._deviceDrafts?.[normalizedAddress] : null;
+    const loaded = candidate && !candidate._light ? candidate : null;
+    const loadedAt = Number(this._serverDraftAt?.[normalizedAddress] || 0);
+    let result;
+    if (loaded && loadedAt && Date.now() - loadedAt < 10 * 60 * 1000 && !this._loadingDraft) {
+      this._draftLoadTicket = (this._draftLoadTicket || 0) + 1;
+      this._applyDraft(structuredClone(loaded));
+      this._loadedDraftAddress = normalizedAddress;
+      this._draftDirty = false;
+      result = "loaded";
+    } else {
+      await this._loadDeviceDraft(address);
+    }
+    // Every opening shows what is really on the display (not the autosaved concept).
+    this._discardUnsentTemplateConcept?.(normalizedAddress, { opening: true });
+    if (this._draftDirty) this._deferDraftSave?.();
     if (render) {
       this._render();
       this._paint();
     }
+    return result;
   },
 
-  _renderTransformSelector(device) {
-    if (!this._isPe29Device(device)) return "";
-    const options = this._transformOptions()
-      .map(([value, label]) => `<option value="${this._escape(value)}" ${this._displayTransform === value ? "selected" : ""}>${this._escape(label)}</option>`)
-      .join("");
-    return `<div class="transform-box"><div class="field"><label>Mapování 2,9&quot; displeje</label><select id="displayTransform">${options}</select></div><small>Pokud je obraz na PE29 posunutý, otočený nebo zrcadlený, změňte tuto volbu a návrh znovu odešlete. Volba se ukládá ke konkrétní BLE adrese displeje.</small></div>`;
+  // Background check after an instant open: if the server's copy of the draft
+  // differs from the one the detail opened with (another browser, a send that
+  // finished meanwhile) the editor takes the server's copy - unless the user
+  // has already touched something or a save is on its way, in which case
+  // the local state wins exactly as it did before.
+  async _revalidateDeviceDraft(address) {
+    const upper = String(address || "").toUpperCase();
+    if (!this._hass || !upper) return;
+    if (Number(this._draftSavedRevision || 0) < Number(this._draftSaveRevision || 0)) return;
+    const ticket = this._draftLoadTicket;
+    const editSeq = this._draftEditSeq || 0;
+    const saveRevision = this._draftSaveRevision || 0;
+    const opened = this._deviceDrafts?.[upper] || null;
+    let result;
+    try {
+      result = await this._hass.callWS({ type: "dratek_eink/device_drafts/load", address });
+    } catch (_error) {
+      return;
+    }
+    if (
+      ticket !== this._draftLoadTicket
+      || editSeq !== (this._draftEditSeq || 0)
+      || saveRevision !== (this._draftSaveRevision || 0)
+      || String(this._selectedDeviceAddress || "").toUpperCase() !== upper
+      || this._loadedDraftAddress !== upper
+    ) return;
+    const server = this._mergeDraftWithSentPreview(upper, result.draft || null);
+    (this._serverDraftAt ||= {})[upper] = Date.now();
+    if (this._compactStateKey(server) === this._compactStateKey(opened)) return;
+    this._deviceDrafts[upper] = server;
+    this._saveCachedDeviceDrafts?.();
+    this._applyDraft(result.draft || null);
+    this._draftDirty = false;
+    this._discardUnsentTemplateConcept?.(upper, { opening: true });
+    this._deferDraftSave();
+    this._render();
+    this._paint();
   },
 
   _devicePreviewSize(device) {
@@ -488,44 +591,6 @@ export const devicesMixin = {
     const sourceWidth = Math.max(1, Number(draft?.width || (portrait ? Math.min(base.width, base.height) : Math.max(base.width, base.height))));
     const sourceHeight = Math.max(1, Number(draft?.height || (portrait ? Math.max(base.width, base.height) : Math.min(base.width, base.height))));
     return { width: sourceWidth, height: sourceHeight, draft };
-  },
-
-  _renderDeviceBarcode(value, horizontal = false) {
-    const patterns = [
-      "212222", "222122", "222221", "121223", "121322", "131222", "122213", "122312", "132212", "221213",
-      "221312", "231212", "112232", "122132", "122231", "113222", "123122", "123221", "223211", "221132",
-      "221231", "213212", "223112", "312131", "311222", "321122", "321221", "312212", "322112", "322211",
-      "212123", "212321", "232121", "111323", "131123", "131321", "112313", "132113", "132311", "211313",
-      "231113", "231311", "112133", "112331", "132131", "113123", "113321", "133121", "313121", "211331",
-      "231131", "213113", "213311", "213131", "311123", "311321", "331121", "312113", "312311", "332111",
-      "314111", "221411", "431111", "111224", "111422", "121124", "121421", "141122", "141221", "112214",
-      "112412", "122114", "122411", "142112", "142211", "241211", "221114", "413111", "241112", "134111",
-      "111242", "121142", "121241", "114212", "124112", "124211", "411212", "421112", "421211", "212141",
-      "214121", "412121", "111143", "111341", "131141", "114113", "114311", "411113", "411311", "113141",
-      "114131", "311141", "411131", "211412", "211214", "211232", "2331112",
-    ];
-    const text = String(value || "00.00.00.00");
-    const dataCodes = [...text].map((character) => {
-      const code = character.charCodeAt(0);
-      return code >= 32 && code <= 126 ? code - 32 : 0;
-    });
-    const startCode = 104;
-    const checksum = (startCode + dataCodes.reduce((sum, code, index) => sum + code * (index + 1), 0)) % 103;
-    const symbols = [startCode, ...dataCodes, checksum, 106];
-    let offset = 10;
-    const bars = [];
-    symbols.forEach((symbol) => {
-      [...patterns[symbol]].forEach((moduleWidth, index) => {
-        const width = Number(moduleWidth);
-        if (index % 2 === 0) bars.push(horizontal
-          ? `<rect x="${offset}" y="0" width="${width}" height="54"></rect>`
-          : `<rect x="0" y="${offset}" width="54" height="${width}"></rect>`);
-        offset += width;
-      });
-    });
-    const totalHeight = offset + 10;
-    const viewBox = horizontal ? `0 0 ${totalHeight} 54` : `0 0 54 ${totalHeight}`;
-    return `<svg class="device-preview-barcode ${horizontal ? "horizontal" : "vertical"}" viewBox="${viewBox}" preserveAspectRatio="none" role="img" aria-label="Čárový kód ${this._escape(text)}">${bars.join("")}</svg>`;
   },
 
   // Geometrie rámečku displeje. Sdílí ji velký náhled na stránce displejů
@@ -556,9 +621,17 @@ export const devicesMixin = {
     return { sourceWidth, sourceHeight, draft, portraitLayout, large400Layout, wide800Layout, labelledLargeLayout, baseWidth, frameRatio, frameWidth, frameHeight, outerWidth, outerHeight, frameRadius };
   },
 
+  // Potvrzení smazání vlastní šablony: nenápadný řádek přímo na kartě nebo v menu „⋯“ (bez modálního okna).
+  _templateDeleteConfirmFor(templateId, where) {
+    return this._confirmDeleteTemplateId === templateId && this._confirmDeleteWhere === where;
+  },
+
+  _renderTemplateDeleteConfirm(where) {
+    return `<div class="tpl-del-confirm is-${where}" role="group" aria-label="Potvrdit smazání šablony" data-tpl-del-confirm><span class="tpl-del-q">Opravdu smazat?</span><button type="button" class="tpl-del-yes" data-delete-user-template-yes="${this._escape(this._confirmDeleteTemplateId)}">Smazat</button><button type="button" class="tpl-del-no" data-delete-user-template-cancel>Zrušit</button></div>`;
+  },
+
   _renderDevicePreview(device, mode = "full", options = {}) {
     const address = String(device.address || "").toUpperCase();
-    const catalogWordmark = options.catalogWordmark === true;
     const previewSizes = {
       full: { targetHeight: 190, minWidth: 108, maxWidth: 420 },
       large: { targetHeight: 190, minWidth: 120, maxWidth: 420 },
@@ -585,22 +658,19 @@ export const devicesMixin = {
       (device.preview_image && String(device.preview_image).startsWith("data:image/")) ||
       (device.last_image && String(device.last_image).startsWith("data:image/"))
     );
-    return `<div class="device-preview-wrap preview-${previewMode} ${catalogWordmark ? "catalog-device-preview" : ""}">
-      <div class="device-preview-fit" style="--frame-ratio:${nativeOuterRatio.toFixed(4)};--preview-width:${previewWidth}px">
-        <svg class="device-preview-designer-svg" viewBox="0 0 ${nativeOuterWidth} ${nativeOuterHeight}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Náhled ${this._escape(sourceWidth)} × ${this._escape(sourceHeight)}">
-          <foreignObject x="0" y="0" width="${nativeOuterWidth}" height="${nativeOuterHeight}">
-            <div xmlns="http://www.w3.org/1999/xhtml" class="designer-device-stage device-preview-designer-copy designer-stage-${portraitLayout ? "portrait" : "landscape"}" style="--designer-stage-width:${nativeOuterWidth}px;--designer-stage-height:${nativeOuterHeight}px;--designer-frame-ratio:${designerFrameRatio.toFixed(4)};--designer-frame-width:${designerFrameWidth}px;--designer-frame-rotation:${portraitLayout ? "90deg" : "0deg"};--designer-screen-width:${sourceWidth}px;--designer-screen-height:${sourceHeight}px;--designer-body-width:${baseWidth}px;--device-frame-radius:${designerFrameRadius}px">
-              <div class="designer-device-bezel ${pe29Layout ? "designer-device-pe29" : ""} ${labelledLargeLayout ? "designer-device-large400" : ""} ${wide800Layout ? "designer-device-wide800" : ""} designer-device-landscape">${labelledLargeLayout ? `<span class="device-large400-top-band"></span><span class="device-large400-bottom-band"><span class="device-large400-label">${this._renderDeviceBarcode(address, true)}<span class="device-large400-mac">${this._escape(address)}</span></span></span>` : pe29Layout ? `<span class="designer-device-identification"><span class="designer-device-code">${this._escape(physicalCode)}</span>${this._renderDeviceBarcode(physicalCode, false)}</span>` : `<span class="designer-device-code">${this._escape(physicalCode)}</span>`}</div>
+    // The bezel (panel-bezel.js) is always drawn, also around an empty display; the screen slot has exactly
+    // the screen's aspect ratio, so the SVG inside is neither cropped nor deformed.
+    const emptyOverlay = hasPreviewContent ? "" : `<div class="device-preview-empty"><span><ha-icon icon="mdi:image-outline"></ha-icon>Prázdný návrh</span></div>`;
+    return `<div class="device-preview-wrap preview-${previewMode}">
+      ${bezelOpen(sourceWidth, sourceHeight, "", device.address)}<svg class="dz-bz-svg" viewBox="0 0 ${sourceWidth} ${sourceHeight}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Náhled ${this._escape(sourceWidth)} × ${this._escape(sourceHeight)}">
+          <foreignObject x="0" y="0" width="${sourceWidth}" height="${sourceHeight}">
+            <div xmlns="http://www.w3.org/1999/xhtml" class="designer-device-stage device-preview-designer-copy designer-stage-${portraitLayout ? "portrait" : "landscape"}" style="--designer-stage-width:${sourceWidth}px;--designer-stage-height:${sourceHeight}px;--designer-frame-width:${designerFrameWidth}px;--designer-screen-width:${sourceWidth}px;--designer-screen-height:${sourceHeight}px">
               <div class="designer-device-screen">
                 <canvas data-device-preview="${this._escape(address)}" data-source-width="${sourceWidth}" data-source-height="${sourceHeight}" width="${sourceWidth}" height="${sourceHeight}"></canvas>
-                ${hasPreviewContent ? "" : catalogWordmark
-                  ? `<div class="device-preview-empty catalog-eink-screen"><span class="catalog-eink-wordmark">Eink</span></div>`
-                  : `<div class="device-preview-empty"><span><ha-icon icon="mdi:image-outline"></ha-icon>Prázdný návrh</span></div>`}
               </div>
             </div>
           </foreignObject>
-        </svg>
-      </div>
+        </svg>${emptyOverlay}${bezelClose()}
     </div>`;
   },
 
@@ -668,86 +738,6 @@ export const devicesMixin = {
       el.classList.remove("tone-good", "tone-warn", "tone-critical");
       el.classList.add(`tone-${tone}`);
     });
-  },
-
-  _renderDeviceCards(devices) {
-    if (!devices.length) {
-      return `<div class="empty-state"><img class="empty-logo" src="${this._frontendAssetUrl("dratek-eink-logo.png")}" alt="DRATEK.CZ eInk"><h2>${this._loading ? "Hledám displeje v okolí" : "V okolí zatím není žádný displej"}</h2><p>${this._loading ? "Scan se spustil automaticky po otevření panelu." : "Hledání můžeš kdykoliv zopakovat tlačítkem Obnovit."}</p></div>`;
-    }
-    const query = String(this._deviceSearchQuery || "").trim().toLowerCase();
-    const filtered = query ? devices.filter((device) => this._deviceMatchesSearch(device, query)) : devices;
-    if (!filtered.length) {
-      return `<div class="empty-state"><ha-icon icon="mdi:magnify-close"></ha-icon><h2>Žádný displej neodpovídá hledání</h2><p>Zkus jiný název, adresu nebo velikost, případně vyhledávání resetuj.</p></div>`;
-    }
-    const mode = this._effectiveViewMode(this._deviceViewMode, filtered.length);
-    return `<div class="display-grid density-${mode}">${filtered.map((device) => {
-      const battery = this._batteryInfo(device);
-      const rssi = Number(device.rssi);
-      const paths = device.paths || [];
-      const preferredPath = device.preferred_path || paths[0];
-      const previewSize = this._devicePreviewSize(device);
-      // "Missed by the last scan" is not "gone". A display advertises
-      // intermittently and an on-demand gateway scan is a window of a few
-      // seconds, so one miss is routine - the card used to flip to "Čekám na
-      // signál" for a display that was answering writes perfectly well. The
-      // backend now says how long it has actually been silent (out_of_range,
-      // see DISCOVERY_UNSEEN_GRACE_SECONDS); only that earns the warning.
-      const temporarilyUnseen = this._displayIsOutOfRange(device);
-      const editing = this._editingDeviceAddress === device.address;
-      const writingJob = (this._queue?.jobs || []).find((job) =>
-        job.status === "writing"
-        && String(job.address || "").toUpperCase() === String(device.address || "").toUpperCase()
-      );
-      const recentlySucceededJob = writingJob ? null : (this._queue?.jobs || []).find((job) =>
-        job.status === "succeeded"
-        && String(job.address || "").toUpperCase() === String(device.address || "").toUpperCase()
-        && Number(job.finished_at || 0) * 1000 >= Date.now() - 7000
-      );
-      const transferState = writingJob
-        ? `<div class="display-writing-state" role="status" aria-live="polite"><ha-icon icon="mdi:progress-upload"></ha-icon><strong>Právě se nahrává</strong><span>${this._escape(writingJob.transport_name || writingJob.operation || "Zápis do displeje")}</span></div>`
-        : recentlySucceededJob
-          ? `<div class="display-uploaded-state" role="status" aria-live="polite"><ha-icon icon="mdi:check-circle"></ha-icon><strong>Úspěšně nahráno</strong><span>Displej se vykresluje</span></div>`
-          : "";
-      // A card represents the physical tag, not the current editor state. Its
-      // canvas is therefore painted only from the last successfully written
-      // snapshot. Before the first recorded write it stays honestly empty.
-      const assignedTemplates = this._assignedDisplayTemplates(device);
-      const cardPreview = this._renderDevicePreview(device, mode === "list" ? "mini" : mode);
-
-      return `<article class="display-tile ${temporarilyUnseen ? "is-stale" : ""} ${writingJob ? "is-writing" : ""} ${recentlySucceededJob ? "is-uploaded" : ""}" data-device-card-settings="${this._escape(device.address)}" role="button" tabindex="0" aria-label="Upravit displej ${this._escape(this._deviceTitle(device))}">
-        <header class="display-tile-header">
-          <span class="display-online-dot ${temporarilyUnseen ? "stale" : ""}" title="${this._escape(this._displayReachabilityTitle(device))}"></span>
-          <div class="display-tile-identity ${editing ? "is-editing" : ""}">${editing ? `<input class="display-name-inline" data-device-name-input="${this._escape(device.address)}" value="${this._escape(this._deviceNameDraft)}" placeholder="Například Kuchyň" aria-label="Název displeje">` : `<strong>${this._escape(this._deviceTitle(device))}</strong>`}<span>${this._escape(device.model || "eInk displej")} · ${this._escape(device.address)}</span></div>
-          <span class="display-tile-tools">${this._renderDisplayPaletteBookmarks(device)}${editing ? `<button class="tile-icon-btn tile-save-name-btn" data-device-name-save="${this._escape(device.address)}" title="Uložit název" aria-label="Uložit název"><ha-icon icon="mdi:check"></ha-icon></button>` : `<button class="tile-icon-btn" data-device-rename="${this._escape(device.address)}" title="${device.display_name ? "Přejmenovat displej" : "Pojmenovat displej"}" aria-label="${device.display_name ? "Přejmenovat displej" : "Pojmenovat displej"}"><ha-icon icon="mdi:pencil-outline"></ha-icon></button>`}</span>
-          ${mode === "list" ? `<span class="display-resolution"><ha-icon icon="mdi:aspect-ratio"></ha-icon>${previewSize.width} × ${previewSize.height}</span>` : ""}
-          ${mode === "list" ? transferState : ""}
-        </header>
-        ${mode === "list"
-          // The list row carries a thumbnail too - a list of displays with no
-          // picture of any display was the one view where you could not tell them
-          // apart at a glance. Its transfer state already sits in the header.
-          ? `<div class="display-preview-slot">${cardPreview}</div>`
-          : `<div class="display-preview-slot">${transferState}${cardPreview}</div>`}
-        <div class="display-health">
-          <div class="display-health-item display-battery-item" title="Baterie${Number.isFinite(battery.percent) ? ` ${battery.percent} %` : ""}${Number.isFinite(battery.voltage) ? ` · ${this._formatBatteryVoltage(battery.voltage)}` : ""}">${this._renderBatterySegments(battery.percent)}<strong class="health-value battery-value level-${this._batteryLevel(battery.percent)}">${Number.isFinite(battery.percent) ? `${battery.percent} %` : "-"}</strong></div>
-          <div class="display-health-item display-signal-item" title="Síla signálu${Number.isFinite(rssi) ? ` ${rssi} dBm` : ""}">${this._renderSignalBars(rssi)}<strong class="health-value signal-value level-${this._signalLevel(rssi)}">${Number.isFinite(rssi) ? `${rssi} dBm` : "-"}</strong></div>
-          <div class="display-health-item display-health-route ${temporarilyUnseen ? "stale" : ""}">
-            <span class="health-route-icons"><ha-icon class="health-icon" icon="${temporarilyUnseen ? "mdi:bluetooth-off" : preferredPath?.type === "local" ? "mdi:bluetooth-connect" : "mdi:router-wireless"}"></ha-icon>${!temporarilyUnseen && preferredPath?.type !== "local" ? `<ha-icon class="health-icon health-icon-sub" icon="mdi:bluetooth" title="Displej je za gatewayí připojen přes BLE"></ha-icon>` : ""}</span>
-            <span class="health-route-text"><small>Připojeno</small><strong>${temporarilyUnseen ? "Čekám na signál" : this._escape(preferredPath?.name || "Nedostupné")}</strong></span>
-          </div>
-        </div>
-        <div class="display-tile-actions">
-          ${assignedTemplates.includes("price") ? `
-            <button type="button" class="display-sale-action-btn ${this._devicePriceSaleActive(device.address) ? "is-active" : ""}" data-device-price-sale="${this._escape(device.address)}" title="Nastavit akční slevu">
-              <ha-icon icon="mdi:sale"></ha-icon>
-              <span>AKCE / SLEVA</span>
-            </button>
-          ` : ""}
-          <button class="display-settings-button" data-device-settings="${this._escape(device.address)}"><ha-icon icon="mdi:cog-outline"></ha-icon><span>Upravit displej</span></button>
-        </div>
-      </article>`;
-    }).join("")}</div>
-    ${this._renderPriceSaleDialog()}`;
   },
 
   // The cenovka dialog and the AKCE badge on a device card both belong to one
@@ -990,6 +980,60 @@ export const devicesMixin = {
     return this._escape("Doplňte jednotku (kg, g, l, ml, ks, m), ať jde měrná cena dopočítat.");
   },
 
+  _renderDisplayDetailSettings(device, primaryTemplate, routeOnly = false) {
+    const address = String(device?.address || "").toUpperCase();
+    const automation = (this._automations || []).find((item) => String(item.address || "").toUpperCase() === address);
+    const busy = !!automation && this._automationBusyAddress === automation.address;
+    const enabled = !!automation && automation.enabled !== false;
+    const writing = (this._queue?.jobs || []).some((job) => job.status === "writing" && job.operation === "entity_update" && String(job.address || "").toUpperCase() === address);
+    const paths = Array.isArray(device?.paths) ? device.paths : [];
+    const gatewayPaths = paths.filter((path) => path.type === "gateway");
+    const manual = device?.gateway_selection === "manual";
+    const selectedRoute = manual ? String(device?.selected_gateway_id || "local") : "";
+    const routeOptions = [
+      `<option value="" ${selectedRoute === "" ? "selected" : ""}>Automaticky – nejsilnější a nejméně vytížená cesta</option>`,
+      ...gatewayPaths.map((path) => `<option value="${this._escape(path.id)}" ${selectedRoute === String(path.id) ? "selected" : ""}>${this._escape(path.name || "Gateway")}${Number.isFinite(Number(path.rssi)) ? ` (${Math.round(Number(path.rssi))} dBm)` : ""}</option>`),
+    ].join("");
+    const preferred = device?.preferred_path;
+    const battery = this._batteryInfo(device);
+    const rssi = Number(device?.rssi);
+    const automationBlock = automation ? `
+      <div class="card dd-card">
+        <div class="dd-card-head"><span class="dd-card-icon"><ha-icon icon="mdi:calendar-sync"></ha-icon></span><div class="dd-card-title"><strong>Automatický zápis</strong><small>${writing ? "Právě zapisuje" : enabled ? "Displej se aktualizuje sám" : "Pozastaveno"}</small></div>
+          ${busy ? `<span class="au-saving"><ha-icon class="spin" icon="mdi:loading"></ha-icon>Ukládám</span>` : ""}
+          <span class="au-grow"></span>
+          <button type="button" class="au-switch ${enabled ? "is-on" : ""}" data-automation-enabled="${this._escape(automation.address)}" data-automation-next-enabled="${enabled ? "0" : "1"}" aria-pressed="${enabled ? "true" : "false"}" title="${enabled ? "Pozastavit automatické aktualizace" : "Zapnout automatické aktualizace"}" ${busy ? "disabled" : ""}></button></div>
+        ${enabled ? this._renderAutomationCountdown(automation, writing) : ""}
+        ${this._renderAutomationControls(automation, busy)}
+        <button type="button" class="au-delete" data-automation-delete="${this._escape(automation.address)}" ${busy ? "disabled" : ""}><ha-icon icon="mdi:trash-can-outline"></ha-icon>Smazat automatický zápis</button>
+      </div>` : `
+      <div class="card dd-card">
+        <div class="dd-card-head"><span class="dd-card-icon"><ha-icon icon="mdi:calendar-sync"></ha-icon></span><div class="dd-card-title"><strong>Automatický zápis</strong><small>Zatím není zapnutý</small></div></div>
+        <p class="au-help">Automatický zápis se objeví po prvním odeslání návrhu s napojenými hodnotami. Pak tu nastavíte, co aktualizaci spouští a jak často.</p>
+        <button type="button" class="dd-link" data-display-detail-tab="templates"><ha-icon icon="mdi:view-grid-outline"></ha-icon>Vybrat šablonu</button>
+      </div>`;
+    return `<div class="dd-settings">
+      ${routeOnly ? "" : automationBlock}
+      <div class="dd-column">
+        <div class="card dd-card">
+          <div class="dd-card-head"><span class="dd-card-icon"><ha-icon icon="mdi:router-wireless"></ha-icon></span><div class="dd-card-title"><strong>Připojení</strong><small>Kudy se do displeje zapisuje</small></div></div>
+          <label class="au-label" for="ddRoute">Trasa zápisu</label>
+          <select id="ddRoute" class="dd-select" data-display-route-select="${this._escape(device.address)}" ${gatewayPaths.length ? "" : "disabled"}>${routeOptions}</select>
+          <p class="au-help">${gatewayPaths.length ? "Automaticky vybírá nejsilnější a nejméně vytíženou gateway. Pevná gateway se zamkne, dokud ji nevrátíte na automatiku." : "Zatím tento displej neslyší žádná gateway. Zapisuje se přes Bluetooth Home Assistantu."}</p>
+          <div class="dd-facts">
+            <span><small>Právě používá</small><strong>${this._escape(preferred?.name || "Nedostupné")}</strong></span>
+            <span><small>Signál</small><strong>${signalChip(rssi)}</strong></span>
+            <span><small>Baterie</small><strong>${this._batteryChip(device)}</strong></span>
+          </div>
+        </div>
+        ${routeOnly ? "" : `<div class="card dd-card">
+          <div class="dd-card-head"><span class="dd-card-icon"><ha-icon icon="mdi:database-cog-outline"></ha-icon></span><div class="dd-card-title"><strong>Zdroje dat</strong><small>Které entity plní šablonu</small></div></div>
+          ${primaryTemplate ? `<p class="au-help">Šablona <b>${this._escape(primaryTemplate.title)}</b> čte hodnoty z Home Assistantu.</p><button type="button" class="dd-link" data-display-template-configure="${this._escape(primaryTemplate.id)}"><ha-icon icon="mdi:database-cog-outline"></ha-icon>Nastavit zdroje dat</button>` : `<p class="au-help">Nejdřív vyberte šablonu.</p><button type="button" class="dd-link" data-display-detail-tab="templates"><ha-icon icon="mdi:view-grid-outline"></ha-icon>Vybrat šablonu</button>`}
+        </div>`}
+      </div>
+    </div>`;
+  },
+
   _renderDisplaySettingsPage() {
     const device = this._device();
     if (!device) {
@@ -998,6 +1042,7 @@ export const devicesMixin = {
       </section>`;
     }
     if (!["templates", "designer"].includes(this._displaySettingsView)) this._displaySettingsView = "templates";
+    // Editor šablon je plnohodnotný i na mobilu (panel-editor-v3.mixin.js), dřívější upozornění zrušeno.
     return `<section class="display-settings-page">
       ${this._displaySettingsView === "templates" ? this._renderDisplayTemplatesSection(device) : ""}
       ${this._displaySettingsView === "designer" ? this._renderDisplayTemplateEditor(device) : ""}
@@ -1031,17 +1076,6 @@ export const devicesMixin = {
     return Object.keys(states).some((entityId) => entityId.startsWith(prefix));
   },
 
-  _templateSetupRecipe(template) {
-    return this._templateSetupRecipes()[template?.id] || {
-      summary: "Šablona zobrazuje hodnoty z entit Home Assistantu.",
-      integrations: [],
-      steps: [
-        "Přetáhněte šablonu na náhled displeje vlevo.",
-        "Klikněte na Nastavit a u jednotlivých údajů vyberte entity.",
-      ],
-    };
-  },
-
   // One requirement per card, even when several integrations satisfy it.
   //
   // Alternatives used to be listed as separate cards, each with its own
@@ -1053,7 +1087,7 @@ export const devicesMixin = {
   // status and the options listed inside it.
   _templateIntegrationGroups(recipe) {
     const states = this._hass?.states || {};
-    const normalize = (value) => String(value || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const normalize = (value) => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
     const groups = [];
     const byLabel = new Map();
     for (const item of recipe.integrations || []) {
@@ -1083,60 +1117,6 @@ export const devicesMixin = {
       groups.push(group);
     }
     return groups;
-  },
-
-  _renderDisplayTemplateSetupDialog() {
-    const templateId = this._displayTemplateSetupId;
-    if (!templateId) return "";
-    const template = this._displayTemplateCards().find((item) => item.id === templateId);
-    if (!template) return "";
-    const recipe = this._templateSetupRecipe(template);
-    const integrations = this._templateIntegrationGroups(recipe).map((group) => {
-      const option = group.options[0];
-      const link = option.documentationUrl
-        ? `<a href="${this._escape(option.documentationUrl)}" target="_blank" rel="noopener noreferrer">${this._escape(option.linkLabel)}</a>`
-        : "";
-      const detail = group.choice
-        ? `Stačí jedna z možností: ${this._escape(group.options.map((entry) => entry.name).join(", "))}`
-        : this._escape(option.why);
-      return `<li class="template-setup-integration ${group.found ? "is-found" : "is-missing"}">
-        <span class="template-setup-status"><ha-icon icon="mdi:${group.found ? "check-circle" : "alert-circle-outline"}"></ha-icon></span>
-        <div><strong>${this._escape(group.label)}</strong><small>${detail}</small>
-          <span class="template-setup-meta">${group.found ? `Nalezeno v Home Assistantu (${this._escape(group.domain)}.*)` : `Zatím nenalezeno – chybí entity ${this._escape(group.domain)}.*`} ${group.choice ? "" : link}</span>
-        </div>
-      </li>`;
-    }).join("");
-    const slots = template.variables.map((variable, index) => {
-      const meta = this._templateVariableMeta(variable, index);
-      const binding = this._templateBinding(template, meta);
-      const automatic = meta.automatic;
-      const resolved = automatic || (binding && !binding.startsWith("internal:"));
-      return `<li class="${resolved ? "is-found" : "is-missing"}">
-        <ha-icon icon="mdi:${resolved ? "check" : "help-circle-outline"}"></ha-icon>
-        <strong>${this._escape(meta.label)}</strong>
-        <span>${automatic ? "Doplní Home Assistant" : binding ? this._escape(binding) : "Nenalezeno – vyberte entitu ručně"}</span>
-      </li>`;
-    }).join("");
-    return `<div class="modal-backdrop template-setup-backdrop" data-template-setup-close>
-      <section class="template-setup-dialog" role="dialog" aria-modal="true" aria-labelledby="templateSetupTitle">
-        <header>
-          <div><small>Jak zprovoznit šablonu</small><h2 id="templateSetupTitle">${this._escape(template.title)}</h2></div>
-          <button type="button" class="ghost" data-template-setup-close aria-label="Zavřít"><ha-icon icon="mdi:close"></ha-icon></button>
-        </header>
-        <p class="template-setup-summary">${this._escape(recipe.summary)}</p>
-        ${integrations ? `<h3><ha-icon icon="mdi:puzzle-outline"></ha-icon>Co je potřeba v Home Assistantu</h3>
-        <ul class="template-setup-integrations">${integrations}</ul>` : ""}
-        <h3><ha-icon icon="mdi:format-list-numbered"></ha-icon>Postup</h3>
-        <ol class="template-setup-steps">${(recipe.steps || []).map((step) => `<li>${this._escape(step)}</li>`).join("")}</ol>
-        <h3><ha-icon icon="mdi:database-search-outline"></ha-icon>Údaje šablony</h3>
-        <ul class="template-setup-slots">${slots}</ul>
-        ${recipe.note ? `<p class="template-setup-note"><ha-icon icon="mdi:information-outline"></ha-icon>${this._escape(recipe.note)}</p>` : ""}
-        <div class="template-setup-actions">
-          <button type="button" data-display-template-open="${this._escape(template.id)}"><ha-icon icon="mdi:tune-variant"></ha-icon>Nastavit šablonu</button>
-          <button type="button" class="secondary" data-template-setup-close>Zavřít</button>
-        </div>
-      </section>
-    </div>`;
   },
 
   // A miniature of the actual split: both templates rendered through the same
@@ -1223,18 +1203,6 @@ export const devicesMixin = {
     </div>`;
   },
 
-  _displayDesignMode(device = this._device()) {
-    const address = String(device?.address || this._selectedDeviceAddress || "").toUpperCase();
-    const draft = this._deviceDrafts?.[address] || null;
-    const explicitMode = String(draft?.design_mode || draft?.designMode || "").toLowerCase();
-    if (["templates", "custom", "ha"].includes(explicitMode)) return explicitMode;
-    const objects = this._storedRecordList(draft?.objects);
-    if (objects.some((object) => object.type === "layered" || object.customElementId || object.custom_element_id)) return "ha";
-    const projectName = String(draft?.name || "").toLowerCase();
-    if (projectName.startsWith("sablona ") || projectName.startsWith("šablona ") || projectName.startsWith("template ")) return "templates";
-    return "custom";
-  },
-
   _displayTemplateCards() {
     const userTemplates = (this._userDisplayTemplates || [])
       .filter((template) => template
@@ -1265,8 +1233,12 @@ export const devicesMixin = {
   _prepareDisplayTemplateBindings(template) {
     if (!template) return;
     this._displayTemplateBindings ||= {};
-    const weatherEntity = template.id === "weather"
-      ? Object.keys(this._hass?.states || {}).find((entityId) => entityId.startsWith("weather."))
+    // Weather template: the first weather.* entity that works; none -> the built-in source (Open-Meteo,
+    // see panel-weather-builtin.mixin.js). Before Home Assistant's states have arrived nothing is chosen yet.
+    const knownStates = Object.keys(this._hass?.states || {});
+    const weatherEntity = (template.id === "weather" || template.id === "v2_weather")
+      ? (knownStates.find((entityId) => entityId.startsWith("weather.") && !this._weatherEntityUnavailable(entityId))
+        || (knownStates.length ? "builtin:weather" : ""))
       : "";
     const czSpotBindings = template.id === "cz_spot_prices" ? this._czSpotTemplateBindings() : {};
     template.variables.forEach((variable, index) => {
@@ -1277,7 +1249,7 @@ export const devicesMixin = {
         this._displayTemplateBindings[key] = `internal:${meta.key}`;
         return;
       }
-      const suggested = weatherEntity || czSpotBindings[index] || (template.id === "cz_spot_prices" ? "" : this._suggestTemplateEntity(meta));
+      const suggested = weatherEntity || czSpotBindings[index] || (template.id === "cz_spot_prices" ? "" : this._suggestTemplateEntity(meta, template.id));
       if (suggested || !this._displayTemplateBindings[key]) this._displayTemplateBindings[key] = suggested;
     });
   },
@@ -1473,7 +1445,35 @@ export const devicesMixin = {
     const width = orientation === "landscape" ? long : short;
     const height = orientation === "landscape" ? short : long;
     if (template?.user_created) return this._renderUserDisplayTemplateCatalogPreview(template, orientation, width, height);
+    // Meteoradar: karta ukazuje stejný render, jaký displej dostane (viz _radarSampleThumbnail).
+    if (String(template?.id || "").includes("radar")) return this._radarSampleThumbnail(width, height, template.id);
     return this._templateSvgThumbnail(template, width, height);
+  },
+
+  // Karta Meteoradaru v galerii ukazuje to, co displej opravdu dostane: stejný render jako při
+  // odeslání, pro rozměr, orientaci, paletu a nastavení vybraného displeje (stát / dosah, šipky).
+  // Dokud obrázek nedorazí, drží místo světlý rámeček; když se stažení nepodaří (HA bez internetu,
+  // kamera ještě neexistuje), nastoupí předrenderovaný vzorek nejbližšího tvaru.
+  _radarSampleThumbnail(width, height, templateId = "radar") {
+    const mode = String(templateId).includes("local") ? "local" : "country";
+    const entry = this._meteoradarCacheEntry(this._meteoradarRequestSpec(width, height, mode).key);
+    this._meteoradarWarm?.(width, height, mode);
+    const frame = (href, attr, smooth = false) => `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMidYMid meet" ${attr}>`
+      + `<rect width="${width}" height="${height}" fill="#fff"/>`
+      + (href ? `<image x="0" y="0" width="${width}" height="${height}" preserveAspectRatio="xMidYMid meet" image-rendering="${smooth ? "auto" : "pixelated"}" href="${href}"></image>` : "")
+      + "</svg>";
+    // Jen náhled na obrazovce: při zmenšení měkký obraz (viz _meteoradarSoftSrc); displej dostane původní snímek.
+    if (entry?.dataUrl) {
+      const soft = this._meteoradarSoftSrc?.(entry, width, height, 280) || "";
+      return soft ? frame(soft, 'data-radar-live="1" data-radar-soft="1"', true) : frame(entry.dataUrl, 'data-radar-live="1"');
+    }
+    if (!entry || !entry.error) return frame("", 'data-radar-loading="1"');
+    const palette = this._displayPaletteKey?.() || "bwr";
+    const samples = RADAR_SAMPLES[templateId] || RADAR_SAMPLES.radar;
+    const set = samples[palette === "bw" ? "bw" : "bwr"];
+    const ratio = width / Math.max(1, height);
+    const shape = ratio >= 1.9 ? set.wide : ratio >= 0.9 ? set.card : set.tall;
+    return frame(shape.src, 'data-radar-sample="1"');
   },
 
   _renderDisplayTemplateCatalogPreviewSlot(template, orientation, size) {
@@ -1493,11 +1493,13 @@ export const devicesMixin = {
     // bundled parrot (customImage()'s own fallback in _templateSvgSpecs) fills
     // this same lazy-preview slot until a real photo replaces it - the card
     // never has to know which of the two it is currently drawing.
-    return `<span class="template-catalog-lazy-preview" data-template-catalog-preview="${this._escape(template?.id || "")}" data-template-preview-orientation="${orientation}" data-template-preview-width="${width}" data-template-preview-height="${height}"><span class="template-catalog-preview-skeleton"><i></i><i></i><i></i></span></span>`;
+    return `<span class="template-catalog-lazy-preview" data-template-preview-palette="${this._escape(this._previewPaletteFor(this._selectedDevice()) || "")}" data-template-catalog-preview="${this._escape(template?.id || "")}" data-template-preview-orientation="${orientation}" data-template-preview-width="${width}" data-template-preview-height="${height}"><span class="template-catalog-preview-skeleton"><i></i><i></i><i></i></span></span>`;
   },
 
   _hasTrustedUserTemplatePreview(template) {
     if (!String(template?.preview_image || "").startsWith("data:image/")) return false;
+    // šablona s barevnými variantami: zachycený náhled platí jen pro paletu, pro kterou vznikl
+    if (Object.keys(template.palette_variants || {}).length && (template.preview_palette || "") !== (this._variantKeyNow?.() || "")) return false;
     // A legacy self-reference (or missing base) may have baked the fallback
     // icon and catalog title into the snapshot. Rebuild from editable data.
     if (template?.base_template_id) {
@@ -1518,7 +1520,7 @@ export const devicesMixin = {
     if (this._hasTrustedUserTemplatePreview(template)) {
       return `<span class="user-template-catalog-canvas has-captured-preview"><img class="user-template-captured-preview" src="${this._escape(template.preview_image)}" alt="Náhled ${this._escape(template.title || "vlastní šablony")}"></span>`;
     }
-    const elements = Array.isArray(template?.editor_elements) ? template.editor_elements : [];
+    const elements = this._variantElementsFor(template, Array.isArray(template?.editor_elements) ? template.editor_elements : [], template?.palette_variants);
     const baseMarkup = template?.base_template_id ? this._templateSvgThumbnail(template, width, height) : "";
     const canvasRotation = this._userTemplateCanvasRotationStyle(template, orientation);
     const markup = elements.map((source) => {
@@ -1539,30 +1541,11 @@ export const devicesMixin = {
 
   _renderDisplayTemplatesSection(device) {
     const size = this._devicePreviewSize(device);
-    // The tile carries the panel's own proportions, so the thumbnail is the shape
-    // of the thing being configured rather than the shape of a stylesheet box.
-    const previewAspect = this._displayTemplateOrientation === "landscape"
-      ? `${Math.max(size.width, size.height)}/${Math.min(size.width, size.height)}`
-      : `${Math.min(size.width, size.height)}/${Math.max(size.width, size.height)}`;
     const editing = this._editingDeviceAddress === device.address;
     const largeDisplay = Math.max(size.width, size.height) >= 400 && Math.min(size.width, size.height) >= 300;
     const assignedTemplates = this._assignedDisplayTemplates(device);
-    const sentTemplates = this._sentDisplayTemplates(device);
     const cards = this._displayTemplateCards();
-    const settingsTemplate = cards.find((item) => item.id === this._templateSettingsDialogTemplateId);
-    const query = String(this._displayTemplateSearchQuery || "").trim().toLocaleLowerCase("cs");
-    // Every template shows up together - the old "Předpřipravené" / "Vlastní
-    // nastavení" tabs hid half the catalog behind a click nobody knew to make.
-    // The per-card badge (see below) still tells you whether a template's data
-    // sources fill in on their own or need picking by hand; search is the only
-    // filter left.
-    const visibleCards = cards.filter((template) => {
-      if (template.id === "blank" || !query) return true;
-      const searchable = [template.title, ...template.variables.map(([, label]) => label)].join(" ").toLocaleLowerCase("cs");
-      return searchable.includes(query);
-    });
     const primaryTemplate = cards.find((item) => item.id === assignedTemplates[0]);
-    const secondaryTemplate = cards.find((item) => item.id === assignedTemplates[1]) || primaryTemplate;
     const assignedTemplateCards = assignedTemplates.map((id) => cards.find((item) => item.id === id)).filter(Boolean);
     const orientation = this._displayTemplateOrientation === "landscape" ? "landscape" : "portrait";
     const layout = largeDisplay
@@ -1570,272 +1553,56 @@ export const devicesMixin = {
       : "single";
     const previewZoom = Math.max(0.5, Math.min(16, Number(this._displayTemplatePreviewZoom || 1)));
     const imageNavigation = assignedTemplates.includes("custom_image");
-    return `<section class="display-templates-inline">
-      <div class="display-template-workspace">
-        <aside class="card display-template-drop-panel ${largeDisplay ? "is-large-display" : "is-small-display"}">
-          <!-- The whole card used to carry data-display-template-configure with
-               role="button", so a click on the display name, on its address or
-               on any empty space in it opened the template's data-source dialog.
-               The trigger is an explicit button below instead: the card holds a
-               rename field, a power switch and a disclosure, none of which
-               belong inside another button. -->
-          <div class="display-template-device-info">
-            <div class="display-template-device-info-top">
-              <span class="display-template-device-info-icon"><ha-icon icon="mdi:tablet-dashboard"></ha-icon></span>
-              <div class="display-template-device-info-identity">
-                <div class="display-template-device-info-name-row">
-                  ${editing
-                    ? `<input class="display-settings-name-input" data-device-name-input="${this._escape(device.address)}" value="${this._escape(this._deviceNameDraft)}" placeholder="Název displeje" aria-label="Název displeje"><button class="display-settings-name-button is-save" data-device-name-save="${this._escape(device.address)}" title="Uložit název" aria-label="Uložit název"><ha-icon icon="mdi:check"></ha-icon></button>`
-                    : `<strong class="display-template-device-info-name">${this._escape(this._deviceTitle(device))}</strong><button class="display-settings-name-button" data-device-rename="${this._escape(device.address)}" title="Přejmenovat displej" aria-label="Přejmenovat displej"><ha-icon icon="mdi:pencil-outline"></ha-icon></button>`}
-                </div>
-                <span class="display-template-device-info-address">${this._escape(device.address)}</span>
+    const detailState = this._studioDisplayState(device);
+    const detailTab = this._detailTabId(device);
+    return `<section class="display-templates-inline detail-v2${detailTab === "look" ? " is-gal-step" : ""}">
+      ${this._renderDetailHeader(device, detailState, editing)}
+      ${this._renderDetailTrouble(detailState)}
+      <div class="detail-grid">
+        <aside class="detail-side ${largeDisplay ? "is-large-display" : "is-small-display"}">
+          <div class="card display-template-drop-panel detail-preview-card is-${orientation} ${largeDisplay ? "is-large-display" : "is-small-display"}">
+            ${largeDisplay ? this._renderDisplayTemplateLayoutControls(layout, orientation) : ""}
+            <div class="display-template-dropzone ${assignedTemplates.length ? "has-template" : ""} ${imageNavigation ? "is-image-navigation" : ""}" data-display-template-dropzone tabindex="0" aria-label="Náhled displeje. Sem můžete přetáhnout šablonu.">
+              ${primaryTemplate
+                ? this._renderTemplatePhysicalDevicePreview(device, assignedTemplateCards, orientation, layout, true)
+                : this._renderDevicePreview(device, "template")}
+              ${largeDisplay ? this._renderDisplayTemplateDropZones(layout, orientation) : ""}
+            </div>
+            ${this._renderDetailMeta(device)}
+            ${this._renderGalPreviewNote(device)}
+            <div class="display-template-drop-controls">
+              <strong class="detail-preview-title">Náhled displeje</strong>
+              ${primaryTemplate ? `<span class="template-preview-mouse-hint"><ha-icon icon="mdi:mouse"></ha-icon>Kolečko: zoom až na pixely · levé tlačítko: posun · <b data-template-preview-zoom-value>${Math.round(previewZoom * 100)} %</b></span>` : `<span></span>`}
+              <div class="display-template-orientation" role="group" aria-label="Orientace displeje">
+                <button type="button" class="${orientation === "portrait" ? "is-active" : ""}" data-template-orientation="portrait" title="Na výšku"><ha-icon icon="mdi:phone-rotate-portrait"></ha-icon><span>Na výšku</span></button>
+                <button type="button" class="${orientation === "landscape" ? "is-active" : ""}" data-template-orientation="landscape" title="Na šířku"><ha-icon icon="mdi:phone-rotate-landscape"></ha-icon><span>Na šířku</span></button>
               </div>
-              ${primaryTemplate ? `<button type="button" class="display-template-configure-button"
-                data-display-template-configure="${this._escape(primaryTemplate.id)}"
-                title="Nastavit zdroje dat šablony ${this._escape(primaryTemplate.title)}">
-                <ha-icon icon="mdi:database-cog-outline"></ha-icon><span>Zdroje dat</span>
-              </button>` : ""}
-            </div>
-            ${this._renderDisplayTemplateRefreshSettings(device)}
-          </div>
-          ${largeDisplay ? this._renderDisplayTemplateLayoutControls(layout, orientation) : ""}
-          <div class="display-template-dropzone ${assignedTemplates.length ? "has-template" : ""} ${imageNavigation ? "is-image-navigation" : ""}" data-display-template-dropzone tabindex="0" aria-label="Přetáhněte sem šablonu">
-            ${primaryTemplate
-              ? this._renderTemplatePhysicalDevicePreview(device, assignedTemplateCards, orientation, layout, true)
-              : this._renderDevicePreview(device, "template")}
-            ${largeDisplay ? this._renderDisplayTemplateDropZones(layout, orientation) : ""}
-          </div>
-          <div class="display-template-drop-controls">
-            ${primaryTemplate ? `<span class="template-preview-mouse-hint"><ha-icon icon="mdi:mouse"></ha-icon>Kolečko: zoom až na pixely · levé tlačítko: posun · <b data-template-preview-zoom-value>${Math.round(previewZoom * 100)} %</b></span>` : `<span></span>`}
-            <div class="display-template-orientation" role="group" aria-label="Orientace displeje">
-              <button type="button" class="${orientation === "portrait" ? "is-active" : ""}" data-template-orientation="portrait" title="Na výšku"><ha-icon icon="mdi:phone-rotate-portrait"></ha-icon></button>
-              <button type="button" class="${orientation === "landscape" ? "is-active" : ""}" data-template-orientation="landscape" title="Na šířku"><ha-icon icon="mdi:phone-rotate-landscape"></ha-icon></button>
             </div>
           </div>
-          <button type="button" class="display-template-send-button ${!this._templateSending && this._templateSendResult?.ok ? "is-success" : !this._templateSending && this._templateSendResult ? "is-error" : ""}" data-template-send ${assignedTemplates.length && !this._templateSending ? "" : "disabled"} title="${this._templateSendResult ? this._escape(this._templateSendResult.message) : "Odeslat aktuální obsah do fronty zápisu"}">
-            <ha-icon icon="mdi:${this._templateSending ? "loading" : this._templateSendResult?.ok ? "check-circle" : this._templateSendResult ? "alert-circle" : "send"}" ${this._templateSending ? 'class="spin"' : ""}></ha-icon>
-            <span><strong>${this._templateSending ? "Odesílám náhled…" : this._templateSendResult?.ok ? "Odesláno do fronty" : this._templateSendResult ? "Odeslání se nezdařilo" : "Odeslat do fronty"}</strong><small>${this._templateSendResult?.ok ? "Hotovo · přenos byl přijat" : this._templateSendResult ? "Podrobnosti zobrazíte podržením kurzoru" : assignedTemplates.length ? "Zapíše aktuální obsah displeje" : "Nejprve přetáhněte šablonu"}</small></span>
-          </button>
+          <div class="card detail-send-card">
+            <div class="detail-sendbar${detailTab === "look" ? " is-gal" : ""}">
+            ${detailTab === "look" ? this._renderGalNext(this._galCtx(device)) : ""}
+            <button type="button" class="display-template-send-button" ${this._isDisplayLocked?.(device) ? "data-dl-locked" : ""} data-template-send ${assignedTemplates.length && !this._templateSending ? "" : "disabled"} title="${assignedTemplates.length ? "Poslat obsah na displej" : "Nejdřív vyberte, co se má zobrazit"}">
+              <ha-icon icon="mdi:${this._templateSending ? "loading" : this._isDisplayLocked?.(device) ? "lock-outline" : "send"}" ${this._templateSending ? 'class="spin"' : ""}></ha-icon>
+              <span><strong>${this._templateSending ? "Odesílám…" : "Poslat na displej"}</strong></span>
+            </button>
+            </div>
+            <p class="detail-send-hint">${assignedTemplates.length ? "Překreslení e-inku trvá asi 20 sekund, displej při něm krátce bliká." : "Nejdřív vyberte, co se má zobrazit."}</p>
+            ${this._renderDetailLockSwitch?.(device) || ""}
+            ${this._renderDetailRefreshCard(device)}
+          </div>
         </aside>
-        <section class="display-template-library">
-          <div class="card devices-toolbar-card display-template-toolbar">
-            <div class="devices-toolbar">
-              <div class="device-search">
-                <ha-icon icon="mdi:magnify"></ha-icon>
-                <input type="search" id="displayTemplateSearch" data-display-template-search value="${this._escape(this._displayTemplateSearchQuery || "")}" placeholder="Hledat šablonu nebo údaj…" aria-label="Hledat šablony">
-              </div>
-              <button type="button" class="display-template-import-btn" data-display-template-import-trigger title="Vložit šablonu ze souboru (.json)">
-                <ha-icon icon="mdi:file-import-outline"></ha-icon> Importovat šablonu
-              </button>
-              <input type="file" id="displayTemplateFileInput" accept=".json,.dratek-template.json" style="display:none">
-              <span class="pill muted display-template-result-count">${visibleCards.length} šablon</span>
-            </div>
-          </div>
-          ${visibleCards.length ? `<div class="display-template-grid">${visibleCards.map((template) => {
-            const used = assignedTemplates.includes(template.id);
-            const onDisplay = sentTemplates.includes(template.id);
-            const userCreated = !!template.user_created;
-            const customImageCard = template.id === "custom_image";
-            const configStatus = this._templateBindingStatus(template);
-            const customImageActiveAsset = customImageCard ? this._activeCustomImageAsset() : null;
-            const customImageActiveSrc = customImageCard ? (customImageActiveAsset ? this._paletteImageSrc(customImageActiveAsset, device) : this._customImageDataUrl) : "";
-            const customImageLibrary = customImageCard ? (this._templateImageLibrary || []) : [];
-            if (template.id === "blank") {
-              return `<article class="display-template-card display-template-drag-card display-template-blank-card ${onDisplay ? "is-on-display" : ""}" data-display-template-open="blank" aria-label="Vytvořit vlastní šablonu od nuly. Kliknutím otevřete designer.">
-                <header class="display-template-tile-header">
-                  <span class="display-template-kind-icon is-blank-icon"><ha-icon icon="mdi:plus-circle-outline"></ha-icon></span>
-                  <span class="display-template-tile-identity"><strong>Vytvořit vlastní šablonu</strong><small>Návrh od nuly v eInk Studiu</small></span>
-                  <span class="display-template-variable-count blank-badge">+ Nová</span>
-                </header>
-                <div class="display-template-tile-preview is-${orientation} is-blank-preview" data-display-template-open="blank" role="button" tabindex="0" aria-label="Otevřít prázdný designer">
-                  <span class="display-template-preview" style="aspect-ratio:${previewAspect};min-height:0">${this._renderDisplayTemplateCatalogPreviewSlot(template, orientation, size)}</span>
-                </div>
-                <div class="display-template-tile-actions">
-                  <button type="button" class="display-template-card-action is-blank-action-btn" data-display-template-open="blank"><ha-icon icon="mdi:palette-outline"></ha-icon> Otevřít prázdný Designer</button>
-                </div>
-              </article>`;
-            }
-            // A broadcast template gets its own card: none of the ordinary
-            // furniture applies to it. It is not dragged onto a slot, it has no
-            // variables to bind and no designer to open - the tile is a button
-            // that resets every display, so it says so instead of showing a
-            // "Nenastaveno" badge it can never leave.
-            if (template.broadcast) {
-              return `<article class="display-template-card display-template-broadcast-card" aria-label="${this._escape(template.title)}. Odešle se na všechny displeje.">
-                <header class="display-template-tile-header">
-                  <span class="display-template-kind-icon is-broadcast-icon"><ha-icon icon="mdi:broadcast"></ha-icon></span>
-                  <span class="display-template-tile-identity"><strong>${this._escape(template.title)}</strong><small>Firemní šablona</small></span>
-                </header>
-                <div class="display-template-tile-preview is-${orientation}" data-display-template-select="${template.id}" role="button" tabindex="0" aria-label="Odeslat ${this._escape(template.title)} na všechny displeje">
-                  <span class="display-template-preview" style="aspect-ratio:${previewAspect};min-height:0">${this._renderDisplayTemplateCatalogPreviewSlot({ ...template, id: "dratek_logo", user_created: false }, orientation, size)}</span>
-                </div>
-                <div class="display-template-tile-meta">
-                  <span class="display-template-broadcast-warning"><ha-icon icon="mdi:alert-outline"></ha-icon>Zruší automatizace i frontu na všech displejích.</span>
-                </div>
-                <div class="display-template-tile-actions">
-                  <button type="button" class="display-template-card-action is-broadcast-action" data-display-template-select="${template.id}" ${this._brandLogoBroadcasting ? "disabled" : ""}><ha-icon icon="mdi:${this._brandLogoBroadcasting ? "loading" : "broadcast"}"></ha-icon>${this._brandLogoBroadcasting ? "Odesílám…" : "Odeslat na všechny displeje"}</button>
-                </div>
-              </article>`;
-            }
-            return `<article class="display-template-card display-template-drag-card is-config-${configStatus.state} ${userCreated ? "is-user-created" : ""} ${used ? "is-used" : ""} ${onDisplay ? "is-on-display" : ""} ${this._templateEditMenuId === template.id ? "has-edit-overlay" : ""}" draggable="true" data-display-template-drag="${template.id}" aria-label="${this._escape(template.title)}. Přetáhněte na displej.">
-              <header class="display-template-tile-header">
-                <span class="display-template-kind-icon"><ha-icon icon="mdi:${userCreated ? "palette-outline" : template.kind === "prepared" ? "auto-fix" : "tune-variant"}"></ha-icon></span>
-                <span class="display-template-tile-identity"><strong>${this._escape(template.title)}</strong><small>${userCreated ? "Vytvořeno uživatelem" : template.kind === "prepared" ? "Automatické nastavení" : "Vlastní zdroje dat"}</small></span>
-                ${userCreated ? `<button type="button" class="display-template-delete-btn" data-delete-user-template="${this._escape(template.id)}" title="Smazat uživatelskou šablonu ${this._escape(template.title)}" aria-label="Smazat uživatelskou šablonu ${this._escape(template.title)}"><ha-icon icon="mdi:trash-can-outline"></ha-icon></button>` : customImageCard ? `<button type="button" class="display-template-settings-shortcut" data-display-template-configure="custom_image" title="Otevřít obrázkové studio" aria-label="Změnit nebo přidat obrázek"><ha-icon icon="mdi:image-edit-outline"></ha-icon><span>Změnit / přidat</span></button>` : ""}
-              </header>
-              <div class="display-template-tile-preview is-${orientation}" data-display-template-select="${template.id}" role="button" tabindex="0" aria-label="Vybrat šablonu ${this._escape(template.title)} pro displej">
-                <span class="display-template-preview ${userCreated ? "has-user-template" : ""}" style="aspect-ratio:${previewAspect};min-height:0">${this._renderDisplayTemplateCatalogPreviewSlot(template, orientation, size)}</span>
-                ${used ? this._renderTemplateConfigurationWarning(template, configStatus) : ""}
-                ${customImageCard ? "" : `<button type="button" class="display-template-gear" data-display-template-configure="${this._escape(template.id)}" title="Nastavit zdroje dat šablony ${this._escape(template.title)}" aria-label="Nastavit zdroje dat šablony ${this._escape(template.title)}"><ha-icon icon="mdi:cog"></ha-icon></button>`}
-              </div>
-              <div class="display-template-tile-meta">
-                ${userCreated ? `<span class="user-template-created-note"><ha-icon icon="mdi:palette-outline"></ha-icon>Vytvořeno v eInk Studiu</span>` : customImageCard ? `<div class="display-template-meta-row"><button type="button" class="display-template-config-status is-complete" data-display-template-configure="custom_image"><ha-icon icon="mdi:image-multiple-outline"></ha-icon>${(this._templateImageLibrary || []).length} obrázků v galerii</button><span class="display-template-variables-row"><span class="display-template-variable-icon" title="Obrázková galerie"><ha-icon icon="mdi:image-multiple-outline"></ha-icon></span></span></div>` : `<div class="display-template-meta-row">
-                  <button type="button" class="display-template-config-status is-${configStatus.state}" data-display-template-configure="${this._escape(template.id)}" title="${configStatus.state === "complete" ? "Všechny zdroje dat jsou napojené na entity Home Assistantu. Kliknutím upravíte." : configStatus.state === "partial" ? `Napojeno ${configStatus.done} z ${configStatus.total} zdrojů dat. Kliknutím dokončíte.` : "Zdroje dat ještě nejsou napojené. Kliknutím je nastavíte."}"><ha-icon icon="mdi:${configStatus.state === "complete" ? "check-circle" : configStatus.state === "partial" ? "alert-circle" : "circle-off-outline"}"></ha-icon>${configStatus.state === "complete" ? "Nastaveno" : configStatus.state === "partial" ? `${configStatus.done}/${configStatus.total}` : "Nenastaveno"}</button>
-                  <span class="display-template-variables-row" aria-label="Použité údaje">${(template.variables.length > 5 ? template.variables.slice(0, 4) : template.variables).map(([iconName, label]) => `<span class="display-template-variable-icon" title="${this._escape(label)}"><ha-icon icon="mdi:${iconName}"></ha-icon></span>`).join("")}${template.variables.length > 5 ? `<span class="display-template-variable-overflow" tabindex="0" aria-label="Další údaje: ${this._escape(template.variables.map(([, label]) => label).join(", "))}">
-                    <span class="display-template-variable-overflow-badge">+${template.variables.length}</span>
-                    <span class="display-template-variable-overflow-menu" role="tooltip">
-                      <strong>Použité údaje</strong>
-                      <ul>${template.variables.map(([iconName, label]) => `<li><ha-icon icon="mdi:${iconName}"></ha-icon>${this._escape(label)}</li>`).join("")}</ul>
-                    </span>
-                  </span>` : ""}</span>
-                </div>`}
-              </div>
-              <div class="display-template-tile-actions">
-                <button type="button" class="display-template-card-action" data-display-template-edit-menu="${template.id}" aria-expanded="${this._templateEditMenuId === template.id}"><ha-icon icon="mdi:${customImageCard ? "image-edit-outline" : onDisplay ? "check-circle" : "tune-variant"}"></ha-icon>${customImageCard ? "Spravovat obrázky" : "Upravit šablonu"}<ha-icon icon="mdi:chevron-down"></ha-icon></button>
-              </div>
-              ${this._templateEditMenuId === template.id ? `<div class="display-template-card-edit-view" role="menu" aria-label="Možnosti úpravy šablony ${this._escape(template.title)}">
-                <header class="card-edit-header">
-                  <span class="card-edit-kind-icon"><ha-icon icon="mdi:${customImageCard ? "image-multiple-outline" : "tune-variant"}"></ha-icon></span>
-                  <div class="card-edit-identity">
-                    <strong>${customImageCard ? "Obrázkové studio" : "Upravit šablonu"}</strong>
-                    <small><span>${this._escape(template.title)}</span>${customImageCard ? "" : `<span class="card-edit-instruction">Vyberte oblast</span>`}</small>
-                  </div>
-                  <button type="button" class="card-edit-close-btn" data-display-template-edit-menu="${template.id}" title="Zavřít nastavení">
-                    <ha-icon icon="mdi:close"></ha-icon>
-                  </button>
-                </header>
-
-                <div class="card-edit-options">
-                  ${customImageCard ? `<button type="button" class="card-edit-option-btn" data-display-template-edit-choice="download" data-display-template-id="custom_image" ${customImageActiveAsset || this._customImageDataUrl ? "" : "disabled"}>
-                    <span class="option-icon ${customImageActiveSrc ? "is-live-preview" : ""}">${customImageActiveSrc ? `<img src="${this._escape(customImageActiveSrc)}" alt="">` : `<ha-icon icon="mdi:download-outline"></ha-icon>`}</span>
-                    <div class="option-text">
-                      <strong>Stáhnout obrázek</strong>
-                      <small>Uložit právě vybranou eInk variantu</small>
-                    </div>
-                    <ha-icon icon="mdi:download" class="option-arrow"></ha-icon>
-                  </button>
-
-                  <button type="button" class="card-edit-option-btn is-primary-action" data-display-template-edit-choice="images" data-display-template-id="custom_image">
-                    <span class="option-icon ${customImageLibrary.length ? "is-live-preview is-gallery-preview" : customImageActiveSrc ? "is-live-preview" : ""}">${customImageLibrary.length ? `<img src="${this._escape(this._paletteImageSrc(customImageLibrary[0], device))}" alt=""><b>${customImageLibrary.length}</b>` : customImageActiveSrc ? `<img src="${this._escape(customImageActiveSrc)}" alt="">` : `<ha-icon icon="mdi:image-edit-outline"></ha-icon>`}</span>
-                    <div class="option-text">
-                      <strong>Upravit obrázky</strong>
-                      <small>Náhled, výměna obrázku, galerie a automatické střídání</small>
-                    </div>
-                    <ha-icon icon="mdi:chevron-right" class="option-arrow"></ha-icon>
-                  </button>` : `<section class="card-edit-section is-main-section" aria-label="Co chcete změnit">
-                    <div class="card-edit-section-label"><ha-icon icon="mdi:pencil-outline"></ha-icon><span>Co chcete změnit?</span></div>
-                    <button type="button" class="card-edit-option-btn is-primary-action is-data-action" data-display-template-edit-choice="variables" data-display-template-id="${this._escape(template.id)}">
-                      <span class="option-icon"><ha-icon icon="mdi:database-edit-outline"></ha-icon></span>
-                      <div class="option-text">
-                        <span class="option-eyebrow">Home Assistant</span>
-                        <strong>Zdroje dat</strong>
-                        <small>Entity a živé hodnoty</small>
-                        ${template.variables.length ? `<span class="option-preview-chips">${template.variables.slice(0, 5).map(([iconName, label]) => `<ha-icon icon="mdi:${iconName}" title="${this._escape(label)}"></ha-icon>`).join("")}${template.variables.length > 5 ? `<em>+${template.variables.length - 5}</em>` : ""}</span>` : ""}
-                      </div>
-                      <ha-icon icon="mdi:chevron-right" class="option-arrow"></ha-icon>
-                    </button>
-
-                    <button type="button" class="card-edit-option-btn is-primary-action is-design-action" data-display-template-edit-choice="designer" data-display-template-id="${this._escape(template.id)}">
-                      <span class="option-icon is-live-preview">${this._renderDisplayTemplateCatalogPreviewSlot(template, orientation, size)}</span>
-                      <div class="option-text">
-                        <span class="option-eyebrow">eInk Studio</span>
-                        <strong>Vzhled a rozložení</strong>
-                        <small>Prvky, texty a grafika</small>
-                      </div>
-                      <ha-icon icon="mdi:chevron-right" class="option-arrow"></ha-icon>
-                    </button>
-                  </section>
-
-                  <section class="card-edit-section is-file-section" aria-label="Soubor šablony">
-                    <div class="card-edit-section-label"><ha-icon icon="mdi:file-outline"></ha-icon><span>Soubor šablony</span></div>
-                    <button type="button" class="card-edit-option-btn is-secondary-action" data-display-template-export="${this._escape(template.id)}">
-                      <span class="option-icon"><ha-icon icon="mdi:file-download-outline"></ha-icon></span>
-                      <div class="option-text">
-                        <strong>Exportovat šablonu</strong>
-                        <small>Stáhnout soubor</small>
-                        <code class="option-filename">${this._escape(template.id)}.json</code>
-                      </div>
-                      <ha-icon icon="mdi:download" class="option-arrow"></ha-icon>
-                    </button>
-                  </section>`}
-
-                  ${userCreated ? `<button type="button" class="card-edit-option-btn is-delete" data-delete-user-template="${this._escape(template.id)}">
-                    <span class="option-icon is-delete-icon"><ha-icon icon="mdi:trash-can-outline"></ha-icon></span>
-                    <div class="option-text">
-                      <strong>Smazat šablonu</strong>
-                      <small>Trvale odstranit z knihovny</small>
-                    </div>
-                    <ha-icon icon="mdi:trash-can-outline" class="option-arrow"></ha-icon>
-                  </button>` : ""}
-                </div>
-
-                <div class="card-edit-footer">
-                  <button type="button" class="card-edit-back-btn" data-display-template-edit-menu="${template.id}">
-                    <ha-icon icon="mdi:arrow-left"></ha-icon> Zpět na náhled šablony
-                  </button>
-                </div>
-              </div>` : ""}
-            </article>`;
-          }).join("")}</div>` : `<div class="display-template-empty"><ha-icon icon="mdi:magnify-close"></ha-icon><strong>Žádná šablona neodpovídá filtru</strong><span>Zkuste jiný název nebo druh šablony.</span></div>`}
-        </section>
+        <div class="detail-main display-template-library">
+          ${this._renderDetailTabs(device, primaryTemplate)}
+          ${detailTab === "values" ? this._renderDetailValuesPanel(device, primaryTemplate) : ""}
+          ${detailTab === "refresh" ? this._renderDetailRefreshPanel(device) : ""}
+          ${detailTab !== "look" ? "" : `<section class="card step-card" id="detailPanel-look" role="tabpanel" aria-labelledby="detailTab-look" data-step="choose">
+            ${this._renderGallery(this._galCtx(device))}
+          </section>`}
+        </div>
       </div>
-    </section>${settingsTemplate && this._templateSettingsDialogMode === "variables" ? this._renderTemplateSettingsDialog(settingsTemplate, largeDisplay ? "large" : "small", largeDisplay) : ""}${this._renderDisplayTemplateSetupDialog()}`;
-  },
-
-  // Sits inside .display-template-device-info, right below the name row, in
-  // the space the battery/signal/resolution tiles used to occupy - it has no
-  // border or background of its own, just a hairline rule above it, so it
-  // reads as part of that one card instead of a second stacked block.
-  //
-  // The interval/trigger-mode controls used to live in the template designer
-  // itself, but a template can be open for several displays with different
-  // cadences, so that control moved to live exclusively on each automation's
-  // own card (see RefreshControlPlacementTests). That reasoning does not
-  // apply here: this section is scoped to one specific device, exactly like
-  // an automation card is, so reusing _automationIntervalSelect/
-  // _automationTriggerSelect - the very same markup, same data attributes,
-  // same _bindAutomationEvents() handlers - is a second place to reach the
-  // same per-device setting, not a second source of truth for it.
-  _renderDisplayTemplateRefreshSettings(device) {
-    const address = String(device?.address || "").toUpperCase();
-    const automation = (this._automations || []).find((item) => String(item.address || "").toUpperCase() === address);
-    if (!automation) {
-      return `<div class="display-template-refresh-row is-empty">
-        <ha-icon icon="mdi:autorenew"></ha-icon>
-        <span><strong>Automatický zápis</strong><small>Objeví se po prvním odeslání s napojenými hodnotami</small></span>
-      </div>`;
-    }
-    const enabled = automation.enabled !== false;
-    const busy = this._automationBusyAddress === automation.address;
-    // Collapsed by default: interval and trigger are set once and then only
-    // read, so they were taking permanent height above the preview for a
-    // setting nobody was changing. The open flag lives on the panel rather
-    // than in a <details> element because every poll re-renders the shadow
-    // root, which would snap a native disclosure shut mid-edit.
-    const settingsOpen = this._displayRefreshSettingsOpen === true;
-    return `<div class="display-template-refresh-row ${settingsOpen ? "is-expanded" : ""}">
-      <ha-icon icon="mdi:autorenew"></ha-icon>
-      <span><strong>Automatický zápis</strong><small>${enabled ? "Aktivní" : "Pozastaveno"}</small></span>
-      <button type="button" class="automation-power ${enabled ? "is-on" : "is-off"}" data-automation-enabled="${this._escape(automation.address)}" data-automation-next-enabled="${enabled ? "0" : "1"}" aria-pressed="${enabled ? "true" : "false"}" title="${enabled ? "Pozastavit automatické aktualizace" : "Zapnout automatické aktualizace"}" ${busy ? "disabled" : ""}><ha-icon icon="mdi:${enabled ? "toggle-switch" : "toggle-switch-off-outline"}"></ha-icon><span>${enabled ? "ON" : "OFF"}</span></button>
-      <button type="button" class="display-template-refresh-toggle" data-display-refresh-settings
-        aria-expanded="${settingsOpen ? "true" : "false"}" title="Nastavení obnovy">
-        <ha-icon icon="mdi:chevron-${settingsOpen ? "up" : "down"}"></ha-icon>
-      </button>
-      ${settingsOpen ? `<div class="display-template-refresh-fields">
-        ${this._automationIntervalSelect(automation)}
-        ${this._automationTriggerSelect(automation)}
-      </div>` : ""}
-    </div>`;
+      ${this._renderDetailAdvanced(device, primaryTemplate)}
+    </section>${this._renderSendDialog()}`;
   },
 
   // _displayTemplateAssignments is filled by _applyDisplayTemplateConfig, which
@@ -1870,6 +1637,63 @@ export const devicesMixin = {
     const sent = this._deviceDrafts?.[address]?.sent_template_ids;
     if (Array.isArray(sent)) return sent.filter(Boolean).slice(0, 6);
     return [];
+  },
+
+  // What is really on the display, as opposed to the working draft. The draft
+  // (template_config) is autosaved on every change, so it also carries
+  // half-finished choices that were never sent. The send flow therefore keeps a
+  // copy of the template_config it rendered and wrote (sent_template_config);
+  // opening or leaving a display's detail puts the editor back to that copy.
+  //   snapshot present  -> that is what the display shows
+  //   snapshot null     -> something else was sent (the brand logo): empty state
+  //   no snapshot, no preview image -> never sent anything: empty state
+  //   no snapshot, but a preview exists -> sent before snapshots existed; the
+  //     real config is unknown, so the stored draft is kept as it was.
+  // Only the template config is touched; objects/variables of the classic
+  // designer are left alone. Returns true when the editor state was reset.
+  //
+  // options.opening: the call comes from OPENING the detail (the editor was just
+  // filled from the stored draft). A display that was sent before snapshots
+  // existed has no snapshot; the stored draft is then the best knowledge of
+  // what is on it, so it is adopted as the snapshot right now (and saved).
+  // Every later unsent change of that display is then dropped on the next
+  // visit like for any other display. Never done when leaving, because by then
+  // the editor holds the user's unsent edits.
+  _discardUnsentTemplateConcept(address = this._selectedDeviceAddress, options = {}) {
+    const upper = String(address || "").toUpperCase();
+    if (!upper || upper !== String(this._selectedDeviceAddress || "").toUpperCase()) return false;
+    if (upper !== this._loadedDraftAddress) return false;
+    const draft = this._deviceDrafts?.[upper] || null;
+    const hasSnapshot = !!draft && Object.prototype.hasOwnProperty.call(draft, "sent_template_config");
+    let config = null;
+    if (hasSnapshot) {
+      const snap = draft.sent_template_config;
+      config = snap && typeof snap === "object" && !Array.isArray(snap) ? structuredClone(snap) : null;
+    } else if (draft?.preview_image) {
+      if (options.opening && draft.template_config && typeof draft.template_config === "object") {
+        draft.sent_template_config = structuredClone(draft.template_config);
+        this._draftDirty = true;
+      }
+      return false;
+    }
+    this._restoringDraft = true;
+    try {
+      this._restoreDisplayTemplateConfig(config);
+    } finally {
+      this._restoringDraft = false;
+    }
+    // Persisting the reset is the caller's business (and only worth a request
+    // when it really changed something): it used to be an unconditional,
+    // serialized save of the whole draft - two copies of every image in it -
+    // on every open and every close of a display.
+    try {
+      if (this._compactStateKey(this._displayTemplateDraftPayload()) !== this._compactStateKey(draft?.template_config ?? null)) {
+        this._draftDirty = true;
+      }
+    } catch (_error) {
+      this._draftDirty = true;
+    }
+    return true;
   },
 
   _displayTemplateLayoutDefinitions() {
@@ -2063,9 +1887,11 @@ export const devicesMixin = {
     const id = String(templateId || "");
     if (!id) return;
     this._templateEditorStates ||= {};
+    const data = this._variantState();
     this._templateEditorStates[id] = {
-      editor_elements: structuredClone(this._templateEditorElements || []),
-      element_adjustments: structuredClone(this._templateElementAdjustments || {}),
+      editor_elements: structuredClone(data.elements),
+      element_adjustments: structuredClone(data.adjustments),
+      palette_variants: structuredClone(data.variants),
       designer_viewport: this._templateDesignerViewport || "wide",
     };
     this._pruneForeignTemplateElements();
@@ -2087,6 +1913,9 @@ export const devicesMixin = {
     };
     for (const template of this._userDisplayTemplates || []) add(template?.id, template?.editor_elements);
     for (const [templateId, state] of Object.entries(this._templateEditorStates || {})) add(templateId, state?.editor_elements);
+    for (const [templateId, variants] of [...(this._userDisplayTemplates || []).map((t) => [t?.id, t?.palette_variants]), ...Object.entries(this._templateEditorStates || {}).map(([k, v]) => [k, v?.palette_variants])]) {
+      for (const variant of Object.values(variants || {})) add(templateId, variant?.added);
+    }
     return owners;
   },
 
@@ -2127,9 +1956,71 @@ export const devicesMixin = {
     }
   },
 
+  _templateDesignerViewportSize(viewport) {
+    return {
+      narrow: { width: 128, height: 296 },
+      wide: { width: 296, height: 128 },
+      large: { width: 800, height: 480 },
+      "large-portrait": { width: 480, height: 800 },
+    }[viewport] || null;
+  },
+
+  // Elements are stored as percentages of the canvas, so changing the canvas
+  // from wide to narrow (or the other way) used to keep the percentages and
+  // stretch every box with them: a 47x41 px QR code became a 20x95 px box
+  // while its content was still drawn square, and the selection handles no
+  // longer matched what they were selecting. The panel is the same one in both
+  // orientations, so an element keeps its size in pixels and its centre keeps
+  // its relative place; only an element that no longer fits the new canvas is
+  // scaled down, with its aspect ratio intact. Moving between a small and a
+  // large panel scales by the change in pixel density instead.
+  _reflowTemplateEditorElements(fromViewport, toViewport) {
+    if (this._variantView || Object.keys(this._templateVariants || {}).length) { this._variantReflow(fromViewport, toViewport); return; }
+    this._reflowElementsPlain(fromViewport, toViewport);
+  },
+
+  _reflowElementsPlain(fromViewport, toViewport) {
+    const from = this._templateDesignerViewportSize(fromViewport);
+    const to = this._templateDesignerViewportSize(toViewport);
+    if (!from || !to || (from.width === to.width && from.height === to.height)) return;
+    const density = Math.sqrt((to.width * to.height) / (from.width * from.height));
+    const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+    const round = (value) => Math.round(value * 100) / 100;
+    this._templateEditorElements = (this._templateEditorElements || []).map((element) => {
+      let widthPx = (Number(element.w) / 100) * from.width * density;
+      let heightPx = (Number(element.h) / 100) * from.height * density;
+      if (!(widthPx > 0) || !(heightPx > 0)) return element;
+      const fit = Math.min(1, to.width / widthPx, to.height / heightPx);
+      widthPx *= fit;
+      heightPx *= fit;
+      const centreX = ((Number(element.x) + Number(element.w) / 2) / 100) * to.width;
+      const centreY = ((Number(element.y) + Number(element.h) / 2) / 100) * to.height;
+      const w = clamp((widthPx / to.width) * 100, 2, 100);
+      const h = clamp((heightPx / to.height) * 100, 2, 100);
+      const next = {
+        ...element,
+        w: round(w),
+        h: round(h),
+        x: round(clamp((centreX / to.width) * 100 - w / 2, 0, 100 - w)),
+        y: round(clamp((centreY / to.height) * 100 - h / 2, 0, 100 - h)),
+      };
+      const scale = density * fit;
+      if (Math.abs(scale - 1) > 0.001) {
+        for (const key of ["fontSize", "minFontSize", "strokeWidth", "radius", "textOutlineWidth", "textBorderWidth"]) {
+          const value = Number(element[key]);
+          if (Number.isFinite(value) && value > 0) next[key] = round(Math.max(key === "fontSize" ? 6 : 0.5, value * scale));
+        }
+      }
+      return next;
+    });
+  },
+
   _restoreTemplateEditorState(templateId, template = null) {
     this._pruneForeignTemplateElements();
     const id = String(templateId || "");
+    // znovunačtení téže šablony v otevřeném editoru zůstane ve zvolené barevné variantě
+    const keepVariant = this._e3Open && this._variantOwner === id ? this._variantView : null;
+    this._variantOwner = id;
     const saved = this._templateEditorStates?.[id];
     const sourceElements = saved?.editor_elements
       ?? (template?.user_created ? template.editor_elements : []);
@@ -2143,15 +2034,18 @@ export const devicesMixin = {
       ? structuredClone(sourceElements).map((item) => this._normalizeTemplateEditorElement(item))
       : [];
     this._templateElementAdjustments = structuredClone(sourceAdjustments || {});
+    this._variantReset(saved?.palette_variants ?? template?.palette_variants);
     this._selectedTemplateEditorElementId = "";
     this._selectedTemplatePart = "";
     this._templateOverlayDrag = null;
+    if (keepVariant) this._variantEnter(keepVariant);
     this._refreshTemplateEntityElements?.();
   },
 
   _displayTemplateDraftPayload(device = this._selectedDevice()) {
     const address = String(device?.address || this._selectedDeviceAddress || "").toUpperCase();
     this._rememberActiveTemplateEditorState();
+    const data = this._variantState();
     return {
       assignments: address ? [...(this._displayTemplateAssignments?.[address] || [])] : [],
       selected_primary: this._selectedDisplayTemplateId || "",
@@ -2163,8 +2057,9 @@ export const devicesMixin = {
       // the red AKCE cenovka fell back to plain black and white on every
       // reload. They travel with the draft like the bindings they belong to.
       options: structuredClone(this._displayTemplateOptions || {}),
-      editor_elements: structuredClone(this._templateEditorElements || []),
-      element_adjustments: structuredClone(this._templateElementAdjustments || {}),
+      editor_elements: structuredClone(data.elements),
+      element_adjustments: structuredClone(data.adjustments),
+      ...(Object.keys(data.variants || {}).length ? { palette_variants: structuredClone(data.variants) } : {}),
       template_states: structuredClone(this._templateEditorStates || {}),
       formats: structuredClone(this._displayTemplateFormats || {}),
       sizes: structuredClone(this._displayTemplateSizes || {}),
@@ -2172,8 +2067,9 @@ export const devicesMixin = {
       image_library: structuredClone(this._templateImageLibrary || []),
       designer_viewport: this._templateDesignerViewport || "wide",
       meteoradar_country: this._activeMeteoradarCountry(),
-      meteoradar_show_precipitation: this._displayTemplateConfig?.meteoradar_show_precipitation !== false,
-      meteoradar_show_wind: this._displayTemplateConfig?.meteoradar_show_wind === true,
+      meteoradar_show_flow: this._displayTemplateConfig?.meteoradar_show_flow !== false,
+      meteoradar_flow_density: this._meteoradarFlowDensity(),
+      meteoradar_range_km: [50, 100, 200].includes(Number(this._displayTemplateConfig?.meteoradar_range_km)) ? Number(this._displayTemplateConfig.meteoradar_range_km) : 100,
       transit_stop_id: this._displayTemplateConfig?.transit_stop_id || "",
       transit_stop_name: this._displayTemplateConfig?.transit_stop_name || "",
       // The optional second stop. A village where the train halt and the bus
@@ -2207,14 +2103,18 @@ export const devicesMixin = {
   },
 
   _restoreDisplayTemplateConfig(config) {
+    try { migrateTemplateConfigToCatalog(config); } catch (error) { console.warn("DRATEK eInk: migrace šablon selhala", error); }
     this._templateUndoStack = [];
     this._templateRedoStack = [];
     this._templatePropertyHistoryKey = "";
     this._meteoradarCountry = config?.meteoradar_country || "cz";
     this._displayTemplateConfig = {
       meteoradar_country: this._meteoradarCountry,
-      meteoradar_show_precipitation: config?.meteoradar_show_precipitation !== false,
-      meteoradar_show_wind: config?.meteoradar_show_wind === true,
+      // The old "Srážky" / "Vítr" layers of Meteoradar v2 are gone: rain is always drawn, the wind tag became
+      // the field of flow arrows (one switch, on by default - also for projects saved before it existed).
+      meteoradar_show_flow: config?.meteoradar_show_flow !== false,
+      meteoradar_flow_density: this._meteoradarFlowDensity(config),
+      meteoradar_range_km: [50, 100, 200].includes(Number(config?.meteoradar_range_km)) ? Number(config.meteoradar_range_km) : 100,
       transit_stop_id: String(config?.transit_stop_id || ""),
       transit_stop_name: String(config?.transit_stop_name || ""),
       transit_stop_id_2: String(config?.transit_stop_id_2 || ""),
@@ -2268,6 +2168,7 @@ export const devicesMixin = {
       this._selectedTemplateEditorElementId = "";
       this._templateOverlayDrag = null;
       this._templateElementAdjustments = {};
+      this._variantReset({});
       this._templateImageLibrary = [];
       this._templateDesignerViewport = "wide";
       this._customImageDataUrl = "";
@@ -2303,6 +2204,7 @@ export const devicesMixin = {
         this._templateEditorStates[templateId] = {
           editor_elements: Array.isArray(state.editor_elements) ? structuredClone(state.editor_elements) : [],
           element_adjustments: structuredClone(state.element_adjustments || {}),
+          ...(state.palette_variants ? { palette_variants: structuredClone(state.palette_variants) } : {}),
           designer_viewport: ["narrow", "wide", "large", "large-portrait"].includes(state.designer_viewport)
             ? state.designer_viewport
             : this._templateDesignerViewport,
@@ -2317,6 +2219,7 @@ export const devicesMixin = {
       this._templateEditorStates[restoredTemplateId] = {
         editor_elements: Array.isArray(config.editor_elements) ? structuredClone(config.editor_elements) : [],
         element_adjustments: structuredClone(config.element_adjustments || {}),
+        ...(config.palette_variants ? { palette_variants: structuredClone(config.palette_variants) } : {}),
         designer_viewport: this._templateDesignerViewport,
       };
     }
@@ -2361,10 +2264,13 @@ export const devicesMixin = {
   },
 
   _storeCurrentUserDisplayTemplate(device = this._device()) {
+    // ukládá se z podoby „základ + rozdíly“; po uložení se editor vrátí do zvolené varianty
+    const variantView = this._variantView;
+    if (variantView) this._variantSwitch(null);
     const selectedId = String(this._selectedDisplayTemplateId || "");
     const existing = (this._userDisplayTemplates || []).find((template) => template.id === selectedId);
     const sourceTemplate = this._displayTemplateCards().find((template) => template.id === selectedId);
-    if (!sourceTemplate) return null;
+    if (!sourceTemplate) { if (variantView) this._variantSwitch(variantView); return null; }
     const id = existing?.id || `user-template-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`}`;
     const title = existing?.title || (selectedId === "blank" ? this._nextUserDisplayTemplateTitle() : `${sourceTemplate.title} – upravená`);
     const now = new Date().toISOString();
@@ -2379,8 +2285,11 @@ export const devicesMixin = {
       key.replace(`:${selectedId}:`, `:${id}:`), structuredClone(adjustment),
     ]));
     this._templateElementAdjustments = remappedAdjustments;
+    this._templateVariants = this._variantRename(this._templateVariants, selectedId, id);
+    const { palette_variants: _oldVariants, ...kept } = existing || {};
     const stored = {
-      ...(existing || {}),
+      ...kept,
+      ...(Object.keys(this._templateVariants || {}).length ? { palette_variants: structuredClone(this._templateVariants) } : {}),
       id,
       title,
       user_created: true,
@@ -2394,7 +2303,7 @@ export const devicesMixin = {
       editor_elements: structuredClone(this._templateEditorElements || []),
       element_adjustments: structuredClone(remappedAdjustments),
       orientation: this._displayTemplateOrientation === "landscape" ? "landscape" : "portrait",
-      design_orientation: existing?.design_orientation || existing?.orientation || (this._displayTemplateOrientation === "landscape" ? "landscape" : "portrait"),
+      design_orientation: viewport === "narrow" || viewport === "large-portrait" ? "portrait" : "landscape",
       designer_viewport: viewport,
       design_width: viewportSize.width,
       design_height: viewportSize.height,
@@ -2436,6 +2345,8 @@ export const devicesMixin = {
     if (selectedId === "blank" && id !== selectedId) delete this._templateEditorStates.blank;
     this._projectName = title;
     this._selectedTemplateEditorElementId = "";
+    this._variantOwner = id;
+    if (variantView) this._variantSwitch(variantView);
     return stored;
   },
 
@@ -2468,11 +2379,29 @@ export const devicesMixin = {
     return (this._userDisplayTemplates || []).find((template) => template?.user_created && template.id === selectedId) || null;
   },
 
+  // The orientation a user template's elements are laid out in. That is the
+  // designer viewport they were placed in: the live one for the template that is
+  // open in the editor, the viewport stored with its state or its saved copy for
+  // any other. Reading the stored design_orientation instead - which was fixed
+  // when the template was first saved - made a template that was switched to
+  // portrait in the designer count as landscape-authored, so the preview turned
+  // its elements by a quarter on top of the canvas that already was portrait.
+  _userTemplateAuthoredOrientation(template) {
+    const id = String(template?.id || "");
+    const active = id && id === String(this._activeTemplateEditorStateId?.() || "");
+    const viewport = active
+      ? this._templateDesignerViewport
+      : (this._templateEditorStates?.[id]?.designer_viewport || template?.designer_viewport);
+    if (viewport === "narrow" || viewport === "large-portrait") return "portrait";
+    if (viewport === "wide" || viewport === "large") return "landscape";
+    return ["portrait", "landscape"].includes(template?.design_orientation)
+      ? template.design_orientation
+      : template?.orientation;
+  },
+
   _userTemplateQuarterTurn(template, targetOrientation = this._displayTemplateOrientation) {
     if (!template?.user_created) return 0;
-    const sourceOrientation = ["portrait", "landscape"].includes(template.design_orientation)
-      ? template.design_orientation
-      : template.orientation;
+    const sourceOrientation = this._userTemplateAuthoredOrientation(template);
     const source = sourceOrientation === "landscape" ? "landscape" : "portrait";
     const target = targetOrientation === "landscape" ? "landscape" : "portrait";
     if (source === target) return 0;
@@ -2579,68 +2508,6 @@ export const devicesMixin = {
     </section>`;
   },
 
-  _renderDisplayTemplateEditor(device) {
-    const templates = this._displayTemplateCards();
-    const template = templates.find((item) => item.id === this._selectedDisplayTemplateId) || templates[0];
-    if (template?.id === "custom_image") return this._renderCustomImageStudio(device);
-    const size = this._devicePreviewSize(device);
-    const largeDisplay = Math.max(size.width, size.height) >= 400 && Math.min(size.width, size.height) >= 300;
-    const selectedSize = "large";
-    const activeTemplate = template;
-    const previewZoom = Math.max(0.5, Math.min(16, Number(this._displayTemplatePreviewZoom || 1)));
-    const viewport = ["narrow", "wide", "large", "large-portrait"].includes(this._templateDesignerViewport)
-      ? this._templateDesignerViewport
-      : "wide";
-    const viewportSize = {
-      narrow: { width: 128, height: 296 },
-      wide: { width: 296, height: 128 },
-      large: { width: 800, height: 480 },
-      "large-portrait": { width: 480, height: 800 },
-    }[viewport];
-    const canvasWidth = viewportSize.width;
-    const canvasHeight = viewportSize.height;
-    const canvasScale = Math.min(760 / canvasWidth, 360 / canvasHeight);
-    const previewCanvasWidth = Math.round(canvasWidth * canvasScale);
-    const canvasFormat = canvasWidth >= canvasHeight ? "wide" : "narrow";
-    return `<section class="display-template-editor-page studio-pro-workspace">
-      <div class="display-template-editor-layout">
-        <div class="studio-pro-selection-row">
-          ${this._renderTemplateSelectionBar(activeTemplate, previewZoom, viewport)}
-        </div>
-        <aside class="card display-template-editor-panel display-template-editor-left studio-pro-sidebar" aria-label="Kategorie prvků">
-          ${this._renderTemplateEditorTools()}
-          ${this._renderTemplateElementPalette()}
-        </aside>
-
-        <main class="display-template-editor-canvas" data-photoshop-canvas>
-          <div class="display-template-preview-card photoshop-canvas-card">
-            <!-- The stage is the window you look through and the artboard is
-                 the panel itself. Zoom and pan therefore belong on the stage
-                 (it is what the wheel and the drag are aimed at) and are
-                 applied to the artboard, so the whole display grows - bezel,
-                 border and content together - instead of the drawing swelling
-                 inside a frame that stays the same size. -->
-            <div class="display-template-editor-stage" data-template-designer-viewport-canvas style="--template-preview-zoom:${previewZoom};--template-designer-pan-x:${this._templateDesignerPan?.x || 0}px;--template-designer-pan-y:${this._templateDesignerPan?.y || 0}px">
-              <div class="template-standalone-editor template-designer-screen viewport-${viewport}" data-template-designer-artboard style="--template-canvas-ratio:${canvasWidth}/${canvasHeight};--template-canvas-width:${previewCanvasWidth}px" aria-label="Plátno šablony ${this._escape(template.title)}">
-                ${this._renderDisplayTemplateSurface(template, canvasFormat, true, "primary", true, "large", false, canvasWidth, canvasHeight)}
-              </div>
-            </div>
-          </div>
-        </main>
-
-        <div class="display-template-editor-right-column">
-          ${this._renderTemplateSaveRow()}
-          ${this._templateSendResult ? `<div class="template-send-result ${this._templateSendResult.ok ? "is-success" : "is-error"}"><ha-icon icon="mdi:${this._templateSendResult.ok ? "check-circle-outline" : "alert-circle-outline"}"></ha-icon><span>${this._escape(this._templateSendResult.message)}</span></div>` : ""}
-          ${this._templateSaveResult ? `<div class="template-send-result ${this._templateSaveResult.ok ? "is-success" : "is-error"}"><ha-icon icon="mdi:${this._templateSaveResult.ok ? "content-save-check-outline" : "alert-circle-outline"}"></ha-icon><span>${this._escape(this._templateSaveResult.message)}</span></div>` : ""}
-          <aside class="card display-template-editor-panel display-template-editor-right" aria-label="Nastavení prvku nebo šablony">
-            ${this._selectedTemplateEditorElementId ? this._renderTemplateElementInspector() : this._selectedTemplatePart ? this._renderTemplatePartInspector(activeTemplate) : `
-            <div class="template-properties-empty"><ha-icon icon="mdi:cursor-default-click-outline"></ha-icon><strong>Vyberte prvek na plátně</strong><p>Zde se zobrazí všechny jeho barvy, text, podbarvení, orámování, data a další vlastnosti.</p><button type="button" class="secondary" data-template-settings-open><ha-icon icon="mdi:tune-variant"></ha-icon>Nastavení celé šablony</button></div>`}
-          </aside>
-        </div>
-      </div>
-      ${this._renderTemplateSettingsDialog(activeTemplate, selectedSize, largeDisplay)}
-    </section>`;
-  },
 
   // Geometry and markup shared by every variable's crop in one dialog, built
   // once instead of once per variable: the SVG layout pass and icon warm-up
@@ -2701,180 +2568,6 @@ export const devicesMixin = {
     return `<svg class="flag-svg-icon" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="border-radius:${r}px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,0.3);vertical-align:middle;display:inline-block;">${inner}<rect width="${w}" height="${h}" fill="none" stroke="rgba(0,0,0,0.25)" stroke-width="1" rx="${r}"/></svg>`;
   },
 
-  // The setup guide's own content, reused both inside the merged dialog and
-  // (unchanged) nowhere else now that the two dialogs are one.
-  _renderInteractiveCountryMap(selectedCountry = "cz", address = "") {
-    const active = String(selectedCountry || "cz").toLowerCase();
-    // The "eu" overview draws all five countries' borders at once (see
-    // compose_multi_country_radar_image in meteoradar.py), so picking it here
-    // should light up all five shapes too - leaving the map dark for that
-    // choice looked like the picker had forgotten about it entirely.
-    const isCountryActive = (id) => active === id || active === "eu";
-    const countries = [
-      { id: "cz", name: "Česká republika" },
-      { id: "sk", name: "Slovensko" },
-      { id: "de", name: "Německo" },
-      { id: "at", name: "Rakousko" },
-      { id: "pl", name: "Polsko" },
-      { id: "eu", name: "Střední Evropa" },
-    ];
-    const activeCountryObj = countries.find((c) => c.id === active) || countries[0];
-
-    const config = this._displayTemplateConfig || {};
-    const showPrecipitation = config.meteoradar_show_precipitation !== false;
-    const showWind = config.meteoradar_show_wind === true;
-
-    return `<div class="interactive-country-map-widget">
-      <div class="country-map-header">
-        <ha-icon icon="mdi:map-legend"></ha-icon>
-        <strong>Radarová mapa</strong>
-        <span class="active-country-pill">${this._countryFlagSvg(activeCountryObj.id, 20, 13)} ${this._escape(activeCountryObj.name)}</span>
-      </div>
-      <div class="country-map-svg-wrap">
-        <svg class="country-map-svg" viewBox="0 0 600 450" preserveAspectRatio="xMidYMid meet" aria-label="Interaktivní mapa Střední Evropy pro výběr státu">
-          <defs>
-            <filter id="mapGlow" x="-20%" y="-20%" width="140%" height="140%">
-              <feGaussianBlur stdDeviation="4" result="blur" />
-              <feComposite in="SourceGraphic" in2="blur" operator="over" />
-            </filter>
-          </defs>
-
-          <!-- NĚMECKO (DE) - reálná hranice (geoBoundaries, zjednodušeno Douglas-Peucker) -->
-          <g class="map-country-group ${isCountryActive("de") ? "is-active" : ""}" data-meteoradar-country="de" data-device-address="${this._escape(address)}" role="button" tabindex="0" aria-label="Vybrat Německo">
-            <path d="M 160.5 382.9 L 185.6 390.0 L 215.7 374.3 L 240.0 385.8 L 231.1 356.8 L 264.2 327.0 L 228.0 296.0 L 211.0 253.9 L 218.1 261.0 L 281.0 225.9 L 278.4 218.3 L 293.5 229.7 L 301.1 207.6 L 287.2 180.6 L 288.7 143.0 L 272.9 129.6 L 283.0 108.0 L 277.9 81.7 L 242.9 56.6 L 260.7 55.6 L 258.8 39.6 L 246.2 35.1 L 255.6 46.9 L 242.9 41.2 L 242.5 53.1 L 221.0 54.5 L 236.3 47.4 L 223.6 44.5 L 191.1 75.3 L 169.7 68.3 L 180.9 49.2 L 151.9 51.8 L 142.1 45.9 L 143.8 27.8 L 98.3 23.6 L 97.8 14.0 L 93.8 30.3 L 104.0 23.4 L 116.5 45.0 L 103.7 53.4 L 124.4 77.3 L 104.1 76.0 L 92.9 101.0 L 85.5 84.8 L 55.7 93.4 L 61.3 121.0 L 44.8 144.0 L 56.6 159.7 L 46.4 176.8 L 22.3 180.5 L 30.9 203.4 L 19.9 218.7 L 36.5 253.1 L 27.4 266.3 L 46.6 308.7 L 92.4 317.9 L 72.3 357.1 L 75.1 383.8 L 103.1 381.0 L 102.7 371.4 L 122.6 377.9 L 117.1 371.0 L 153.7 395.8 L 160.5 382.9 Z" class="map-country-shape" />
-            <g transform="translate(149, 140)">${this._countryFlagSvg("de", 26, 17)}</g>
-            <text x="162" y="172" class="map-country-label">DE</text>
-          </g>
-
-          <!-- POLSKO (PL) - reálná hranice (geoBoundaries, zjednodušeno Douglas-Peucker) -->
-          <g class="map-country-group ${isCountryActive("pl") ? "is-active" : ""}" data-meteoradar-country="pl" data-device-address="${this._escape(address)}" role="button" tabindex="0" aria-label="Vybrat Polsko">
-            <path d="M 414.5 284.5 L 409.3 272.9 L 401.5 273.2 L 392.8 266.0 L 384.9 268.2 L 379.3 261.5 L 384.3 259.3 L 383.0 253.7 L 371.9 256.6 L 358.0 247.7 L 362.0 258.2 L 351.6 264.5 L 336.5 248.5 L 344.1 241.4 L 341.0 237.4 L 331.2 240.4 L 324.8 232.9 L 311.3 231.8 L 305.1 220.0 L 299.4 220.4 L 299.9 227.4 L 294.3 227.2 L 301.1 207.6 L 287.3 180.7 L 292.4 168.5 L 285.5 152.0 L 288.7 143.0 L 272.9 129.7 L 283.0 108.0 L 271.6 46.7 L 277.7 63.3 L 328.7 46.1 L 340.6 32.7 L 364.9 21.4 L 401.5 15.2 L 420.6 25.6 L 442.2 46.1 L 497.4 53.2 L 541.4 48.4 L 559.9 61.9 L 573.1 113.4 L 573.8 136.0 L 559.3 144.2 L 550.5 157.6 L 565.0 168.1 L 561.1 185.2 L 564.8 206.7 L 580.1 227.5 L 574.3 231.0 L 578.6 238.6 L 575.6 249.4 L 567.3 250.6 L 553.6 264.4 L 534.0 291.5 L 541.7 316.0 L 521.3 309.2 L 503.0 295.4 L 487.5 295.9 L 481.4 302.5 L 475.7 296.8 L 466.3 296.7 L 457.5 301.4 L 455.7 307.9 L 446.4 307.0 L 446.6 297.1 L 441.8 297.2 L 436.7 287.5 L 421.8 297.8 L 414.5 284.5 Z" class="map-country-shape" />
-            <g transform="translate(410, 174)">${this._countryFlagSvg("pl", 26, 17)}</g>
-            <text x="423" y="206" class="map-country-label">PL</text>
-          </g>
-
-          <!-- ČESKÁ REPUBLIKA (CZ) - reálná hranice (ČÚZK via geoBoundaries, zjednodušeno Douglas-Peucker) -->
-          <g class="map-country-group ${isCountryActive("cz") ? "is-active" : ""}" data-meteoradar-country="cz" data-device-address="${this._escape(address)}" role="button" tabindex="0" aria-label="Vybrat Českou republiku">
-            <path d="M 356.9 259.7 L 349.9 263.8 L 336.9 249.5 L 344.1 241.4 L 341.0 237.4 L 331.2 240.4 L 324.8 232.9 L 311.3 231.8 L 305.1 220.0 L 299.4 220.4 L 299.9 227.4 L 291.3 229.6 L 284.7 218.9 L 278.8 218.3 L 277.1 221.6 L 281.1 225.9 L 264.7 234.2 L 255.4 234.9 L 252.8 240.3 L 249.9 237.9 L 236.9 249.8 L 233.0 247.1 L 223.6 250.1 L 218.1 261.0 L 213.5 253.7 L 210.6 257.1 L 224.6 272.9 L 220.1 280.9 L 228.0 296.0 L 239.4 302.1 L 251.6 317.6 L 261.1 321.7 L 271.2 335.2 L 279.4 337.2 L 283.6 332.7 L 290.8 335.7 L 293.9 326.7 L 299.2 327.0 L 300.4 315.4 L 304.7 319.1 L 308.4 316.6 L 325.6 322.1 L 333.6 328.2 L 342.0 329.0 L 347.0 325.0 L 358.1 329.5 L 359.3 334.2 L 367.2 322.1 L 377.3 325.1 L 388.2 319.7 L 394.7 313.6 L 397.4 302.9 L 403.4 300.9 L 408.7 292.7 L 417.8 292.1 L 409.3 272.9 L 401.5 273.2 L 392.8 266.0 L 389.3 270.2 L 384.9 268.2 L 379.3 261.5 L 384.3 259.3 L 383.0 253.7 L 371.8 256.5 L 371.8 253.4 L 358.3 247.6 L 362.0 258.2 L 356.9 259.7 Z" class="map-country-shape" />
-            <g transform="translate(304, 236)">${this._countryFlagSvg("cz", 26, 17)}</g>
-            <text x="317" y="268" class="map-country-label">CZ</text>
-          </g>
-
-          <!-- SLOVENSKO (SK) - reálná hranice (geoBoundaries, zjednodušeno Douglas-Peucker) -->
-          <g class="map-country-group ${isCountryActive("sk") ? "is-active" : ""}" data-meteoradar-country="sk" data-device-address="${this._escape(address)}" role="button" tabindex="0" aria-label="Vybrat Slovensko">
-            <path d="M 514.4 345.1 L 519.1 344.3 L 519.6 335.5 L 524.7 331.1 L 526.1 322.7 L 531.7 312.2 L 516.2 306.4 L 513.2 300.0 L 509.4 298.0 L 507.5 299.7 L 503.0 295.4 L 497.0 297.0 L 492.2 294.7 L 489.6 297.5 L 487.5 295.9 L 485.1 296.7 L 486.6 299.2 L 481.4 302.5 L 475.7 296.8 L 470.7 298.7 L 466.3 296.7 L 457.5 301.4 L 455.7 308.0 L 451.0 305.3 L 446.4 307.0 L 446.6 297.1 L 441.8 297.2 L 436.1 287.5 L 433.5 291.2 L 430.4 291.4 L 427.1 297.4 L 421.8 297.8 L 420.6 292.0 L 408.7 292.7 L 403.4 300.9 L 397.4 302.9 L 393.5 315.0 L 389.4 315.4 L 388.2 319.7 L 385.0 319.8 L 382.7 322.9 L 372.2 325.1 L 367.0 322.2 L 360.1 331.8 L 356.0 345.1 L 363.9 358.0 L 363.9 361.7 L 371.4 362.9 L 382.9 373.8 L 400.7 374.9 L 417.8 371.0 L 414.9 367.3 L 417.0 360.6 L 436.7 358.8 L 438.5 353.3 L 441.7 351.1 L 446.9 353.7 L 446.8 355.6 L 449.9 355.0 L 450.0 356.9 L 454.6 354.9 L 457.1 350.9 L 463.0 350.1 L 469.8 337.5 L 479.1 335.8 L 487.3 340.0 L 497.2 335.7 L 502.5 339.2 L 505.9 346.5 L 514.4 345.1 Z" class="map-country-shape" />
-            <g transform="translate(435, 284)">${this._countryFlagSvg("sk", 26, 17)}</g>
-            <text x="448" y="316" class="map-country-label">SK</text>
-          </g>
-
-          <!-- RAKOUSKO (AT) - reálná hranice (geoBoundaries, zjednodušeno Douglas-Peucker) -->
-          <g class="map-country-group ${isCountryActive("at") ? "is-active" : ""}" data-meteoradar-country="at" data-device-address="${this._escape(address)}" role="button" tabindex="0" aria-label="Vybrat Rakousko">
-            <path d="M 160.5 382.8 L 160.0 390.8 L 153.7 395.8 L 145.7 383.3 L 133.1 385.2 L 134.5 405.2 L 149.8 415.1 L 158.5 407.9 L 161.0 414.5 L 173.6 418.6 L 182.3 409.5 L 213.6 403.8 L 212.3 411.8 L 225.1 423.5 L 286.5 436.0 L 301.1 423.6 L 331.7 423.4 L 330.2 415.5 L 339.4 407.3 L 346.2 407.9 L 344.1 389.6 L 352.4 383.6 L 343.4 377.9 L 349.2 373.5 L 364.0 375.9 L 361.4 369.1 L 366.1 362.3 L 356.3 346.4 L 358.1 329.5 L 347.1 325.0 L 333.4 328.1 L 300.5 315.4 L 299.2 326.9 L 294.0 326.6 L 290.7 335.7 L 271.2 335.2 L 264.4 326.9 L 260.9 338.9 L 254.1 335.4 L 248.6 347.7 L 231.1 356.8 L 238.6 369.5 L 235.6 375.2 L 241.0 376.9 L 238.6 387.0 L 231.8 377.5 L 223.2 379.7 L 215.8 374.3 L 214.1 380.5 L 196.7 381.1 L 185.5 390.0 L 160.5 382.8 Z" class="map-country-shape" />
-            <g transform="translate(244, 338)">${this._countryFlagSvg("at", 26, 17)}</g>
-            <text x="257" y="370" class="map-country-label">AT</text>
-          </g>
-        </svg>
-      </div>
-
-      <div class="country-buttons-row">
-        ${countries.map((c) => `<button type="button" class="country-pick-btn ${active === c.id ? "is-active" : ""}" data-meteoradar-country="${c.id}" data-device-address="${this._escape(address)}">
-          <span class="country-flag">${this._countryFlagSvg(c.id, 22, 14)}</span>
-          <span class="country-name">${this._escape(c.name)}</span>
-        </button>`).join("")}
-      </div>
-
-      <div class="meteoradar-layers-card">
-        <strong><ha-icon icon="mdi:layers-outline"></ha-icon>Vrstvy na mapě</strong>
-        <div class="meteoradar-layers-options">
-          <label class="meteoradar-layer-toggle">
-            <input type="checkbox" id="mrOptPrecipitation" ${showPrecipitation ? "checked" : ""} data-device-address="${this._escape(address)}" />
-            <ha-icon icon="mdi:weather-pouring"></ha-icon>
-            <span>Srážky<small>Živá data z radaru</small></span>
-          </label>
-          <label class="meteoradar-layer-toggle">
-            <input type="checkbox" id="mrOptWind" ${showWind ? "checked" : ""} data-device-address="${this._escape(address)}" />
-            <ha-icon icon="mdi:weather-windy"></ha-icon>
-            <span>Vítr<small>Šipky ukazují, kam vítr fouká</small></span>
-          </label>
-        </div>
-      </div>
-
-      <div class="meteoradar-home-note">
-        <ha-icon icon="mdi:home-map-marker"></ha-icon>
-        <span>Domov se na mapě značí tečkou podle polohy nastavené v Home Assistantu (Nastavení → Systém → Obecné).</span>
-      </div>
-    </div>`;
-  },
-
-  _renderTemplateSetupGuide(template) {
-    const recipe = this._templateSetupRecipe(template);
-
-    const integrations = this._templateIntegrationGroups(recipe).map((group) => {
-      const docLink = (option) => (option.documentationUrl
-        ? `<a href="${this._escape(option.documentationUrl)}" target="_blank" rel="noopener noreferrer" class="template-setup-doc-link"><ha-icon icon="mdi:open-in-new"></ha-icon>${this._escape(option.linkLabel)}</a>`
-        : "");
-      const body = group.choice
-        ? `<p class="template-guide-integration-why">Stačí jedna z těchto možností:</p>
-        <ul class="template-guide-integration-options">${group.options.map((option) => `<li>
-          <strong>${this._escape(option.name)}</strong>
-          <small>${this._escape(option.why)}</small>
-          ${docLink(option)}
-        </li>`).join("")}</ul>`
-        : `<p class="template-guide-integration-why">${this._escape(group.options[0].why)}</p>`;
-      return `<li class="template-guide-integration-card ${group.found ? "is-found" : "is-missing"}">
-        <div class="template-guide-integration-top">
-          <strong>${this._escape(group.label)}</strong>
-          <span class="template-setup-status-badge ${group.found ? "is-found" : "is-missing"}">
-            <ha-icon icon="mdi:${group.found ? "check-circle" : "alert-circle-outline"}"></ha-icon>
-            ${group.found ? "Nalezeno" : "Chybí"}
-          </span>
-        </div>
-        ${body}
-        <div class="template-guide-integration-footer">
-          <span>${group.found ? `Připraveno (${this._escape(group.domain)}.*)` : `Zatím žádná (${this._escape(group.domain)}.*)`}</span>
-          ${group.choice ? "" : docLink(group.options[0])}
-        </div>
-      </li>`;
-    }).join("");
-
-    const steps = (recipe.steps || []).map((step, index) => `<li class="template-guide-step-card"><span class="template-step-num">${index + 1}</span><span class="template-step-text">${this._escape(step)}</span></li>`).join("");
-
-    // The "Nalezeno" badges above only say the integration exists - not that
-    // this template's own variables actually resolved to a real entity yet.
-    // Both can be true (integration installed, auto-suggest still empty) or
-    // both already satisfied, and the numbered steps below always read as an
-    // outstanding task either way ("V Nastavit přiřaďte…") because they are
-    // static per-template text, not aware of live binding state. A user whose
-    // data already came in automatically had no way to tell that apart from
-    // one who still had to go pick an entity - this banner is that signal.
-    const status = this._templateBindingStatus(template);
-    const statusBanner = status.total > 0 ? (
-      status.state === "complete"
-        ? `<div class="template-setup-status-banner is-complete"><ha-icon icon="mdi:check-decagram"></ha-icon><span><strong>Hotovo automaticky</strong><small>Všech ${status.total} ${status.total === 1 ? "hodnota se" : status.total > 4 ? "hodnot se" : "hodnoty se"} už napojilo samo - kroky níž jsou jen pro kontrolu nebo změnu.</small></span></div>`
-        : status.state === "partial"
-          ? `<div class="template-setup-status-banner is-partial"><ha-icon icon="mdi:progress-check"></ha-icon><span><strong>${status.done} z ${status.total} hotovo automaticky</strong><small>Zbytek zatím ukazuje ukázková data - dokončete ho v Nastavit u šablony.</small></span></div>`
-          : `<div class="template-setup-status-banner is-empty"><ha-icon icon="mdi:progress-alert"></ha-icon><span><strong>Zatím jen ukázková data</strong><small>Žádnou z ${status.total} hodnot se nepodařilo přiřadit automaticky - dokončete je v Nastavit u šablony.</small></span></div>`
-    ) : "";
-
-    return `<div class="template-guide-summary-card">
-        <ha-icon icon="mdi:lightbulb-outline"></ha-icon>
-        <p>${this._escape(recipe.summary)}</p>
-      </div>
-      ${statusBanner}
-      ${integrations ? `<div class="template-guide-section">
-        <h4><ha-icon icon="mdi:puzzle-outline"></ha-icon> Co je potřeba v Home Assistantu</h4>
-        <ul class="template-guide-integrations-list">${integrations}</ul>
-      </div>` : ""}
-      <div class="template-guide-section">
-        <h4><ha-icon icon="mdi:format-list-numbered"></ha-icon> Postup zprovoznění</h4>
-        <ul class="template-guide-steps-list">${steps}</ul>
-      </div>
-      ${recipe.note ? `<div class="template-setup-note-card">
-        <ha-icon icon="mdi:information-outline"></ha-icon>
-        <span>${this._escape(recipe.note)}</span>
-      </div>` : ""}`;
-  },
-
   _toggleModalScrollLock(active) {
     try {
       const lock = !!active;
@@ -2890,68 +2583,6 @@ export const devicesMixin = {
         this.classList.toggle("has-dratek-modal-open", lock);
       }
     } catch (_err) {}
-  },
-
-  _renderTemplateSettingsDialog(activeTemplate, selectedSize, largeDisplay) {
-    if (!this._templateSettingsDialogOpen) {
-      this._toggleModalScrollLock(false);
-      return "";
-    }
-    this._toggleModalScrollLock(true);
-    const isRadarTemplate = activeTemplate?.id === "radar" || activeTemplate?.category === "radar" || String(activeTemplate?.id || "").includes("radar");
-    const selectedCountry = this._activeMeteoradarCountry();
-    const mapWidget = isRadarTemplate ? this._renderInteractiveCountryMap(selectedCountry, this._selectedDeviceAddress) : "";
-    const isCustomImageTemplate = activeTemplate?.id === "custom_image";
-    const isTransitTemplate = activeTemplate?.id === "transport";
-    const customPreviewSize = this._devicePreviewSize?.(this._device?.() ?? null) || { width: 296, height: 128 };
-    const customPreviewLong = Math.max(customPreviewSize.width, customPreviewSize.height);
-    const customPreviewShort = Math.min(customPreviewSize.width, customPreviewSize.height);
-    const customPreviewWidth = this._displayTemplateOrientation === "portrait" ? customPreviewShort : customPreviewLong;
-    const customPreviewHeight = this._displayTemplateOrientation === "portrait" ? customPreviewLong : customPreviewShort;
-    const customPreviewAsset = this._activeCustomImageAsset?.();
-    const customPreviewSource = customPreviewAsset
-      ? this._paletteImageSrc(customPreviewAsset, this._device?.())
-      : this._customImageDataUrl;
-    const customImageWidget = isCustomImageTemplate ? `<div class="custom-image-template-widget">
-      <div class="custom-image-template-preview" style="aspect-ratio:${customPreviewWidth}/${customPreviewHeight}">
-        <img src="${this._escape(customPreviewSource || this._frontendAssetUrl("images/parrot-source.png"))}" alt="Stínovaný náhled vlastního obrázku">
-      </div>
-      <input id="customImageTemplateFile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
-      <button type="button" class="primary-action" data-custom-image-template-upload><ha-icon icon="mdi:image-plus"></ha-icon> Vybrat barevný obrázek</button>
-      <button type="button" data-custom-image-template-default><ha-icon icon="mdi:bird"></ha-icon> Použít ukázkového papouška</button>
-      <small>${this._escape(this._customImageName || "Ukázkový papoušek")}</small>
-      <p>Obrázek se automaticky ořízne na přesné rozlišení displeje a barevným rozptylem převede na bílé, černé, červené a žluté fyzické pixely. Oranžová vzniká střídáním červených a žlutých pixelů.</p>
-    </div>` : "";
-
-    const crop = this._templateVariableCropContext(activeTemplate);
-    // The automatic-refresh controls used to sit here, at the top of the
-    // template settings dialog. They are not a property of the template - they
-    // belong to the automation - so they live on each automation's own card in
-    // the Automations tab now (see panel-automations.mixin.js).
-    const transitWidget = isTransitTemplate ? this._renderTransitStopPicker() : "";
-    const variableList = `<div class="template-variables-header">
-      <h4><ha-icon icon="mdi:${isCustomImageTemplate ? "image-edit-outline" : "tune-vertical"}"></ha-icon> ${isCustomImageTemplate ? "Import obrázku" : "Napojení proměnných"}</h4>
-      <p class="template-settings-intro">${isCustomImageTemplate
-        ? "Vyberte barevnou fotografii; převod do stínované palety proběhne přímo v prohlížeči a uloží se k tomuto displeji."
-        : isTransitTemplate
-          ? "Vyhledejte zastávku podle názvu. Drátek pak sám načítá čtyři nejbližší odjezdy při každé automatické aktualizaci displeje."
-        : activeTemplate?.manualOnly
-          ? "Vyplňte obě položky. Tato šablona nečte nic z Home Assistantu - co napíšete, to displej vytiskne."
-        : activeTemplate?.manualValues
-          ? "U každé položky napište přímo hodnotu, nebo nechte ruční pole prázdné a vyberte entitu Home Assistantu."
-          : "U každé položky vyberte entitu v Home Assistantu. Systémové údaje (čas, datum) se doplňují automaticky."}</p>
-    </div>
-    ${mapWidget}
-    ${customImageWidget}
-    ${transitWidget}
-    ${isTransitTemplate ? "" : `<div class="template-variable-settings">${activeTemplate.variables.map((variable, index) => this._renderTemplateVariableSetting(activeTemplate, variable, index, crop)).join("")}</div>`}`;
-    return `<div class="template-settings-backdrop" data-template-settings-close><section class="card template-settings-dialog is-guide-layout" role="dialog" aria-modal="true" aria-label="Nastavení šablony" data-template-settings-dialog>
-      <header><span><small>Jak zprovoznit a nastavit šablonu</small><strong>${this._escape(activeTemplate.title)}</strong></span><button type="button" data-template-settings-close title="Zavřít"><ha-icon icon="mdi:close"></ha-icon></button></header>
-      <div class="template-settings-dialog-content template-settings-two-col">
-        <aside class="template-settings-guide">${this._renderTemplateSetupGuide(activeTemplate)}</aside>
-        <div class="template-settings-variables">${variableList}</div>
-      </div>
-    </section></div>`;
   },
 
   // Which of the two stop slots the next search result is filed under. Slot 2
@@ -3112,89 +2743,7 @@ export const devicesMixin = {
   },
 
 
-  _renderTemplateSaveRow() {
-    return `<div class="template-designer-save-row">
-      <button type="button" class="template-designer-save-btn" data-template-save>
-        <ha-icon icon="mdi:content-save-outline"></ha-icon> Uložit šablonu
-      </button>
-    </div>`;
-  },
 
-  _renderTemplateSelectionBar(activeTemplate, previewZoom, viewport) {
-    const item = this._templateEditorElement();
-    const partKey = String(this._selectedTemplatePart || "");
-    const partAdjustment = partKey ? this._templateElementAdjustments?.[partKey] : null;
-    const hasSelection = !!(item || partAdjustment);
-    const disabled = hasSelection ? "" : "disabled";
-    const partQuarterTurn = Math.abs(Math.round(Number(partAdjustment?.rotation || 0) / 90)) % 2 === 1;
-    const partLandscape = Number(partAdjustment?.baseWidth || 0) >= Number(partAdjustment?.baseHeight || 0);
-    const areaOrientation = item
-      ? (Number(item.w || 0) >= Number(item.h || 0) ? "landscape" : "portrait")
-      : ((partQuarterTurn ? !partLandscape : partLandscape) ? "landscape" : "portrait");
-    // The four viewports are really two independent choices - which panel and
-    // which way up - and offering them as four opaque icons behind a popup made
-    // the user work that out for themselves every time. Two labelled pairs say
-    // the same thing without hiding anything, and the resolution beside them
-    // answers the question the icons never could: what am I designing for.
-    const viewportShapes = {
-      narrow: { large: false, portrait: true, width: 128, height: 296 },
-      wide: { large: false, portrait: false, width: 296, height: 128 },
-      large: { large: true, portrait: false, width: 800, height: 480 },
-      "large-portrait": { large: true, portrait: true, width: 480, height: 800 },
-    };
-    const shape = viewportShapes[viewport] || viewportShapes.wide;
-    const viewportFor = (large, portrait) => large
-      ? (portrait ? "large-portrait" : "large")
-      : (portrait ? "narrow" : "wide");
-    // The orientation pair keeps its icons - a portrait and a landscape
-    // rectangle *are* the meaning, and read faster than the words. The size
-    // pair drops them: "Malý"/"Velký" says it, and two more glyphs only cost
-    // the bar the width it has none of.
-    const formatButton = (target, active, icon, label, hint) => `<button type="button" class="${active ? "is-active" : ""}"`
-      + ` data-template-designer-viewport="${target}" aria-pressed="${active}" title="${this._escape(hint)}">`
-      + `${icon ? `<ha-icon icon="mdi:${icon}"></ha-icon>` : ""}<span>${this._escape(label)}</span></button>`;
-    const resolutionOf = (id) => `${viewportShapes[id].width} × ${viewportShapes[id].height} px`;
-    const zoomPercent = Math.round(previewZoom * 100);
-    return `<section class="template-selection-bar is-locked-controls ${hasSelection ? "has-selection" : "has-no-selection"}" aria-label="Pevné ovládání designeru">
-      <div class="template-selection-fixed-tools">
-        <div class="template-toolbar-cluster is-view">
-        <div class="template-format-control" role="group" aria-label="Formát šablony">
-          <span class="template-format-group is-size" role="group" aria-label="Velikost displeje">
-            ${formatButton(viewportFor(false, shape.portrait), !shape.large, "", "Malý", `Malý cenovkový tag - ${resolutionOf(viewportFor(false, shape.portrait))}`)}
-            ${formatButton(viewportFor(true, shape.portrait), shape.large, "", "Velký", `Velký displej - ${resolutionOf(viewportFor(true, shape.portrait))}`)}
-          </span>
-          <span class="template-format-group is-orientation" role="group" aria-label="Orientace šablony">
-            ${formatButton(viewportFor(shape.large, true), shape.portrait, "crop-portrait", "Na výšku", `Na výšku - ${resolutionOf(viewportFor(shape.large, true))}`)}
-            ${formatButton(viewportFor(shape.large, false), !shape.portrait, "crop-landscape", "Na šířku", `Na šířku - ${resolutionOf(viewportFor(shape.large, false))}`)}
-          </span>
-          <span class="template-format-size" aria-label="Rozlišení šablony">${shape.width} × ${shape.height} px</span>
-        </div>
-        <span class="template-selection-divider"></span>
-        <div class="template-zoom-control" title="Kolečkem myši přiblížíte, tažením plátna posunete">
-          <ha-icon icon="mdi:mouse"></ha-icon>
-          <button type="button" data-template-designer-zoom-reset title="Zpět na 100 % a vycentrovat"><b data-template-designer-zoom-value>${zoomPercent} %</b></button>
-        </div>
-        </div>
-        <span class="template-selection-divider"></span>
-        <div class="template-selection-tool-group template-toolbar-cluster is-actions" role="toolbar" aria-label="Historie, transformace a vrstvy">
-          <button type="button" data-template-history="undo" title="Zpět" ${this._templateUndoStack?.length ? "" : "disabled"}><ha-icon icon="mdi:undo"></ha-icon></button>
-          <button type="button" data-template-history="redo" title="Vpřed" ${this._templateRedoStack?.length ? "" : "disabled"}><ha-icon icon="mdi:redo"></ha-icon></button>
-          <span class="template-selection-divider"></span>
-          <button type="button" class="${hasSelection && areaOrientation === "portrait" ? "is-active" : ""}" data-template-element-area-orientation="portrait" title="Postavit vybraný prvek na výšku" aria-label="Postavit vybraný prvek na výšku" ${disabled}><ha-icon icon="mdi:crop-portrait"></ha-icon></button>
-          <button type="button" class="${hasSelection && areaOrientation === "landscape" ? "is-active" : ""}" data-template-element-area-orientation="landscape" title="Položit vybraný prvek na šířku" aria-label="Položit vybraný prvek na šířku" ${disabled}><ha-icon icon="mdi:crop-landscape"></ha-icon></button>
-          <span class="template-selection-divider"></span>
-          <button type="button" data-template-element-rotate="-90" title="Otočit o 90° doleva" ${disabled}><ha-icon icon="mdi:rotate-left"></ha-icon></button>
-          <button type="button" data-template-element-rotate="90" title="Otočit o 90° doprava" ${disabled}><ha-icon icon="mdi:rotate-right"></ha-icon></button>
-          <span class="template-selection-divider"></span>
-          <button type="button" data-template-element-order="back" title="Přenést do pozadí" ${disabled}><ha-icon icon="mdi:arrange-send-backward"></ha-icon></button>
-          <button type="button" data-template-element-order="front" title="Přenést do popředí" ${disabled}><ha-icon icon="mdi:arrange-bring-forward"></ha-icon></button>
-          <span class="template-selection-divider"></span>
-          <button type="button" data-template-element-duplicate title="Duplikovat" ${disabled}><ha-icon icon="mdi:content-duplicate"></ha-icon></button>
-          <button type="button" class="is-danger" data-template-element-delete title="Smazat" ${disabled}><ha-icon icon="mdi:trash-can-outline"></ha-icon></button>
-        </div>
-      </div>
-    </section>`;
-  },
 
 
   // Resolves the fallback SVG renderer request. The normal send path captures
@@ -3277,10 +2826,9 @@ export const devicesMixin = {
     }, delay);
   },
 
-  async _renderCurrentDisplayTemplateImage(device = this._device(), customSourceOverride = "") {
+  async _renderCurrentDisplayTemplateImage(device = this._device(), customSourceOverride = "", previewPalette = null, variant = undefined) {
     const request = this._currentDisplayTemplateSvgRequest(device);
     if (!request) throw new Error("Není vybrána žádná šablona.");
-    const overlays = this._collectTemplateOverlayBoxes(request);
     const previousCustomImage = this._customImageDataUrl;
     const usesCustomImage = request.templates.some((template) =>
       template?.id === "custom_image" || template?.base_template_id === "custom_image"
@@ -3301,6 +2849,8 @@ export const devicesMixin = {
     if (targetCustomImage) this._customImageDataUrl = targetCustomImage;
     return this._withRenderingDevice(device?.address, async () => {
     try {
+      // Uvnitř kontextu displeje: barevná varianta a barvy prvků patří právě jemu.
+      const overlays = this._collectTemplateOverlayBoxes(request);
       // Template blocks draw themselves as SVG, which has to be decoded into an
       // image before the painter - which is synchronous - can put it on the
       // canvas. Inside the try so a failure here still restores the rendering
@@ -3316,7 +2866,7 @@ export const devicesMixin = {
     } finally {
       this._customImageDataUrl = previousCustomImage;
     }
-    });
+    }, previewPalette, variant);
   },
 
   // Which elements a slot's template carries. Exactly the resolution
@@ -3329,10 +2879,12 @@ export const devicesMixin = {
   _templateEditorElementsFor(template) {
     if (!template) return [];
     const id = String(template.id || "");
-    if (id && id === this._activeTemplateEditorStateId()) return this._templateEditorElements || [];
-    return this._templateEditorStates?.[id]?.editor_elements
+    if (id && id === this._activeTemplateEditorStateId()) return this._variantActiveElements();
+    const state = this._templateEditorStates?.[id];
+    const elements = state?.editor_elements
       || (template.user_created ? template.editor_elements : null)
       || [];
+    return this._variantElementsFor(template, elements, state?.palette_variants ?? template.palette_variants);
   },
 
   // The overlay elements, in fractions of the whole panel, ready for the
@@ -3352,7 +2904,7 @@ export const devicesMixin = {
   //
   // Reading the model instead makes the send and the preview independent of
   // the DOM, and lets each slot's elements land inside their own slot.
-  _collectTemplateOverlayBoxes(request) {
+  _collectTemplateOverlayBoxes(request, skip = null) {
     this._pruneForeignTemplateElements();
     const templates = request?.templates || [];
     if (!templates.length) return [];
@@ -3364,6 +2916,7 @@ export const devicesMixin = {
       if (!template) return;
       const slot = slots[slotIndex] || slots[0] || { x: 0, y: 0, w: width, h: height };
       for (const source of this._templateEditorElementsFor(template)) {
+        if (skip && skip(source)) continue;
         boxes.push(this._templateOverlayBox(source, template, slot, width, height));
       }
     });
@@ -3374,6 +2927,11 @@ export const devicesMixin = {
     const model = this._quarterTurnedUserTemplateElement(source, template);
     return {
       kind: model.type || "rect",
+      // Starší ukazatele a grafy kreslí widget; ten čte entitu stejně jako automatická obnova.
+      entityId: String(model.entityId || ""), entityAttribute: String(model.entityAttribute || ""), min: model.min, max: model.max,
+      widget: model.type === "widget" ? String(model.widget || "") : "",
+      props: model.type === "widget" ? structuredClone(model.props || {}) : null,
+      bindings: model.type === "widget" ? structuredClone(model.bindings || {}) : null,
       blockKind: String(model.blockKind || ""),
       gridColor: model.gridColor || "", labelColor: model.labelColor || "",
       valueColor: model.valueColor || "", pointColor: model.pointColor || "", trackColor: model.trackColor || "",
@@ -3610,6 +3168,19 @@ export const devicesMixin = {
   },
 
   _templateAutomationGraphicBinding(template, group, row, geometry) {
+    // Část šablony kreslená widgetem: automatická obnova ji nakreslí stejným widgetem.
+    // Bez napojené entity se nemění, zůstává v pozadí tak, jak byla odeslána.
+    if (row?.widget && typeof row.widget === "object") {
+      if (!this._widgetIsLive(row.widget)) return null;
+      return { ...this._widgetAutomationBinding(row.widget, "", geometry.x, geometry.y, geometry.w, geometry.h), lang: "cs" };
+    }
+    // Piktogram aktuálního počasí; jen pro backend, který ho po automatické obnově umí nakreslit.
+    if (row?.weatherIcon) {
+      const entityId = this._backendFeatures?.weather_icon ? this._templateEntityForKind(template, ["weather"]) : "";
+      if (!entityId) return null;
+      const condition = this._builtinWeatherApplies(entityId) ? this._builtinWeather()?.current?.condition : this._hass?.states?.[entityId]?.state;
+      return { type: "weather_icon", entity_id: entityId, fallback: String(condition || ""), ...geometry };
+    }
     if (group === "transport-board") {
       const stopId = String(this._displayTemplateConfig?.transit_stop_id || "").trim();
       if (!stopId) return null;
@@ -3628,6 +3199,8 @@ export const devicesMixin = {
         // backend cannot work it out from the box alone - a portrait tag and a
         // small landscape tag can hand it the same rectangle.
         two_line: !!row.twoLine,
+        // Vzhled tabule (transport.js kreslí vlastní, backend ho podle toho překreslí stejně).
+        board_style: String(row.style || ""),
         // Every vehicle glyph, not only the kinds currently on the board: the
         // next refresh can bring back a trolleybus where a tram stood, and
         // svg_blocks.py has no ha-icon to resolve a name with. Empty when the
@@ -3728,7 +3301,9 @@ export const devicesMixin = {
             // current_temperature and scale it between min_temp and max_temp,
             // because a climate entity's own state is "heat"/"off" and the
             // numeric path resolves that to an empty dial.
-            source: entry.source === "thermostat" ? "thermostat" : "",
+            source: ["thermostat", "power"].includes(entry.source) ? entry.source : "",
+            // Watts that fill a "power" ring completely (see _templatePercent).
+            full: entry.source === "power" ? Number(entry.full) || 0 : 0,
           };
         })
         .filter(Boolean);
@@ -3782,6 +3357,7 @@ export const devicesMixin = {
         ...(fromHistory ? {
           hours: Math.max(1, Number(declared.hours) || 12),
           points: Math.max(2, Number(declared.points) || 24),
+          daily: !!declared.daily,
         } : {}),
         entity_id: entityId, chartType, caption, labels, highlight: highlightIndex,
         // See the ratio binding: yellow is the panel's decision, not something
@@ -3791,6 +3367,49 @@ export const devicesMixin = {
       };
     }
     return null;
+  },
+
+  // Doplní vazbě textu šablony recept sazby: obyčejný text (run) nebo číslo s jednotkou (figure).
+  // Vrací samostatný text jednotky, který se má z podkladu pro automatickou obnovu odstranit.
+  // Pole „svg“ se u čísla s jednotkou nastaví na celý údaj, takže ho jedním textem a jen jednou
+  // nakreslí i backend, který recept ještě nezná (před restartem Home Assistantu).
+  _templateAutomationTextRecipe(binding, node, shown) {
+    const run = String(node.getAttribute("data-run") || "").split(",");
+    if (run.length !== 6) return null;
+    const offset = this._templateAutomationNodeOffset(node);
+    const figure = String(node.getAttribute("data-fig") || "").split(",");
+    if (figure.length !== 9) {
+      const [x, y, v, size, minSize, maxW] = run;
+      binding.run = { x: Number(x), y: Number(y), v, size: Number(size), min_size: Number(minSize), max_width: Number(maxW), ox: offset.x, oy: offset.y };
+      return null;
+    }
+    const [x, y, v, anchor, size, unitSize, gap, maxW, minSize] = figure;
+    const unit = String(node.getAttribute("data-unit") || "");
+    const next = node.nextElementSibling;
+    const unitNode = unit && next?.hasAttribute?.("data-figunit") ? next : null;
+    const parts = String(shown || "").trim().match(/^([+\-−]?\d[\d\s ]*(?:[.,]\d+)?)\s*(.*)$/);
+    const valueUnit = parts ? parts[2].trim() : "";
+    binding.figure = {
+      x: Number(x), y: Number(y), v, anchor, size: Number(size), unit_size: Number(unitSize), gap: Number(gap),
+      max_width: Number(maxW), min_size: Number(minSize), unit, value_unit: valueUnit,
+      unit_color: String(node.getAttribute("data-unit-color") || "#444444"), ox: offset.x, oy: offset.y,
+    };
+    const number = String(node.textContent || "");
+    binding.fallback = [number, valueUnit].filter(Boolean).join(" ");
+    const bold = binding.svg.bold;
+    const whole = this._svgTextWidth(number, binding.svg.size, bold)
+      + (unitNode ? Number(gap) + this._svgTextWidth(unit, Number(unitNode.getAttribute("font-size")) || 11, bold) : 0);
+    const room = Number(maxW) || whole + 2;
+    const at = offset.x + Math.round(Number(x));
+    binding.svg.anchor = anchor;
+    binding.svg.cx = at;
+    binding.svg.maxWidth = room;
+    binding.textAlign = anchor === "end" ? "right" : anchor === "start" ? "left" : "center";
+    binding.x = Math.max(0, Math.round(anchor === "middle" ? at - room / 2 : anchor === "end" ? at - room : at));
+    binding.w = Math.max(8, Math.round(room));
+    binding.svg.x = binding.x;
+    binding.svg.w = binding.w;
+    return unitNode;
   },
 
   _templateAutomationTextBinding(documentNode, textNode, entityId, meta, occurrence, width, height, valuePrefix = "", valueSuffix = "", slotIndex = 0) {
@@ -3864,7 +3483,7 @@ export const devicesMixin = {
 
     const state = this._hass?.states?.[entityId];
     const kind = this._templateSlotKind(meta.label, meta.icon);
-    const weatherTemperature = String(entityId).startsWith("weather.") && kind === "temperature";
+    const weatherTemperature = (String(entityId).startsWith("weather.") || entityId === "builtin:weather") && kind === "temperature";
     // A max width that never shrinks the value the panel just showed: the box
     // bound, but at least this run's own text width, so re-rendering the current
     // value through svg_text.py is a no-op fit and stays byte-identical, while a
@@ -3889,6 +3508,9 @@ export const devicesMixin = {
       // way to tell a word-translated slot from a plain numeric one and
       // fell back to the raw state.
       kind,
+      // The slot's own label, for the few values the backend has to work out
+      // per slot (waste.js's three dates off one calendar).
+      label: String(meta.label || ""),
       x: Math.round(x), y: Math.round(y), w: Math.round(boxWidth), h: Math.round(boxHeight),
       fallback: currentText,
       include_unit: !weatherTemperature,
@@ -4006,6 +3628,8 @@ export const devicesMixin = {
       return [...(root || documentNode).querySelectorAll("text")];
     };
     const bindings = [];
+    // Jednotky, které k číslu přikreslí backend sám: z podkladu pro obnovu se odstraní.
+    const figureUnits = [];
     this._templateAutomationBindingOverrides ||= {};
 
     for (let slotIndex = 0; slotIndex < request.templates.length; slotIndex += 1) {
@@ -4027,9 +3651,10 @@ export const devicesMixin = {
         const meta = { ...this._templateVariableMeta(template.variables[index], index), templateId: template.id };
         const rawBinding = String(this._templateBinding(template, meta) || "").trim();
         const entityId = rawBinding || (meta.automatic ? `internal:${meta.key}` : "");
-        if (!entityId || entityId.startsWith("literal:") || (!entityId.includes(".") && !entityId.startsWith("internal:"))) continue;
+        if (!entityId || entityId.startsWith("literal:") || (!entityId.includes(".") && !entityId.startsWith("internal:") && entityId !== "builtin:weather")) continue;
         const bindingKey = `${template.id}:${meta.key}`;
-        const marker = `QZ${index}X`;
+        // Malé písmeno ve značce prozradí šablonu, která hodnotu sází verzálkami.
+        const marker = `Qz${index}x`;
         this._templateAutomationBindingOverrides[bindingKey] = marker;
         let markedSvg = "";
         try {
@@ -4044,6 +3669,8 @@ export const devicesMixin = {
         let occurrence = 0;
         for (const { marked: markedNode, current: currentText } of this._alignTemplateTextRuns(markedTexts, currentTexts)) {
           const markedText = String(markedNode?.textContent || "");
+          // Jednotka vysázená zvlášť patří k vazbě svého čísla.
+          if (currentText?.hasAttribute?.("data-figunit")) continue;
           // A slot belongs to this variable when injecting the marker changed the
           // rendered text - whether the marker survived verbatim or the block
           // reformatted it (a number slot, an ellipsis clip, an empty value). The
@@ -4073,14 +3700,22 @@ export const devicesMixin = {
           // (number/ellipsis) has nothing stable to split on and gets none.
           let valuePrefix = "";
           let valueSuffix = "";
-          if (markedText.includes(marker)) {
-            const markerIndex = markedText.indexOf(marker);
-            valuePrefix = markedText.slice(0, markerIndex);
-            valueSuffix = markedText.slice(markerIndex + marker.length);
+          // Šablona v2 u zkráceného textu nese i celé znění (data-raw), takže se z něj „akt. “
+          // a podobné doplňky poznají, i když se na displej nevešly.
+          const markedFull = String(markedNode?.getAttribute?.("data-raw") ?? markedText);
+          const found = [marker, marker.toUpperCase()].find((item) => markedFull.includes(item)) || "";
+          if (found) {
+            const markerIndex = markedFull.indexOf(found);
+            valuePrefix = markedFull.slice(0, markerIndex);
+            valueSuffix = markedFull.slice(markerIndex + found.length);
           }
-          bindings.push(this._templateAutomationTextBinding(
+          const binding = this._templateAutomationTextBinding(
             currentDocument, currentText, entityId, meta, occurrence++, width, height, valuePrefix, valueSuffix, slotIndex
-          ));
+          );
+          if (found && found !== marker) binding.upper = true;
+          const unitNode = this._templateAutomationTextRecipe(binding, currentText, this._templateDisplayValue(template, index, ""));
+          if (unitNode) figureUnits.push(unitNode);
+          bindings.push(binding);
         }
       }
     }
@@ -4136,6 +3771,8 @@ export const devicesMixin = {
         // tier instead, which replaces the whole tagged group and therefore
         // cannot leave anything stale behind, whatever the box says.
         binding.capture = GRAPHIC_BINDING_CAPTURE_VERSION;
+        // Blok na rozděleném displeji se velikostí i tvarem řídí svou buňkou, ne celým displejem.
+        binding.canvas = [Math.round(slot.w), Math.round(slot.h)];
         node.setAttribute("id", binding.id);
         bindings.push(binding);
       }
@@ -4148,6 +3785,20 @@ export const devicesMixin = {
     // _blockRadarMap stamps it on both, and it never appears on an ordinary
     // customImage/dither block's <image>.
     const radarImages = [...currentDocument.querySelectorAll("image[data-radar-part]")];
+    // The tier of the whole radar slot (both blocks together), the same number
+    // _ensureTemplateRadarImage sent for the live preview.
+    let radarTier = 0;
+    if (radarImages.length) {
+      const boxes = radarImages.map((node) => {
+        const offset = this._templateAutomationNodeOffset(node);
+        const bx = offset.x + (Number(node.getAttribute("x")) || 0);
+        const by = offset.y + (Number(node.getAttribute("y")) || 0);
+        return [bx, by, bx + (Number(node.getAttribute("width")) || 0), by + (Number(node.getAttribute("height")) || 0)];
+      });
+      const totalW = Math.max(...boxes.map((b) => b[2])) - Math.min(...boxes.map((b) => b[0]));
+      const totalH = Math.max(...boxes.map((b) => b[3])) - Math.min(...boxes.map((b) => b[1]));
+      radarTier = this._radarTier(Math.round(totalW), Math.round(totalH));
+    }
     radarImages.forEach((radarImage, index) => {
       const part = radarImage.getAttribute("data-radar-part");
       const radarId = `template-radar-${part}-${index}`;
@@ -4179,12 +3830,22 @@ export const devicesMixin = {
         w: radarWidth,
         h: radarHeight,
       };
+      // Palette, language and proportion tier: the redesigned renderer draws
+      // them into the picture, so an automatic refresh has to ask for the same.
+      binding.palette = this._radarPaletteKey();
+      binding.language = this._uiLanguage?.() === "en" ? "en" : "cs";
+      binding.tier = radarTier;
       if (part === "sidebar") {
         binding.radar_part = "sidebar";
       } else {
         binding.country = this._activeMeteoradarCountry();
-        binding.show_precipitation = this._displayTemplateConfig?.meteoradar_show_precipitation !== false;
-        binding.show_wind = this._displayTemplateConfig?.meteoradar_show_wind === true;
+        const radarMode = radarImage.getAttribute("data-radar-mode");
+        if (radarMode === "country" || radarMode === "local") {
+          binding.mode = radarMode;
+          if (radarMode === "local") binding.range_km = Number(radarImage.getAttribute("data-radar-range")) || 100;
+        }
+        binding.show_flow = this._displayTemplateConfig?.meteoradar_show_flow !== false;
+        binding.flow_density = this._meteoradarFlowDensity();
       }
       bindings.push(binding);
     });
@@ -4193,8 +3854,9 @@ export const devicesMixin = {
     // whole template (background art, icons and all) is what makes an automatic
     // refresh reproduce a manual send exactly instead of guessing at what should
     // sit behind each value.
+    figureUnits.forEach((node) => node.remove());
     const svgTemplate = bindings.length ? currentDocument.documentElement.outerHTML : "";
-    const cleanBackground = await this._blankedDisplayTemplateBackground(currentDocument, bindings, width, height);
+    const cleanBackground = await this._blankedDisplayTemplateBackground(currentDocument, bindings, width, height, device);
     return { bindings, svgTemplate, cleanBackground };
     });
   },
@@ -4213,7 +3875,7 @@ export const devicesMixin = {
   // Not gated on text/camera bindings existing (unlike svgTemplate above) - a
   // chart/gauge-only design still benefits from a real clean background, since
   // paintOverlay is what would have baked their stale values in otherwise.
-  async _blankedDisplayTemplateBackground(currentDocument, bindings, width, height) {
+  async _blankedDisplayTemplateBackground(currentDocument, bindings, width, height, device = null) {
     const clone = currentDocument.cloneNode(true);
     for (const binding of bindings) {
       const elementId = String(binding.id || "");
@@ -4224,12 +3886,30 @@ export const devicesMixin = {
         node.removeAttribute("href");
         continue;
       }
-      if (["text", "ratio", "series", "history", "forecast", "calendar", "transit", "todo"].includes(binding.type)) {
+      if (["text", "ratio", "series", "history", "forecast", "calendar", "transit", "todo", "widget", "weather_icon"].includes(binding.type)) {
         node.remove();
       }
     }
+    // A manual send paints every designer element - lines, rectangles, circles,
+    // static text, pictures, blocks - on top of the template through
+    // paintOverlay. Leaving the callback out removed all of them, not just the
+    // bound widgets, so after the first automatic refresh only the bound values
+    // were left standing on an empty page. Only the elements the backend redraws
+    // itself (an entity-bound text/chart/gauge/signal/slider, see the bindings
+    // built in _displayTemplateEntityAutomation) stay out; everything else is
+    // static and belongs in the background.
+    const bound = (source) => (source?.type === "widget" ? this._widgetIsLive(source)
+      : Boolean(String(source?.entityId || "").trim()) && ["text", "chart", "gauge", "signal", "slider"].includes(source?.type));
     try {
-      return await this._rasterizeSvgStringToPng(clone.documentElement.outerHTML, width, height);
+      const request = this._currentDisplayTemplateSvgRequest(device);
+      const overlays = request ? this._collectTemplateOverlayBoxes({ ...request, width, height }, bound) : [];
+      if (overlays.length) await this._prepareTemplateOverlayImages(overlays, width, height);
+      return await this._rasterizeSvgStringToPng(
+        clone.documentElement.outerHTML,
+        width,
+        height,
+        overlays.length ? (context, w, h) => this._paintTemplateOverlays(context, overlays, w, h) : null,
+      );
     } catch {
       return ""; // falls back to the older tiers on the backend, same as a missing svg_template
     }
@@ -4319,19 +3999,29 @@ export const devicesMixin = {
     // elements here, not just whichever one happens to be open right now, or
     // charts/gauges placed in slot 2+ never produce a binding at all - not
     // "silently dropped", never created in the first place.
-    const activeEditorTemplateId = this._activeTemplateEditorStateId();
     const automationSlots = this._displayTemplateLayoutSlots(request.layout, width, height);
-    (request.templates || []).forEach((slotTemplate, slotIndex) => {
-      if (!slotTemplate) return;
+    let widgetCount = 0;
+    for (const [slotIndex, slotTemplate] of (request.templates || []).entries()) {
+      if (!slotTemplate) continue;
       const slot = automationSlots[slotIndex] || automationSlots[0] || { x: 0, y: 0, w: width, h: height };
-      const slotElements = slotTemplate.id === activeEditorTemplateId
-        ? (this._templateEditorElements || [])
-        : (this._templateEditorStates?.[slotTemplate.id]?.editor_elements
-          || (slotTemplate.user_created ? slotTemplate.editor_elements : [])
-          || []);
+      // prvky barevné varianty cílového displeje: automatická obnova musí kreslit totéž co odeslání
+      const variantScope = this._pushRenderingDevice(device?.address, null);
+      let slotElements;
+      try { slotElements = this._templateEditorElementsFor(slotTemplate); } finally { this._popRenderingDevice(variantScope); }
       for (const source of slotElements) {
       const item = this._quarterTurnedUserTemplateElement(source);
       const entityId = String(item.entityId || "").trim();
+      if (item.type === "widget") {
+        // Živý widget (vázaná entita / čas): po automatickém obnovení ho kreslí backend stejným interpretem.
+        if (this._widgetIsLive(item) && widgetCount < 64) {
+          const box = this._widgetPixelBox(item, slot);
+          bindings.push(this._widgetAutomationBinding(
+            item, `${String(item.id || `widget-${bindings.length + 1}`)}-slot${slotIndex}`, box.x, box.y, box.w, box.h,
+          ));
+          widgetCount += 1;
+        }
+        continue;
+      }
       if (!entityId || !["text", "chart", "gauge", "signal", "slider"].includes(item.type)) continue;
       const x = slot.x + px(item.x, slot.w);
       const y = slot.y + px(item.y, slot.h);
@@ -4365,83 +4055,19 @@ export const devicesMixin = {
         continue;
       }
 
-      if (item.type === "chart") {
-        bindings.push({
-          ...common,
-          type: "chart",
-          fallback: JSON.stringify((item.historyValues || []).map(Number).filter(Number.isFinite).slice(-Number(item.historyLimit || 10))),
-          chartType: ["bar", "area"].includes(item.variant) ? item.variant : "line",
-          maxPoints: Math.max(1, Math.min(20, Number(item.historyLimit || 10))),
-          history_mode: String(item.sampleInterval || "change") === "attribute" ? "attribute" : "rolling",
-          color: "red",
-          graphColor: "black",
-          strokeWidth: Math.max(1, Number(item.strokeWidth || 2)),
-          showGrid: item.showGrid !== false,
-          showAxes: item.variant !== "sparkline",
-          showValues: item.showValue !== false,
-          // _drawChart (panel-draw-charts.mixin.js) reads all of these from
-          // the same item - never captured before, so a manual send's title,
-          // axis labels, custom min/max and legend font size all silently
-          // reset to render.py's own defaults on every automatic refresh.
-          legendFontSize: Math.max(10, Math.min(24, Number(item.legendFontSize || 12))),
-          chartTitle: String(item.chartTitle || ""),
-          xLabel: String(item.xLabel || ""),
-          yLabel: String(item.yLabel || ""),
-          chartMin: item.chartMin != null && String(item.chartMin).trim() !== "" ? Number(item.chartMin) : "",
-          chartMax: item.chartMax != null && String(item.chartMax).trim() !== "" ? Number(item.chartMax) : "",
-          chartLabels: String(item.chartLabels || ""),
-          barColor: item.barColor || "red",
-        });
-        continue;
+      // Ukazatel, průběh, graf a signalizace: po automatické obnově je kreslí backend stejným
+      // interpretem widgetů jako náhled i ruční odeslání (panel-widgets-legacy.js).
+      await this._widgetsLoad();
+      await this._widgetPrepareIcons([item]);
+      const mapped = this._legacyWidget(item, true);
+      if (mapped) {
+        const box = this._widgetPixelBox(item, slot);
+        const binding = this._widgetAutomationBinding(mapped, common.id, box.x, box.y, box.w, box.h);
+        if (common.rotation) binding.rotation = common.rotation;
+        bindings.push(binding);
       }
-
-      if (item.type === "signal") {
-        bindings.push({
-          ...common,
-          type: "text",
-          status_icons: true,
-          status_on_symbol: item.showState === false ? String(item.text || "Aktivní") : `${String(item.text || "Stav")}  ON`,
-          status_off_symbol: item.showState === false ? String(item.text || "Vypnuto") : `${String(item.text || "Stav")}  OFF`,
-          status_on_values: "on,true,1,open,home,active,heat,heating,playing,unlocked",
-          fontSize: Math.max(8, Math.round(Number(item.fontSize || 10) * height / 128)),
-          minFontSize: 7,
-          bold: true,
-          textAlign: "center",
-          verticalAlign: "middle",
-          color: "black",
-        });
-        continue;
       }
-
-      const objectType = item.type === "slider" ? "slider" : (item.variant === "donut" ? "pie" : "gauge");
-      bindings.push({
-        ...common,
-        type: "layered",
-        entity_ids: [entityId],
-        canvas_width: w,
-        canvas_height: h,
-        default_symbol: "default",
-        fallback: "default",
-        layers: [{ id: "default", objects: [{
-          type: objectType,
-          entity_id: entityId,
-          entity_attribute: String(item.entityAttribute || ""),
-          x: 0, y: 0, w, h,
-          min_value: 0,
-          max_value: 100,
-          unit: item.showPercent === false ? "" : "%",
-          color: "red",
-          fill: "red",
-          stroke: "black",
-          stroke_width: Math.max(1, Number(item.strokeWidth || 2)),
-          show_value: item.showValue !== false,
-          show_arc: item.showTrack !== false,
-          show_needle: item.variant === "semicircle",
-          arc_mode: item.variant === "semicircle" ? "180" : "360",
-        }] }],
-      });
-      }
-    });
+    }
 
     bindings.push(...await this._templateFooterAutomationBindings(request, width, height));
     if (!bindings.length) return undefined;
@@ -4469,12 +4095,24 @@ export const devicesMixin = {
       software_version: Number(device.sw || 0),
       orientation: landscape ? "landscape" : "portrait",
       transform: this._displayTransform || "rotate_cw",
-      refresh_interval_seconds: Math.max(30, Math.min(86400, Number(this._refreshIntervalSeconds) || 600)),
-      refresh_trigger_mode: ["both", "change_only", "interval_only"].includes(this._refreshTriggerMode)
-        ? this._refreshTriggerMode
-        : "interval_only",
+      ...this._automationRefreshSettings(bindings),
       ...routing,
     };
+  },
+
+  // How often and by what the display refreshes itself. The built-in weather (Open-Meteo) has no entity
+  // whose change could be watched and its data only moves every 10 minutes, so a display using it
+  // refreshes by time: mode "interval_only" (never "change_only") and an interval of at least 10 minutes.
+  _automationRefreshSettings(bindings) {
+    let seconds = Math.max(30, Math.min(86400, Number(this._refreshIntervalSeconds) || 600));
+    let mode = ["both", "change_only", "interval_only"].includes(this._refreshTriggerMode) ? this._refreshTriggerMode : "interval_only";
+    const builtin = (bindings || []).some((binding) => binding?.entity_id === "builtin:weather"
+      || Object.values(binding?.slots || {}).some((cfg) => cfg?.entityId === "builtin:weather"));
+    if (builtin) {
+      seconds = Math.max(600, seconds);
+      if (mode === "change_only") mode = "interval_only";
+    }
+    return { refresh_interval_seconds: seconds, refresh_trigger_mode: mode };
   },
 
   _displayAutomationRouting(device, gatewayId = "") {
@@ -4514,8 +4152,7 @@ export const devicesMixin = {
         );
       }
     }
-    try {
-      return await this._hass.callWS({
+    const commit = (withKeep) => this._hass.callWS({
         type: "dratek_eink/commit_design_upload",
         upload_id: uploadId,
         address: payload.address,
@@ -4530,7 +4167,22 @@ export const devicesMixin = {
         // write fails. Absent or 0 keeps the old behaviour: fail once, stay
         // failed. See MAX_RETRY_BUDGET in ws_sending.py for the ceiling.
         retry_budget: Number(payload.retry_budget) || 0,
+        // Only sent when set: a backend that has not been restarted yet since the
+        // lock was added rejects keys it does not know.
+        ...(payload.override_lock === true ? { override_lock: true } : {}),
+        ...(withKeep && payload.keep_automation === true ? { keep_automation: true } : {}),
       });
+    try {
+      try {
+        return await commit(true);
+      } catch (err) {
+        // A backend that has not been restarted since keep_automation was added
+        // rejects the whole call for the unknown key: send the old way instead of failing.
+        if (payload.keep_automation === true && /extra keys not allowed|keep_automation/i.test(String(this._message(err)))) {
+          return await commit(false);
+        }
+        throw err;
+      }
     } catch (err) {
       throw new Error(`Home Assistant nezařadil přijatý obrázek do fronty: ${this._message(err)}`);
     }
@@ -4539,9 +4191,19 @@ export const devicesMixin = {
   async _sendDisplayTemplatePreview() {
     const device = this._device();
     if (!device || !this._hass || this._templateSending) return;
+    // Every path to this send (button, retry in the send dialog) ends here. A locked
+    // display takes new content only after the user's confirmation and stays locked;
+    // the button asks before the send starts, other paths are asked here.
+    let overrideLock = false;
+    if (this._isDisplayLocked?.(device)) {
+      overrideLock = this._dlOverride === this._dlAddress(device) || await this._dlConfirmSendLocked(device);
+      this._dlOverride = "";
+      if (!overrideLock || this._templateSending) return;
+    }
     this._templateSending = true;
     this._templateSendResult = null;
     let image = "";
+    let sentConfig = null;
     const sendButton = this.shadowRoot.querySelector("[data-template-send]");
     if (sendButton) {
       sendButton.disabled = true;
@@ -4556,6 +4218,9 @@ export const devicesMixin = {
       }
       await this._saveDisplayTemplateDraft();
       image = await this._renderCurrentDisplayTemplateImage(device);
+      // Exactly the configuration this image was rendered from; stored with the
+      // draft once the write succeeds so a later visit can show what is on the display.
+      sentConfig = structuredClone(this._displayTemplateDraftPayload(device));
       const gatewayId = String(this._selectedGatewayId || "");
       const payload = {
         address: device.address,
@@ -4565,6 +4230,7 @@ export const devicesMixin = {
         orientation: this._displayTemplateOrientation === "portrait" ? "portrait" : "landscape",
         transform: this._displayTransform || "rotate_cw",
         template_ids: [...this._assignedDisplayTemplates(device)],
+        ...(overrideLock ? { override_lock: true } : {}),
       };
       payload.automation = await this._displayTemplateEntityAutomation(image, device, gatewayId);
       // A design with nothing bound has nothing to refresh, so any automation
@@ -4581,6 +4247,10 @@ export const devicesMixin = {
           // must not fail a send that otherwise worked.
         }
       }
+      // The backend creates the automatic update once the write is confirmed;
+      // step 3 of the detail shows "will be switched on" until the record appears.
+      if (payload.automation) this._autoExpectStart?.(device.address);
+      else this._autoExpectClear?.(device.address);
       const result = gatewayId
         ? await this._hass.callWS({
           type: "dratek_eink/gateways/send_design",
@@ -4590,18 +4260,28 @@ export const devicesMixin = {
         : await this._sendLocalDisplayDesignChunked(payload);
       if (result?.ok === false) throw new Error(result.error || "Odeslání se nezdařilo.");
       if (result?.queued) {
+        // Accepted by Home Assistant's write queue: the display will show this
+        // configuration, so it is the one to restore (the preview image is only
+        // remembered once the write itself is known to have finished).
+        this._rememberSentTemplateConfig(device, sentConfig);
         this._templateSendResult = {
           ok: true,
           message: `Náhled byl zařazen do fronty přes ${gatewayId ? "zvolenou gateway" : "Home Assistant Bluetooth"}. Průběh a případnou chybu uvidíte na kartě Fronta zápisu.`,
         };
       } else {
-        this._rememberSentDisplayPreview(device, image);
+        this._rememberSentDisplayPreview(device, image, sentConfig);
+        this._saveCurrentDeviceDraft();
         this._templateSendResult = {
           ok: true,
           message: `Náhled byl úspěšně zapsán přes ${gatewayId ? "zvolenou gateway" : "Home Assistant Bluetooth"}.${payload.automation ? " Navázané hodnoty se nyní aktualizují automaticky po změně." : " Další zápis proběhne pouze ručně."}`,
         };
       }
       await this._loadQueue?.(true);
+      if (payload.automation) {
+        // Not queued = already written, so the record must exist by now.
+        await this._loadAutomations?.(false);
+        this._autoSettleAll?.(result?.queued ? "" : String(device.address || "").toUpperCase());
+      }
     } catch (err) {
       const websocketMessage = this._message(err);
       await this._loadQueue?.(false);
@@ -4611,7 +4291,8 @@ export const devicesMixin = {
         && ["design", "partial_design"].includes(job.operation)
       );
       if (latestJob?.status === "succeeded") {
-        this._rememberSentDisplayPreview(device, image);
+        this._rememberSentDisplayPreview(device, image, sentConfig);
+        this._saveCurrentDeviceDraft();
         this._templateSendResult = {
           ok: true,
           message: "Přenos byl dokončen. Home Assistant pouze ztratil odpověď websocketu.",
@@ -4628,6 +4309,7 @@ export const devicesMixin = {
           || websocketMessage
         ).trim();
         this._templateSendResult = { ok: false, message: `Odeslání selhalo: ${transferMessage}` };
+        this._autoExpectClear?.(device.address);
       }
     } finally {
       this._templateSending = false;
@@ -4646,7 +4328,7 @@ export const devicesMixin = {
     }
   },
 
-  _rememberSentDisplayPreview(device, image) {
+  _rememberSentDisplayPreview(device, image, sentConfig = null) {
     const address = String(device?.address || "").toUpperCase();
     if (!address || !String(image || "").startsWith("data:image/")) return;
     const base = this._baseDisplaySize(device);
@@ -4666,9 +4348,18 @@ export const devicesMixin = {
       preview_height: height,
       preview_orientation: portrait ? "portrait" : "landscape",
       sent_template_ids: [...this._assignedDisplayTemplates(device)],
+      ...(sentConfig ? { sent_template_config: sentConfig } : {}),
     };
     this._forgetCachedDisplayImages(address);
     this._saveCachedDeviceDrafts?.();
+  },
+
+  _rememberSentTemplateConfig(device, sentConfig) {
+    const address = String(device?.address || "").toUpperCase();
+    if (!address || !sentConfig) return;
+    this._deviceDrafts ||= {};
+    this._deviceDrafts[address] = { ...(this._deviceDrafts[address] || {}), sent_template_config: sentConfig };
+    this._saveCurrentDeviceDraft();
   },
 
   _findSvgDeep(root) {
@@ -4704,24 +4395,10 @@ export const devicesMixin = {
     if (this._ditheredPreviewPending) delete this._ditheredPreviewPending[key];
   },
 
-  // What the tile remembers has to be what the panel was given, so it comes from
-  // the same builder rather than from a second rendering of its own.
-  async _captureCurrentDisplayTemplatePreview() {
-    const device = this._device();
-    if (!device) return false;
-    try {
-      const image = await this._renderCurrentDisplayTemplateImage(device);
-      this._rememberSentDisplayPreview(device, image);
-      return true;
-    } catch (err) {
-      console.warn("DRATEK eInk template preview capture failed:", err);
-      return false;
-    }
-  },
-
   _renderTemplatePhysicalDevicePreview(device, templates, orientation, layout, autoFit = false) {
     const address = String(device.address || "").toUpperCase();
-    const renderingScope = this._pushRenderingDevice(address);
+    const previewPalette = this._previewPaletteFor(device);
+    const renderingScope = this._pushRenderingDevice(address, previewPalette);
     try {
       const base = this._baseDisplaySize(device);
       const sourceWidth = orientation === "portrait" ? Math.min(base.width, base.height) : Math.max(base.width, base.height);
@@ -4748,7 +4425,7 @@ export const devicesMixin = {
       const hasConfigWarning = visibleTemplates.some((template) => this._templateBindingStatus(template).state !== "complete");
       const layoutSlots = this._displayTemplateLayoutSlots(layout, sourceWidth, sourceHeight);
       const primaryFillsDisplay = autoFit || !large400Layout;
-      const ditherKey = autoFit ? this._escape(JSON.stringify({
+      const ditherKey = autoFit ? this._escape(this._compactStateKey({
         t: visibleTemplates.map((template) => template.id),
         o: orientation,
         l: layout,
@@ -4756,13 +4433,12 @@ export const devicesMixin = {
         a: this._templateElementAdjustments || null,
         e: this._templateEditorElements || null,
         d: this._deviceDrafts?.[address] || null,
+        p: previewPalette || null,
       })) : "";
-      return `<div class="template-physical-preview device-preview-wrap" style="--template-preview-zoom:${previewZoom}">
-        <div class="device-preview-fit" style="--frame-ratio:${(outerWidth / outerHeight).toFixed(4)};--preview-width:${Math.min(620, Math.max(250, Math.round(470 * outerWidth / outerHeight)))}px">
-          <svg class="device-preview-designer-svg" viewBox="0 0 ${outerWidth} ${outerHeight}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Náhled šablony v rámečku displeje">
-            <foreignObject x="0" y="0" width="${outerWidth}" height="${outerHeight}">
-              <div xmlns="http://www.w3.org/1999/xhtml" class="designer-device-stage device-preview-designer-copy designer-stage-${orientation}" style="--designer-stage-width:${outerWidth}px;--designer-stage-height:${outerHeight}px;--designer-frame-ratio:${frameRatio.toFixed(4)};--designer-frame-width:${frameWidth}px;--designer-frame-rotation:${orientation === "portrait" ? "90deg" : "0deg"};--designer-screen-width:${sourceWidth}px;--designer-screen-height:${sourceHeight}px;--designer-body-width:${baseWidth}px;--device-frame-radius:${frameRadius}px">
-                <div class="designer-device-bezel ${pe29Layout ? "designer-device-pe29" : ""} ${labelledLargeLayout ? "designer-device-large400" : ""} ${wide800Layout ? "designer-device-wide800" : ""} designer-device-landscape">${labelledLargeLayout ? `<span class="device-large400-top-band"></span><span class="device-large400-bottom-band"><span class="device-large400-label">${this._renderDeviceBarcode(address, true)}<span class="device-large400-mac">${this._escape(address)}</span></span></span>` : pe29Layout ? `<span class="designer-device-identification"><span class="designer-device-code">${this._escape(physicalCode)}</span>${this._renderDeviceBarcode(physicalCode, false)}</span>` : `<span class="designer-device-code">${this._escape(physicalCode)}</span>`}</div>
+      return `<div class="template-physical-preview device-preview-wrap preview-template" style="--template-preview-zoom:${previewZoom}">
+        ${bezelOpen(sourceWidth, sourceHeight, "", address)}<svg class="dz-bz-svg" viewBox="0 0 ${sourceWidth} ${sourceHeight}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Náhled šablony v rámečku displeje">
+            <foreignObject x="0" y="0" width="${sourceWidth}" height="${sourceHeight}">
+              <div xmlns="http://www.w3.org/1999/xhtml" class="designer-device-stage device-preview-designer-copy designer-stage-${orientation}" style="--designer-stage-width:${sourceWidth}px;--designer-stage-height:${sourceHeight}px;--designer-frame-width:${frameWidth}px;--designer-screen-width:${sourceWidth}px;--designer-screen-height:${sourceHeight}px">
                 <div class="designer-device-screen template-designer-screen" data-has-config-warning="${hasConfigWarning ? "true" : "false"}">
                   <div class="template-device-layout layout-${layout} ${layoutTransposed ? "is-layout-transposed" : ""} ${large400Layout ? "is-large-display" : "is-small-display"}" style="--layout-columns:${layoutColumns};--layout-rows:${layoutRows}">
                     ${visibleTemplates.map((template, index) => {
@@ -4771,30 +4447,18 @@ export const devicesMixin = {
                       return this._renderDisplayTemplateSurface(template, large400Layout ? (autoFit ? slotFormat : template?.user_created ? (orientation === "landscape" ? "wide" : "narrow") : (index ? "narrow" : (this._displayTemplateFormats?.primary || "narrow"))) : (orientation === "landscape" ? "wide" : "narrow"), index === 0, index === 0 ? "primary" : index === 1 ? "secondary" : `slot-${index + 1}`, autoFit || !large400Layout, large400Layout ? (index ? "small" : (this._displayTemplateSizes?.primary || "large")) : "large", autoFit, primaryFillsDisplay ? slotGeometry.w : 0, primaryFillsDisplay ? slotGeometry.h : 0);
                     }).join("")}
                   </div>
-                  ${autoFit ? `<canvas class="template-dithered-preview" data-dithered-preview="${ditherKey}" data-dithered-address="${this._escape(address)}" width="${sourceWidth}" height="${sourceHeight}"></canvas>` : ""}
+                  ${autoFit ? `<canvas class="template-dithered-preview" data-dithered-preview="${ditherKey}" data-dithered-address="${this._escape(address)}" data-dithered-palette="${this._escape(previewPalette || "")}" width="${sourceWidth}" height="${sourceHeight}"></canvas>` : ""}
                 </div>
               </div>
             </div>
           </foreignObject>
-        </svg>
-      </div>
+        </svg>${bezelClose()}
     </div>`;
     } finally {
       this._popRenderingDevice(renderingScope);
     }
   },
 
-  _renderTemplateEditorTools() {
-    const categories = [
-      ["blocks", "view-dashboard-variant-outline", "Prvky šablon"],
-      ["text", "format-text", "Text"], ["shapes", "shape-outline", "Tvary"], ["icons", "emoticon-outline", "Ikony"],
-      ["codes", "qrcode", "Kódy"],
-      ["charts", "chart-box-outline", "Grafy"], ["gauges", "gauge", "Ukazatele"], ["controls", "toggle-switch-outline", "Signalizace"],
-      ["images", "image-outline", "Obrázky"], ["layers", "layers-triple-outline", "Vrstvy"],
-    ];
-    const active = String(this._templateElementPaletteCategory || "");
-    return `<nav class="template-tool-rail" aria-label="Kategorie prvků">${categories.map(([id, icon, title]) => `<button type="button" class="${active === id ? "is-active" : ""}" data-template-palette-category="${id}" title="${title}" aria-label="${title}" aria-pressed="${active === id}"><ha-icon icon="mdi:${icon}"></ha-icon></button>`).join("")}</nav>`;
-  },
 
   _renderTemplateElementPalette() {
     const category = String(this._templateElementPaletteCategory || "");
@@ -4890,10 +4554,10 @@ export const devicesMixin = {
       return "";
     }
     const number = (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
-    const field = (title, prop, value, min = 0, max = 100, step = 1, suffix = "%") => `<label class="template-property-field"><span>${title}</span><div><input type="number" min="${min}" max="${max}" step="${step}" value="${number(value)}" data-template-element-prop="${prop}"><small>${suffix}</small></div></label>`;
+    const field = (title, prop, value, min = 0, max = 100, step = 1, suffix = "%") => `<label class="template-property-field"><span>${title}</span><div><input type="number" min="${min}" max="${max}" step="${step}" value="${Math.round(number(value) * 100) / 100}" data-template-element-prop="${prop}"><small>${suffix}</small></div></label>`;
     const textField = (title, prop, value, placeholder = "") => `<label class="template-property-wide"><span>${title}</span><input type="text" value="${this._escape(value ?? "")}" data-template-element-prop="${prop}" placeholder="${this._escape(placeholder)}"></label>`;
     const freeNumber = (title, prop, value, placeholder = "Automaticky") => `<label class="template-property-wide"><span>${title}</span><input type="number" step="any" value="${value === "" || value == null ? "" : this._escape(value)}" data-template-element-prop="${prop}" placeholder="${placeholder}"></label>`;
-    const editorColors = [["#111111", "Černá"], ["#d71912", "Červená"], ...(this._displaySupportsYellow() ? [["#f4c400", "Žlutá"]] : []), ["#ffffff", "Bílá"]];
+    const editorColors = this._activePreviewPalette() === "bw" ? [["#111111", "Černá"], ["#ffffff", "Bílá"]] : [["#111111", "Černá"], ["#d71912", "Červená"], ...(this._displaySupportsYellow() ? [["#f4c400", "Žlutá"]] : []), ...(this._extendedPaletteKey() ? [["#1a8f3c", "Zelená"], ["#1c4fa0", "Modrá"], ...(this._extendedPaletteKey() === "bwrgbyo" ? [["#f07800", "Oranžová"]] : [])] : []), ["#ffffff", "Bílá"]];
     const colors = (prop, value, allowTransparent = false, inheritTitle = "") => `<div class="template-property-colors" data-template-color-group="${prop}">${inheritTitle ? `<button type="button" class="is-inherit ${value === "" ? "is-selected" : ""}" data-template-element-color="${prop}:" title="${this._escape(inheritTitle)}"><ha-icon icon="mdi:link-variant"></ha-icon></button>` : ""}${allowTransparent ? `<button type="button" class="is-transparent ${value === "transparent" ? "is-selected" : ""}" data-template-element-color="${prop}:transparent" title="Bez barvy"><ha-icon icon="mdi:water-off-outline"></ha-icon></button>` : ""}${editorColors.map(([color, title]) => `<button type="button" style="--swatch:${color}" class="${value === color ? "is-selected" : ""}" data-template-element-color="${prop}:${color}" title="${title}"></button>`).join("")}</div>`;
     const toggles = (items) => `<div class="template-component-toggles">${items.map(([prop, label]) => `<label><input type="checkbox" data-template-element-toggle="${prop}" ${item[prop] !== false ? "checked" : ""}><span><i></i>${label}</span></label>`).join("")}</div>`;
     const intervalOptions = [["change", "Při každé změně"], ["minute", "Nejvýše 1× za minutu"], ["hour", "Nejvýše 1× za hodinu"], ["day", "Nejvýše 1× denně"], ["week", "Nejvýše 1× týdně"]];
@@ -4981,7 +4645,7 @@ export const devicesMixin = {
     element.style.position = "relative";
     element.style.zIndex = String(Number(adjustment.order || 0));
     element.classList.toggle("is-locked", !!adjustment.locked);
-    const color = { black: "#111111", red: "#d71912", yellow: this._displaySupportsYellow() ? "#f4c400" : "#d71912", white: "#ffffff" }[adjustment.color];
+    const color = { black: "#111111", red: "#d71912", yellow: this._displaySupportsYellow() ? "#f4c400" : "#d71912", green: this._extendedPaletteKey() ? "#1a8f3c" : "#111111", blue: this._extendedPaletteKey() ? "#1c4fa0" : "#111111", white: "#ffffff" }[adjustment.color];
     if (color) {
       element.style.color = color;
       [element, ...element.querySelectorAll("path,rect,circle,ellipse,line,polyline,polygon,text")].forEach((node) => {
@@ -5093,6 +4757,7 @@ export const devicesMixin = {
       // a fill or a border here would frame every block with a box no prepared
       // template has.
       block: { w: 70, h: 20, fill: "transparent", stroke: "transparent", strokeWidth: 0, radius: 0, blockKind: "text" },
+      widget: { w: 30, h: 30, fill: "transparent", stroke: "transparent", strokeWidth: 0, radius: 0, widget: "", props: {}, bindings: {} },
     }[type] || { w: 30, h: 20, fill: "transparent" };
     const legacy = source.w === undefined || source.h === undefined;
     const w = Math.max(2, Math.min(100, Number(source.w ?? defaults.w)));
@@ -5103,8 +4768,14 @@ export const devicesMixin = {
       const normalized = String(value ?? fallback).toLowerCase();
       if (transparent && normalized === "transparent") return "transparent";
       if (["#fff", "#ffffff", "white"].includes(normalized)) return "#ffffff";
+      if (this._activePreviewPalette?.() === "bw") return "#111111";
       if (["#e31b1b", "#d71912", "#f00", "#ff0000", "red"].includes(normalized)) return "#d71912";
       if (["#f4c400", "#ffd400", "#ffff00", "yellow"].includes(normalized)) return this._displaySupportsYellow() ? "#f4c400" : "#d71912";
+      if (this._extendedPaletteKey()) {
+        if (["#1a8f3c", "green"].includes(normalized)) return "#1a8f3c";
+        if (["#1c4fa0", "blue"].includes(normalized)) return "#1c4fa0";
+        if (["#f07800", "orange"].includes(normalized) && this._extendedPaletteKey() === "bwrgbyo") return "#f07800";
+      }
       return "#111111";
     };
     // Part colours are stored empty when untouched, which is what "inherit
@@ -5113,7 +4784,7 @@ export const devicesMixin = {
     // saved.
     const partColor = (value) => {
       const normalized = String(value ?? "").trim().toLowerCase();
-      return ["#111111", "#d71912", "#f4c400", "#ffffff", "transparent"].includes(normalized) ? normalized : "";
+      return ["#111111", "#d71912", "#f4c400", "#ffffff", "#1a8f3c", "#1c4fa0", "#f07800", "transparent"].includes(normalized) ? normalized : "";
     };
     // A textarea hands back \r\n on Windows, and the same string is what
     // render.py splits on \n alone. Normalising once, here, is what keeps a
@@ -5143,6 +4814,10 @@ export const devicesMixin = {
       adjustments: structuredClone(this._templateElementAdjustments || {}),
       selectedElementId: String(this._selectedTemplateEditorElementId || ""),
       selectedPart: String(this._selectedTemplatePart || ""),
+      multi: [...(this._e3Multi || [])],
+      variantView: this._variantView || null,
+      variantBase: this._variantView ? structuredClone(this._variantBase) : null,
+      variants: structuredClone(this._templateVariants || {}),
     };
   },
 
@@ -5161,8 +4836,12 @@ export const devicesMixin = {
     if (!snapshot) return;
     this._templateEditorElements = structuredClone(snapshot.elements || []);
     this._templateElementAdjustments = structuredClone(snapshot.adjustments || {});
+    this._variantView = snapshot.variantView || null;
+    this._variantBase = snapshot.variantView ? structuredClone(snapshot.variantBase) : null;
+    this._templateVariants = structuredClone(snapshot.variants || {});
     this._selectedTemplateEditorElementId = String(snapshot.selectedElementId || "");
     this._selectedTemplatePart = String(snapshot.selectedPart || "");
+    this._e3Multi = Array.isArray(snapshot.multi) ? [...snapshot.multi] : [];
     this._templateOverlayDrag = null;
     this._templatePropertyHistoryKey = "";
     this._templateSaveResult = null;
@@ -5215,6 +4894,7 @@ export const devicesMixin = {
     if (type === "block" && this._templateBlockSpec?.(item.blockKind)?.square) this._fitTemplateElementVisualAspect(item, 1);
     item.x = Math.max(0, Math.min(100 - item.w, Number(position?.x ?? 50) - item.w / 2));
     item.y = Math.max(0, Math.min(100 - item.h, Number(position?.y ?? 50) - item.h / 2));
+    if (type === "widget" && !position && this._widgetFreeSpot) Object.assign(item, this._widgetFreeSpot(item));
     this._templateEditorElements.push(item);
     this._selectedTemplateEditorElementId = item.id;
     this._selectedTemplatePart = "";
@@ -5223,38 +4903,18 @@ export const devicesMixin = {
     this._paint();
   },
 
-  _quantizeImportedTemplatePixel(red, green, blue, alpha = 255) {
-    if (alpha < 40) return [255, 255, 255, 255];
-    // Imported assets are stored in the complete four-colour palette.  The
-    // target display is deliberately not consulted here: keeping yellow in
-    // the reusable source lets a four-colour panel render it as yellow, while
-    // the final device quantizer maps it to red on a three-colour panel.
-    const yellow = red >= 161 && green >= 128 && blue < 96;
-    if (yellow) return [244, 196, 0, 255];
-    // Restore the colour classifier used by the original canvas designer.
-    // A nearest-palette calculation turns beige, brown and warm greys red even
-    // though the source is not red.  The physical panel has a separate red
-    // pigment, so only pixels with a genuinely dominant red channel may use it.
-    const redScore = red - Math.max(green, blue);
-    const luminance = (38 * red + 75 * green + 15 * blue) >> 7;
-    // The extra channel ratios keep skin, beige and warm paper tones out of the
-    // red plane while still mapping saturated red, orange and magenta correctly.
-    if (redScore > 45 && red > 120 && green < red * 0.68 && blue < red * 0.72) {
-      return [220, 20, 12, 255];
-    }
-    if (luminance < 160) return [0, 0, 0, 255];
-    return [255, 255, 255, 255];
-  },
-
   _ditherImportedTemplateImageData(pixels, width, height, paletteKey = "") {
-    const supportsYellow = paletteKey === "bwry"
+    const supportsYellow = paletteKey === "bwry" || paletteKey === "bwrgby" || paletteKey === "bwrgbyo"
       || (paletteKey !== "bwr" && this._displaySupportsYellow?.(this._device?.() ?? null) === true);
     // Keep the natural v0.1.292 colour mapping: choose the physically nearest
     // ink in plain RGB space, then distribute only the quantization error.
     // The only change is that each hardware family gets its own real palette.
-    const palette = supportsYellow
-      ? [[255, 255, 255], [0, 0, 0], [220, 20, 12], [244, 196, 0]]
-      : [[255, 255, 255], [0, 0, 0], [220, 20, 12]];
+    const extendedKey = paletteKey === "bwrgby" || paletteKey === "bwrgbyo" ? paletteKey : "";
+    const palette = extendedKey
+      ? [INKS.white, INKS.black, INKS.red, INKS.yellow, ...PALETTES[extendedKey].slice(4).map((name) => INKS[name])].map((ink) => ink.master)
+      : supportsYellow
+        ? [[255, 255, 255], [0, 0, 0], [220, 20, 12], [244, 196, 0]]
+        : [[255, 255, 255], [0, 0, 0], [220, 20, 12]];
     const original = new Uint8ClampedArray(pixels.data);
     const work = new Float32Array(pixels.data.length);
     // Recover depth before reducing the photograph to physical inks. A small
@@ -5701,8 +5361,23 @@ export const devicesMixin = {
     }
   },
 
+  // Nahrávané obrázky: jen skutečné obrázky a rozumná velikost (dataURL se ukládá do konceptu).
+  _imageFileProblem(file) {
+    if (!file) return "Nebyl vybrán žádný soubor.";
+    if (file.type && !/^image\//i.test(file.type)) return "Soubor není obrázek. Vyberte prosím PNG, JPG, GIF nebo WebP.";
+    if (Number(file.size) > 20 * 1024 * 1024) return "Obrázek je příliš velký (limit 20 MB).";
+    return "";
+  },
+
   _importCustomImageTemplate(file) {
     if (!file) return;
+    const problem = this._imageFileProblem(file);
+    if (problem) {
+      this._templateSendResult = { ok: false, message: problem };
+      this._render();
+      this._paint?.();
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => this._convertCustomImageTemplateSource(reader.result, file.name || "Vlastní obrázek")
       .catch((error) => {
@@ -5781,9 +5456,21 @@ export const devicesMixin = {
 
   _importTemplateEditorImage(file, position = null) {
     if (!file) return;
+    const problem = this._imageFileProblem(file);
+    if (problem) {
+      this._templateSaveResult = { ok: false, message: problem };
+      this._render();
+      this._paint?.();
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       const image = new Image();
+      image.onerror = () => {
+        this._templateSaveResult = { ok: false, message: "Obrázek se nepodařilo načíst. Zkuste jiný soubor." };
+        this._render();
+        this._paint?.();
+      };
       image.onload = () => {
         const scale = Math.min(1, 240 / Math.max(image.width, image.height));
         const width = Math.max(1, Math.round(image.width * scale));
@@ -5855,9 +5542,9 @@ export const devicesMixin = {
     return !["", "0", "off", "false", "no", "closed", "unavailable", "unknown", "none", "null"].includes(normalized);
   },
 
-  _refreshTemplateEntityElements(now = Date.now()) {
-    let changed = false;
-    for (const item of this._templateEditorElements || []) {
+  _refreshTemplateEntityElements(now = Date.now(), list = null) {
+    let changed = !list && this._variantView && this._variantBase ? Boolean(this._refreshTemplateEntityElements(now, this._variantBase.elements)) : false;
+    for (const item of list || this._templateEditorElements || []) {
       if (!["text", "chart", "gauge", "signal", "slider"].includes(item.type) || !item.entityId) continue;
       if (item.type === "text") {
         const text = this._templateElementEntityText(item);
@@ -5884,8 +5571,8 @@ export const devicesMixin = {
       const numeric = Number(String(raw).replace(",", "."));
       if (!Number.isFinite(numeric)) continue;
       if (item.type !== "chart") {
-        const next = Math.max(0, Math.min(100, numeric));
-        if (item.value !== next) { item.value = next; changed = true; }
+        // skutečná hodnota entity (rozsah ukazatele ořízne jen kresbu, ne vypsané číslo)
+        if (item.value !== numeric) { item.value = numeric; changed = true; }
         continue;
       }
       item.historyValues = Array.isArray(item.historyValues) ? item.historyValues.map(Number).filter(Number.isFinite) : [];
@@ -5903,7 +5590,7 @@ export const devicesMixin = {
       }
       if (item.value !== numeric) { item.value = numeric; changed = true; }
     }
-    if (changed && this._rendered) {
+    if (changed && this._rendered && !list) {
       window.clearTimeout(this._templateEntityHistorySaveTimer);
       this._templateEntityHistorySaveTimer = window.setTimeout(() => this._saveDisplayTemplateDraft?.().catch(() => {}), 1200);
     }
@@ -5941,8 +5628,8 @@ export const devicesMixin = {
     const handles = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
     const canvasRotation = this._userTemplateCanvasRotationStyle(template, targetOrientation, targetRatio);
     const sourceElements = String(template?.id || "") === String(this._selectedDisplayTemplateId || "")
-      ? (this._templateEditorElements || [])
-      : (template?.editor_elements || this._templateEditorStates?.[template?.id]?.editor_elements || []);
+      ? this._variantActiveElements()
+      : this._variantElementsFor(template, template?.editor_elements || this._templateEditorStates?.[template?.id]?.editor_elements || [], template?.palette_variants ?? this._templateEditorStates?.[template?.id]?.palette_variants);
     return `<div class="template-editor-overlays ${canvasRotation.turn ? "is-whole-canvas-rotated" : ""}" style="${canvasRotation.style}">${sourceElements.map((raw) => {
       const normalized = this._normalizeTemplateEditorElement(raw);
       if (String(template?.id || "") === String(this._selectedDisplayTemplateId || "")) Object.assign(raw, normalized);
@@ -6194,20 +5881,6 @@ export const devicesMixin = {
     return this._templateOptionState(template, option);
   },
 
-  _renderTemplateOptionSettings(template) {
-    const options = template?.options || [];
-    if (!options.length) return "";
-    return `<div class="template-option-settings">${options.map(([option, label, help]) => {
-      const stored = this._displayTemplateOptions?.[`${template.id}:${option}`];
-      const active = stored === undefined ? this._templateOptionDefault(template, option) : !!stored;
-      const bound = this._templateEntityForKind(template, [option]);
-      return `<label class="template-option-switch ${active ? "is-active" : ""}">
-        <input type="checkbox" data-template-option="${this._escape(`${template.id}:${option}`)}" ${active ? "checked" : ""}>
-        <span><strong>${this._escape(label)}</strong><small>${this._escape(help)}${bound ? ` Řídí i entita ${bound}.` : ""}</small></span>
-      </label>`;
-    }).join("")}</div>`;
-  },
-
   // ------------------------------------------------------- live template data ---
 
   // Home Assistant stopped publishing forecasts as a weather attribute in 2024.4;
@@ -6216,6 +5889,8 @@ export const devicesMixin = {
   // Rendering is synchronous, so the fetch fills a cache and asks for a repaint when
   // it lands - the same shape the icon warm-up uses.
   _templateForecast(entityId) {
+    // The built-in source (or a weather entity that is not available): same rows as weather.get_forecasts.
+    if (entityId && this._builtinWeatherApplies(entityId)) return this._builtinWeatherEntries("daily");
     if (!entityId || !this._hass?.callService) return null;
     this._templateForecastCache ||= new Map();
     if (this._templateForecastCache.has(entityId)) return this._templateForecastCache.get(entityId);
@@ -6300,9 +5975,9 @@ export const devicesMixin = {
   // array (spot prices, a soil-moisture list) - and needs no call at all. A
   // thermostat has neither: `climate.*` carries one number for right now, and
   // the only place its past lives is the recorder.
-  _templateHistorySeries(entityId, hours = 12, points = 24) {
+  _templateHistorySeries(entityId, hours = 12, points = 24, daily = false) {
     if (!entityId || !this._hass?.callWS) return null;
-    const key = `${entityId}:${hours}:${points}`;
+    const key = `${entityId}:${hours}:${points}${daily ? ":daily" : ""}`;
     this._templateHistoryCache ||= new Map();
     if (this._templateHistoryCache.has(key)) return this._templateHistoryCache.get(key);
     this._templateHistoryCache.set(key, null);
@@ -6325,6 +6000,25 @@ export const devicesMixin = {
       .then((response) => {
         const rows = response?.[entityId];
         if (!Array.isArray(rows)) return;
+        if (daily) {
+          // One value per local calendar day: the day's peak, which for a
+          // daily-reset counter is that day's total.
+          const peaks = new Map();
+          for (const entry of rows) {
+            const value = Number(entry?.s ?? entry?.state);
+            const stamp = entry?.lu ?? entry?.last_updated ?? entry?.lc ?? entry?.last_changed;
+            const time = typeof stamp === "number" ? stamp * 1000 : Date.parse(stamp);
+            if (!Number.isFinite(value) || !Number.isFinite(time)) continue;
+            const day = new Date(time);
+            const dayKey = `${day.getFullYear()}-${day.getMonth()}-${day.getDate()}`;
+            peaks.set(dayKey, Math.max(peaks.has(dayKey) ? peaks.get(dayKey) : -Infinity, value));
+          }
+          const week = [...peaks.values()].slice(-Math.max(2, points));
+          if (week.length < 2) return;
+          this._templateHistoryCache.set(key, week);
+          this._scheduleTemplateDataRepaint();
+          return;
+        }
         const numbers = rows
           .map((entry) => Number(climate ? (entry?.a?.current_temperature ?? entry?.attributes?.current_temperature) : (entry?.s ?? entry?.state)))
           .filter(Number.isFinite);
@@ -6458,6 +6152,9 @@ export const devicesMixin = {
   // bound or how the forecast changed.
   _templateCurrentConditionIcon(template, fallback) {
     const binding = this._templateEntityForKind(template, ["weather"]);
+    if (binding && this._builtinWeatherApplies(binding)) {
+      return this._weatherConditionIcon(this._builtinWeather()?.current?.condition) || fallback;
+    }
     const state = binding ? this._hass?.states?.[binding] : null;
     return this._weatherConditionIcon(state?.state) || fallback;
   },
@@ -6467,8 +6164,15 @@ export const devicesMixin = {
     const samples = [
       { day: "23", month: "KVĚ", title: "Schůzka", detail: "15:00 · kancelář" },
       { day: "24", month: "KVĚ", title: "Narozeniny", detail: "Tomáš · celý den" },
+      { day: "26", month: "KVĚ", title: "Zubař", detail: "09:30 · poliklinika" },
+      { day: "28", month: "KVĚ", title: "Třídní schůzky", detail: "17:00 · škola" },
+      { day: "30", month: "KVĚ", title: "Víkend na chatě", detail: "celý den" },
+      { day: "02", month: "ČVN", title: "Servis kotle", detail: "08:00 · doma" },
+      { day: "05", month: "ČVN", title: "Dětský den", detail: "celý den" },
     ];
-    const sample = samples[index] || samples[0];
+    // Past the last sample there is nothing more to invent: an empty entry
+    // rather than the first one again, which showed one event several times.
+    const sample = samples[index] || { day: "", month: "", title: "", detail: "" };
     const events = this._templateCalendarEvents(this._templateEntityForKind(template, ["calendar"]));
     const event = Array.isArray(events) ? events[index] : null;
     if (!event) return sample;
@@ -6605,7 +6309,17 @@ export const devicesMixin = {
     const binding = this._templateBinding(template, meta);
     if (!binding) return fallback;
     if (binding.startsWith("literal:")) return binding.slice("literal:".length);
-    if (!binding.includes(".") && !binding.startsWith("internal:")) {
+    const builtinBinding = this._isBuiltinWeather(binding);
+    if (builtinBinding || this._weatherEntityUnavailable(binding)) {
+      // Priority: working entity > built-in source > the slot's own fallback (sample or last manual value).
+      const builtinKind = this._templateSlotKind(meta.label, meta.icon);
+      const builtinLabel = String(meta.label || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+      if (["temperature", "weather", "humidity", "wind_speed", "pressure"].includes(builtinKind) || builtinLabel.includes("teplot")) {
+        const text = this._builtinWeatherText(builtinKind, builtinLabel);
+        return text !== undefined ? text : fallback;
+      }
+    }
+    if (!binding.includes(".") && !binding.startsWith("internal:") && !builtinBinding) {
       return binding;
     }
     const normalized = String(meta.label || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -6650,7 +6364,7 @@ export const devicesMixin = {
     } else if (weatherState && kind === "pressure") {
       raw = weatherAttributes.pressure;
       forcedUnit = weatherAttributes.pressure_unit || "hPa";
-    } else if (climateState && kind === "temperature") {
+    } else if (climateState && (kind === "temperature" || kind === "target_temperature")) {
       // A climate.* entity's own `state` is its HVAC mode ("heat", "off", ...),
       // never a number - "Cílová teplota" needs the `temperature` attribute
       // (the setpoint), "Teplota" needs `current_temperature` (what the
@@ -6673,6 +6387,21 @@ export const devicesMixin = {
       raw = Number.isFinite(high)
         ? `${Math.round(high)}° / ${Number.isFinite(low) ? Math.round(low) : "-"}°`
         : undefined;
+    } else if (kind === "waste" && binding.startsWith("calendar.")) {
+      // A calendar's own state is "on"/"off" - whether something is on right
+      // now - which is what this slot used to print. What it wants is *when*
+      // the next collection is, read from the calendar's events like
+      // calendar.js does. automation.py (_waste_calendar_value) mirrors it.
+      const events = this._templateCalendarEvents(binding);
+      if (!Array.isArray(events)) return fallback;
+      return this._templateWasteCalendarValue(events, normalized);
+    } else if (kind === "nameday" && binding.startsWith("calendar.")) {
+      // birthdays.js's "Další narozeniny" on a calendar: the person of the next
+      // event ("Další" skips today's), not the calendar's on/off state.
+      const events = this._templateCalendarEvents(binding);
+      if (!Array.isArray(events)) return fallback;
+      raw = events[normalized.includes("dals") ? 1 : 0]?.summary;
+      if (!raw) return "–";
     } else if (kind === "calendar") {
       raw = this._templateCalendarEvents(binding)?.[0]?.summary;
     } else {
@@ -6680,6 +6409,10 @@ export const devicesMixin = {
       if (words) return words;
     }
     if (raw === undefined || raw === null || ["", "unknown", "unavailable"].includes(String(raw).toLowerCase())) return fallback;
+    // A timestamp or date sensor's state is an ISO string ("2026-10-22T18:40:
+    // 00+00:00") - read raw it filled a footer with the machine form of a time.
+    const stamp = typeof raw === "string" ? this._templateTimestampText(raw) : "";
+    if (stamp) return stamp;
     const unit = String(forcedUnit || state?.attributes?.unit_of_measurement || "").trim();
     const numeric = Number(raw);
     const text = Number.isFinite(numeric)
@@ -6691,6 +6424,53 @@ export const devicesMixin = {
       while (result.includes(dupe)) result = result.replaceAll(dupe, u);
     }
     return result;
+  },
+
+  // An ISO date or date-time state as a person would say it: "18:40" for
+  // today, "zítra 18:40", "23. 10. 18:40", and a bare "23. 10." for a date.
+  // "" when `value` is not one. automation.py (_format_timestamp_state) mirrors it.
+  _templateTimestampText(value) {
+    const text = String(value || "").trim();
+    if (!/^\d{4}-\d{2}-\d{2}/.test(text)) return "";
+    const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(text);
+    const date = dateOnly
+      ? new Date(Number(text.slice(0, 4)), Number(text.slice(5, 7)) - 1, Number(text.slice(8, 10)))
+      : new Date(text);
+    if (Number.isNaN(date.getTime())) return "";
+    const day = `${date.getDate()}. ${date.getMonth() + 1}.`;
+    if (dateOnly) return day;
+    const clock = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+    const today = new Date();
+    const days = Math.round((new Date(date.getFullYear(), date.getMonth(), date.getDate()) - new Date(today.getFullYear(), today.getMonth(), today.getDate())) / 86400000);
+    if (days === 0) return clock;
+    if (days === 1) return `zítra ${clock}`;
+    return `${day} ${clock}`;
+  },
+
+  // The value of waste.js's three slots off a calendar of collection days:
+  // "První svoz"/"Druhý svoz" are the next two events as how far away they are,
+  // "Termíny svozu" is the date of the one after them. `label` is the slot's
+  // label with diacritics stripped.
+  _templateWasteCalendarValue(events, label) {
+    const dates = (Array.isArray(events) ? events : [])
+      .map((event) => String(event?.start || ""))
+      .map((start) => (/^\d{4}-\d{2}-\d{2}$/.test(start)
+        ? new Date(Number(start.slice(0, 4)), Number(start.slice(5, 7)) - 1, Number(start.slice(8, 10)))
+        : new Date(start)))
+      .filter((date) => !Number.isNaN(date.getTime()));
+    if (!dates.length) return "–";
+    if (label.includes("termin")) {
+      const date = dates[Math.min(2, dates.length - 1)];
+      const weekday = new Intl.DateTimeFormat("cs-CZ", { weekday: "short" }).format(date).replace(/\./g, "").toLocaleLowerCase("cs");
+      return `${weekday} ${date.getDate()}. ${date.getMonth() + 1}.`;
+    }
+    const date = dates[label.includes("druh") ? 1 : 0];
+    if (!date) return "–";
+    const today = new Date();
+    const days = Math.round((new Date(date.getFullYear(), date.getMonth(), date.getDate()) - new Date(today.getFullYear(), today.getMonth(), today.getDate())) / 86400000);
+    if (days <= 0) return "DNES";
+    if (days === 1) return "ZÍTRA";
+    return `za ${days} ${days < 5 ? "dny" : "dní"}`;
   },
 
   _czSpotIntervalCount(binding, state) {
@@ -6716,6 +6496,15 @@ export const devicesMixin = {
     if (!binding || binding.startsWith("internal:")) return fallback;
     const state = this._hass?.states?.[binding];
     if (!state) return fallback;
+    // A daily total (water.js) is a sensor that resets every midnight, so no
+    // attribute holds its past and the bare state is one number - the week
+    // comes out of the recorder, one peak per day. Until that answers, or when
+    // the entity has no history, the row is empty rather than a sample curve
+    // drawn beside a real reading.
+    const history = this._templateAutomationDeclarations(template)?.history;
+    if (history?.daily && Number(history.variableIndex) === Number(variableIndex)) {
+      return this._templateHistorySeries(binding, history.hours, history.points, true) || [];
+    }
     const isTimestampOrHourKey = (key) => key.startsWith("20") || key.includes("T") || /^\d{1,2}:\d{2}$/.test(key) || !Number.isNaN(Date.parse(key));
     const timestampPrices = Object.fromEntries(
       Object.entries(state.attributes || {}).filter(([key, value]) => isTimestampOrHourKey(key) && Number.isFinite(Number(value)))
@@ -6758,11 +6547,36 @@ export const devicesMixin = {
     return fallback;
   },
 
+  // The fill (0-100) a ratio() gauge takes from variable `variableIndex`.
+  //
+  // It used to parse the *display text* ("3 250 W"), and Intl's no-break-space
+  // thousands separator ended the number after the "3" - a 3 % ring for a
+  // 3.25 kW inverter. The bound entity's own state is read instead, and a
+  // template can declare in `automation.ratio` how a power reading maps to a
+  // fill (`source: "power"`, `full` = watts for a full ring), because "3250"
+  // clamped to 0-100 is a full ring for anything above 100 W, and a kW sensor
+  // would fill at 1/1000 of that. automation.py (_ratio_percent) does the same.
   _templatePercent(template, variableIndex, fallback = 0) {
-    const raw = String(this._templateDisplayValue(template, variableIndex, fallback)).replace(",", ".");
+    const variable = template?.variables?.[variableIndex];
+    const meta = variable ? this._templateVariableMeta(variable, variableIndex) : null;
+    const binding = meta ? String(this._templateBinding(template, meta) || "") : "";
+    const state = binding.includes(".") && !binding.startsWith("internal:") && !binding.startsWith("literal:")
+      ? this._hass?.states?.[binding]
+      : null;
+    const clamp = (value) => Math.max(0, Math.min(100, value));
+    const declared = (this._templateAutomationDeclarations(template)?.ratio || [])
+      .find((entry) => Number(entry.variableIndex) === Number(variableIndex));
+    const reading = Number(state?.state);
+    if (state && declared?.source === "power" && Number(declared.full) > 0 && Number.isFinite(reading)) {
+      const unit = String(state.attributes?.unit_of_measurement || "W").trim().toLowerCase();
+      const watts = reading * ({ w: 1, kw: 1000, mw: 1e6, gw: 1e9 }[unit] || 1);
+      return clamp(watts / Number(declared.full) * 100);
+    }
+    if (state && String(state.state ?? "").trim() !== "" && Number.isFinite(reading)) return clamp(reading);
+    const raw = String(this._templateDisplayValue(template, variableIndex, fallback)).replace(/\s/g, "").replace(",", ".");
     const match = raw.match(/-?\d+(?:\.\d+)?/);
     const numeric = match ? Number(match[0]) : Number(fallback);
-    return Math.max(0, Math.min(100, Number.isFinite(numeric) ? numeric : Number(fallback) || 0));
+    return clamp(Number.isFinite(numeric) ? numeric : Number(fallback) || 0);
   },
 
   _templateVariableMeta(variable, index = 0) {
@@ -6836,6 +6650,7 @@ export const devicesMixin = {
     if (has("jméno")) return "person_name";
     if (has("osob") && !has("stav")) return "person_name";
     if (has("osob", "přítom")) return "person_status";
+    if (has("cílov")) return "target_temperature";
     if (has("teplot", "termostat")) return "temperature";
     if (has("vlhkost")) return "humidity";
     if (has("tlak")) return "pressure";
@@ -6854,6 +6669,10 @@ export const devicesMixin = {
     // the monetary device_class/unit hint that actually finds the right
     // sensor automatically.
     if (has("cena", "cenov", "tarif", "minimum")) return "monetary";
+    // A thermostat's "Výkon topení" is what the heating is doing (hvac_action
+    // of a climate.* entity, or a valve position) - not the inverter's watts
+    // that "výkon" alone would send it looking for.
+    if (has("topení")) return "heating_power";
     if (has("výkon")) return "power";
     // "výrob" alone (solar's "Výroba …"), not "spotřeb" - that word is shared
     // with the water template's "Spotřeba vody …" labels below, and checking
@@ -6863,7 +6682,8 @@ export const devicesMixin = {
     // match here via a "zálivk" keyword - but that is a schedule, not a water
     // *consumption* reading, so it needs a timestamp/duration sensor instead
     // (matched separately below with the rest of the "next X" slots).
-    if (has("vod")) return "water";
+    // Word-initial only: "původu" (price's "Země původu") contains "vod" too.
+    if (/(^|[^\p{L}])vod/u.test(text)) return "water";
     if (has("svoz", "odpad", "popelnic")) return "waste";
     if (has("zastáv", "odjezd", "link", "spoj")) return "transport";
     if (has("vzdálenost")) return "distance";
@@ -6899,6 +6719,10 @@ export const devicesMixin = {
     // "aktualiz" (presence's "Aktualizace") is a last-updated timestamp, same
     // shape as the others on this line - it fell through to generic only
     // because none of the existing stems happened to cover that word.
+    // "Další změna"/"Další zálivka" is the next *scheduled* switch of one
+    // particular device - not any timestamp sensor at all (the washing
+    // machine's finish time used to be offered for both).
+    if (has("další změn", "další zálivk")) return "next_change";
     if (has("zbývající čas", "dokonč", "změn", "zálivk", "aktualiz")) return "timestamp";
     return "generic";
   },
@@ -6917,6 +6741,10 @@ export const devicesMixin = {
       person_name: { domains: ["person", "device_tracker"] },
       person_status: { domains: ["person", "device_tracker"] },
       temperature: { domains: ["sensor", "climate"], classes: ["temperature"] },
+      // The setpoint is an attribute of a thermostat (_templateDisplayValue
+      // reads it off climate.*); a plain temperature sensor has none, and
+      // would only print the room temperature a second time as the "target".
+      target_temperature: { domains: ["climate", "sensor", "input_number", "number"], keywords: ["cil", "target", "setpoint", "nastav", "desired"], needKeyword: false },
       humidity: { domains: ["sensor"], classes: ["humidity", "moisture"] },
       carbon_dioxide: { domains: ["sensor"], classes: ["carbon_dioxide"] },
       air_quality: { domains: ["sensor"], classes: ["aqi", "pm25"] },
@@ -6924,6 +6752,8 @@ export const devicesMixin = {
       signal_strength: { domains: ["sensor"], classes: ["signal_strength"] },
       monetary: { domains: ["sensor"], classes: ["monetary"], units: ["kč", "czk", "eur", "/kwh"] },
       power: { domains: ["sensor"], classes: ["power"], units: ["kw", "w"] },
+      // `keywords`, when given, replace the words taken from the slot's label.
+      heating_power: { domains: ["climate", "sensor"], keywords: ["topen", "heat", "valve", "ventil", "radiat"] },
       energy: { domains: ["sensor"], classes: ["energy"], units: ["kwh", "wh", "mwh"] },
       water: { domains: ["sensor"], classes: ["water"], units: ["l", "m³"] },
       // Neither has a dedicated device_class - waste collection and transit
@@ -6931,7 +6761,7 @@ export const devicesMixin = {
       // commonly exposed as a plain sensor (or a calendar entity for waste
       // schedules), so keyword matching against the entity id/name carries
       // more of the score here than for classes above.
-      waste: { domains: ["calendar", "sensor"] },
+      waste: { domains: ["calendar", "sensor"], keywords: ["svoz", "odpad", "popelnic", "kontejner", "waste", "trash", "garbage"] },
       transport: { domains: ["sensor"] },
       distance: { domains: ["sensor"], classes: ["distance"] },
       wind_speed: { domains: ["sensor"], classes: ["wind_speed"] },
@@ -6952,6 +6782,7 @@ export const devicesMixin = {
       todo_list: { domains: ["todo"] },
       program: { domains: ["sensor", "select", "vacuum", "humidifier"] },
       timestamp: { domains: ["sensor", "input_datetime"], classes: ["timestamp", "duration"] },
+      next_change: { domains: ["sensor", "input_datetime"], keywords: ["zmen", "zaliv", "irrig", "sprinkl", "next", "dalsi", "schedul", "plan"], needKeyword: true },
       shipment: { domains: ["sensor"] },
       nameday: { domains: ["sensor", "calendar"] },
       // A promotion is a decision, so the entity that carries it is a helper the
@@ -6965,13 +6796,21 @@ export const devicesMixin = {
     return targets[kind] || targets.generic;
   },
 
-  _suggestTemplateEntity(meta) {
+  _suggestTemplateEntity(meta, templateId = "") {
     const states = this._hass?.states || {};
     const entries = Object.entries(states)
       .filter(([entityId]) => !this._isDratekDisplayDiagnosticEntity(entityId));
     if (!entries.length) return "";
     const kind = this._templateSlotKind(meta.label, meta.icon);
-    const { domains = [], classes = [], units = [] } = this._templateSlotTargets(kind);
+    const { domains = [], classes = [], units = [], keywords: kindKeywords = null, needKeyword = false } = this._templateSlotTargets(kind);
+    // The heating page is about one thermostat: its room temperature, its
+    // setpoint and its output all live on the same climate.* entity (see the
+    // setup steps in thermostat.js), so a temperature sensor from another room
+    // is never the better answer for those slots.
+    if (templateId === "thermostat" && ["temperature", "target_temperature", "heating_power"].includes(kind)) {
+      const climate = entries.map(([entityId]) => entityId).filter((entityId) => entityId.startsWith("climate.")).sort()[0];
+      if (climate) return climate;
+    }
     const strip = (value) => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
     // A UI label like "CPU" or "RAM" is the abbreviation a person reads, but
     // Home Assistant's own core System Monitor integration names its entities
@@ -6981,25 +6820,41 @@ export const devicesMixin = {
     // server.js's own setup guide already calls this out as a known gap; this
     // is what actually closes it instead of just warning about it.
     const SYNONYMS = { cpu: ["processor"], ram: ["memory"], disk: ["storage"] };
-    const keywords = strip(meta.label).split(/\s+/).filter((word) => word.length > 2)
+    const keywords = kindKeywords || strip(meta.label).split(/\s+/).filter((word) => word.length > 2)
       .flatMap((word) => [word, ...(SYNONYMS[word] || [])]);
+    // Domains that hold arbitrary measurements. A domain match there says
+    // nothing about *what* is measured - sensor.aqi is a sensor, and so is the
+    // transport, parcel and thermostat slot's idea of one.
+    const SHARED_DOMAINS = new Set(["sensor", "binary_sensor", "input_number", "input_text", "input_boolean", "number", "select", "switch"]);
     const scored = entries.map(([entityId, state]) => {
       const domain = entityId.split(".")[0];
       const attributes = state?.attributes || {};
       let score = 0;
       let keywordHit = false;
-      if (domains.includes(domain)) score += 6;
-      if (classes.length && classes.includes(String(attributes.device_class || ""))) score += 10;
-      if (units.length && units.some((unit) => strip(attributes.unit_of_measurement).includes(strip(unit)))) score += 4;
+      // Evidence that this entity is what the slot is about, as opposed to
+      // merely living in a domain the slot can read.
+      let strong = false;
+      if (domains.includes(domain)) {
+        score += 6;
+        if (!SHARED_DOMAINS.has(domain)) strong = true;
+      }
+      if (classes.length && classes.includes(String(attributes.device_class || ""))) { score += 10; strong = true; }
+      if (units.length && units.some((unit) => strip(attributes.unit_of_measurement).includes(strip(unit)))) { score += 4; strong = true; }
       keywords.forEach((word) => {
-        if (strip(`${entityId} ${attributes.friendly_name || ""}`).includes(word)) { score += 3; keywordHit = true; }
+        if (strip(`${entityId} ${attributes.friendly_name || ""}`).includes(word)) { score += 3; keywordHit = true; strong = true; }
       });
       if ([attributes.values, attributes.prices, attributes.data, attributes.history].some(Array.isArray)) score += 2;
       // An unavailable entity renders as its fallback anyway, so anything live is
       // a better binding than one that will show nothing.
       if (["unavailable", "unknown"].includes(String(state?.state).toLowerCase())) score -= 5;
-      return { entityId, score, keywordHit };
-    }).sort((a, b) => b.score - a.score || a.entityId.localeCompare(b.entityId));
+      // Waste collection and name days live on calendar entities too, and a
+      // calendar is a calendar - the family's, the birthdays', the bins'. For
+      // these kinds only the one that is *about* the slot may be taken.
+      if (["waste", "nameday"].includes(kind) && domain === "calendar" && !keywordHit) strong = false;
+      if (needKeyword && !keywordHit) strong = false;
+      return { entityId, score, keywordHit, strong };
+    }).filter((entry) => entry.strong)
+      .sort((a, b) => b.score - a.score || a.entityId.localeCompare(b.entityId));
     const best = scored[0];
     if (!best || best.score < 6) return "";
     // "generic" has no device_class to lean on, so its domain list (sensor,
@@ -7045,7 +6900,7 @@ export const devicesMixin = {
     // not guess the same generic sensor for title, price and code; the user can
     // still explicitly choose an entity in the selector next to the text box.
     if (template?.manualValues) return "";
-    return meta.automatic ? `internal:${meta.key}` : this._suggestTemplateEntity(meta);
+    return meta.automatic ? `internal:${meta.key}` : this._suggestTemplateEntity(meta, template?.id);
   },
 
   // The gallery an icon variable picks from: the designer's own set, so a sign
@@ -7088,63 +6943,6 @@ export const devicesMixin = {
     </div>`;
   },
 
-  _renderTemplateVariableSetting(template, variable, index) {
-    const meta = this._templateVariableMeta(variable, index);
-    const binding = this._templateBinding(template, meta);
-    const sample = this._templateSampleValue(meta.label);
-    const manualValue = binding?.startsWith("literal:")
-      ? binding.slice("literal:".length)
-      : (template?.manualValues && binding && !binding.includes(".") && !binding.startsWith("internal:") ? binding : "");
-    const entityBinding = binding && !binding.startsWith("literal:") && binding.includes(".") ? binding : "";
-    const bindingKey = `${template?.id}:${meta.key}`;
-    const isIcon = meta.valueKind === "icon";
-    const isPlate = meta.valueKind === "plate";
-    // A template whose values are all typed in has nothing to bind, so the
-    // picker and the two lines of "or choose an entity" help underneath every
-    // field are a wall in front of two words. See sign.js.
-    const manualOnly = isIcon || isPlate || !!template?.manualOnly;
-    return `<section class="template-variable-setting ${meta.automatic ? "is-automatic" : ""} ${manualOnly ? "is-manual-only" : ""}">
-      <div class="template-variable-preview ${meta.automatic ? "is-automatic" : ""}" aria-label="Náhled proměnné ${this._escape(meta.label)}">
-        ${isIcon
-          ? `<ha-icon class="template-variable-preview-glyph" icon="mdi:${this._escape(manualValue || meta.icon)}"></ha-icon><small>${this._escape(meta.label)}</small>`
-          : `<ha-icon icon="mdi:${this._escape(meta.icon)}"></ha-icon><strong>${this._escape(sample)}</strong><small>${this._escape(meta.label)}</small>`}
-      </div>
-      <div class="template-variable-setting-content">
-        <div class="template-variable-setting-head"><div><strong>${this._escape(meta.label)}</strong><small>${this._escape(
-          // meta writes its description from the label alone, so on a template
-          // that binds nothing it still offers to find an entity for a slot
-          // that has no entity to find.
-          isPlate ? "Barva plochy pod ikonou." : manualOnly && !isIcon ? "Text, který se vytiskne na displej." : meta.description,
-        )}</small></div></div>
-        ${meta.automatic
-          ? `<div class="template-internal-value"><ha-icon icon="mdi:home-assistant"></ha-icon><span><strong>Automaticky z Home Assistantu</strong><small>Interní systémová proměnná</small></span><ha-icon icon="mdi:check-circle"></ha-icon></div>`
-          : isIcon
-            ? this._renderTemplateIconSetting(bindingKey, meta, manualValue)
-          : isPlate
-            ? this._renderTemplatePlateSetting(bindingKey, manualValue)
-            : `${template?.manualValues ? `<label class="template-literal-setting"><span>${manualOnly ? "Hodnota" : "Ruční hodnota"}</span><input type="text" data-template-literal-value="${this._escape(bindingKey)}" value="${this._escape(manualValue)}" placeholder="${this._escape(sample)}"></label>${manualOnly ? "" : `<small class="template-picker-help">Vyplněná ruční hodnota má přednost. Pole můžete nechat prázdné a níže vybrat entitu.</small>`}` : ""}
-               ${manualOnly ? "" : `<ha-selector data-template-entity-picker="${this._escape(bindingKey)}" data-template-default-entity="${this._escape(entityBinding)}"></ha-selector>
-               <small class="template-picker-help">${template?.manualValues ? "Nebo vyberte proměnnou z entity či pomocníka Home Assistantu." : "Vyberte senzor, pomocníka nebo jinou entitu odpovídající tomuto údaji."}</small>`}`}
-      </div>
-    </section>`;
-  },
-
-  _templateSampleValue(label) {
-    const value = String(label || "").toLocaleLowerCase("cs");
-    if (value.includes("teplot")) return "22,5 °C";
-    if (value.includes("vlhk")) return "46 %";
-    if (value.includes("vítr") || value.includes("vitr")) return "12 km/h";
-    if (value.includes("tlak")) return "1013 hPa";
-    if (value.includes("čas") || value.includes("aktual")) return "12:45";
-    if (value.includes("datum")) return "23. května";
-    if (value.includes("výkon")) return "2,35 kW";
-    if (value.includes("cena")) return "2,45 Kč";
-    if (value.includes("spotřeb") || value.includes("výrob")) return "8,2 kWh";
-    if (value.includes("bateri")) return "82 %";
-    if (value.includes("signál")) return "-48 dBm";
-    return "Aktivní";
-  },
-
   _renderDisplayTemplateSurface(template, format, primary = false, slot = "primary", fillDisplay = false, templateSize = "small", autoFit = false, slotWidth = 0, slotHeight = 0) {
     const orientation = format === "wide" ? "landscape" : "portrait";
     // Lay the preview out at the panel's own pixel size whenever it is known.
@@ -7183,7 +6981,7 @@ export const devicesMixin = {
       : Number.isFinite(raw) && raw > 0
         ? (raw > 5 ? raw / 10 : raw)
         : NaN;
-    const reportedPercent = Number(device.battery_percent);
+    const reportedPercent = device.battery_percent === null || device.battery_percent === undefined || device.battery_percent === "" ? NaN : Number(device.battery_percent);
     const percent = Number.isFinite(reportedPercent)
       ? Math.max(0, Math.min(100, Math.round(reportedPercent)))
       : this._cr2450Percent(voltage);
@@ -7214,49 +7012,20 @@ export const devicesMixin = {
     return `${voltage.toFixed(decimals).replace(".", ",")} V`;
   },
 
-  _batteryLevel(value) {
-    if (!Number.isFinite(value) || value <= 0) return 0;
-    if (value >= 75) return 4;
-    if (value >= 50) return 3;
-    if (value >= 25) return 2;
-    return 1;
-  },
-
-  _renderBatterySegments(value) {
-    const level = this._batteryLevel(value);
-    const label = Number.isFinite(value) ? `Baterie ${Math.round(value)} %, ${level} ze 4 dílků` : "Stav baterie není dostupný";
-    return `<div class="battery-segments level-${level}" role="img" aria-label="${label}" title="${label}">${[1, 2, 3, 4].map((cell) => `<span class="${cell <= level ? "on" : ""}"></span>`).join("")}</div>`;
-  },
-
-  _signalLevel(rssi) {
-    if (!Number.isFinite(rssi)) return 0;
-    if (rssi >= -55) return 4;
-    if (rssi >= -68) return 3;
-    if (rssi >= -80) return 2;
-    return 1;
-  },
-
   _signalClass(rssi) {
-    const level = this._signalLevel(rssi);
-    if (level >= 3) return "good-signal";
-    if (level === 2) return "warn-signal";
-    return "bad-signal";
+    const tone = signalState(rssi).tone;
+    return tone === "ok" ? "good-signal" : tone === "warn" ? "warn-signal" : "bad-signal";
+  },
+
+  // The whole battery / signal readout: icon, words, exact values in title + aria-label.
+  _batteryChip(device) {
+    const battery = this._batteryInfo(device);
+    return batteryChip(battery.percent, battery.voltage, Boolean(device.charging ?? device.battery_charging));
   },
 
   _formatTime(timestamp) {
     if (!timestamp) return "-";
     return new Date(Number(timestamp) * 1000).toLocaleString("cs-CZ", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
-  },
-
-  _formatDuration(started, finished) {
-    if (!started || !finished) return "";
-    return `${Math.max(0, Number(finished) - Number(started))} s`;
-  },
-
-  _renderSignalBars(rssi) {
-    const level = this._signalLevel(rssi);
-    const label = Number.isFinite(rssi) ? `Signál ${rssi} dBm, ${level} ze 4 dílků` : "Síla signálu není dostupná";
-    return `<div class="signal-bars level-${level}" role="img" aria-label="${label}" title="${label}">${[1, 2, 3, 4].map((bar) => `<span class="${bar <= level ? "on" : ""}"></span>`).join("")}</div>`;
   },
 
 };

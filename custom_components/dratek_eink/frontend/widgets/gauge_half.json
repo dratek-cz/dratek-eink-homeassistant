@@ -1,0 +1,202 @@
+{
+ "id": "gauge_half",
+ "group": "values",
+ "icon": "gauge",
+ "title": {
+  "cs": "Půlkruhový budík",
+  "en": "Half gauge"
+ },
+ "desc": {
+  "cs": "Hodnota na půlkruhu s popiskem. Dobře vypadá na širších plochách.",
+  "en": "A value on a half circle with a label."
+ },
+ "min": [
+  72,
+  48
+ ],
+ "rec": [
+  148,
+  96
+ ],
+ "slots": {
+  "value": {
+   "type": "number",
+   "label": {
+    "cs": "Hodnota",
+    "en": "Value"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "number"
+   ],
+   "sample": 42,
+   "unit": "%",
+   "name": "Zatížení"
+  }
+ },
+ "props": {
+  "label": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Popisek (prázdné = název entity)",
+    "en": "Label (empty = entity name)"
+   }
+  },
+  "min": {
+   "type": "number",
+   "default": 0,
+   "section": "data",
+   "label": {
+    "cs": "Od",
+    "en": "From"
+   }
+  },
+  "max": {
+   "type": "number",
+   "default": 100,
+   "section": "data",
+   "label": {
+    "cs": "Do",
+    "en": "To"
+   }
+  },
+  "tone": {
+   "type": "select",
+   "default": "off",
+   "section": "data",
+   "label": {
+    "cs": "Barva podle hodnoty",
+    "en": "Colour by value"
+   },
+   "options": [
+    [
+     "off",
+     {
+      "cs": "Bez barev",
+      "en": "No colours"
+     }
+    ],
+    [
+     "hi",
+     {
+      "cs": "Vyšší = horší",
+      "en": "Higher is worse"
+     }
+    ],
+    [
+     "lo",
+     {
+      "cs": "Nižší = horší",
+      "en": "Lower is worse"
+     }
+    ]
+   ]
+  },
+  "warn": {
+   "type": "number",
+   "default": 70,
+   "section": "data",
+   "label": {
+    "cs": "Výstraha od",
+    "en": "Warning from"
+   },
+   "when": [
+    "tone",
+    "!=",
+    "off"
+   ]
+  },
+  "bad": {
+   "type": "number",
+   "default": 90,
+   "section": "data",
+   "label": {
+    "cs": "Problém od",
+    "en": "Problem from"
+   },
+   "when": [
+    "tone",
+    "!=",
+    "off"
+   ]
+  }
+ },
+ "let": {
+  "lab": "label != '' ? label : value_n",
+  "st": "tone == 'off' ? 'none' : status(value, warn, bad, tone)",
+  "frac": "pct(value, min, max)",
+  "rc": "tone == 'off' ? (pal == 'color' ? info : hot) : tone(st)",
+  "lh": "lab != '' && h >= 52 ? clamp(round(h * 0.16), 12, 56) : 0",
+  "gp": "lh > 0 ? p : 0",
+  "R": "round(min(w / 2, h - lh - gp - 1))",
+  "th": "clamp(round(R * 0.2), 4, 56)",
+  "top": "round((h - R - lh - gp) / 2)",
+  "cx": "w / 2",
+  "cy": "top + R",
+  "ir": "R - th"
+ },
+ "draw": [
+  {
+   "t": "arc",
+   "cx": "cx",
+   "cy": "cy",
+   "r": "R - th / 2",
+   "a0": -90,
+   "a1": 90,
+   "sw": "th",
+   "color": "shade('light', fg)"
+  },
+  {
+   "t": "if",
+   "cond": "value_ok && frac > 0",
+   "children": [
+    {
+     "t": "arc",
+     "cx": "cx",
+     "cy": "cy",
+     "r": "R - th / 2",
+     "a0": -90,
+     "a1": "-90 + 180 * frac",
+     "sw": "th",
+     "color": "rc"
+    }
+   ]
+  },
+  {
+   "t": "bignum",
+   "x": "cx - ir * 0.7",
+   "y": "cy - ir * 0.72",
+   "w": "ir * 1.4",
+   "h": "ir * 0.66",
+   "anchor": "'middle'",
+   "text": "value_t",
+   "unit": "value_ok ? value_u : ''",
+   "color": "tonet(st)"
+  },
+  {
+   "t": "if",
+   "cond": "lh > 0",
+   "children": [
+    {
+     "t": "text",
+     "text": "lab",
+     "x": "cx",
+     "y": "cy + gp + lh / 2",
+     "size": "fs(lh * 0.66)",
+     "anchor": "'middle'",
+     "maxw": "w",
+     "color": "ink"
+    }
+   ]
+  }
+ ],
+ "cat": "gauges",
+ "kw": {
+  "cs": "půlkruh budík rychloměr ukazatel zatížení",
+  "en": "half circle dial speedometer gauge load"
+ },
+ "feat": 0
+}

@@ -21,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "custom_components" / "dratek_eink"
 PANEL = COMPONENT / "frontend" / "panel"
-TEMPLATE = PANEL / "templates" / "shopping.js"
+TEMPLATE = PANEL / "templates-v2" / "shopping.js"
 INDEX = PANEL / "templates" / "index.js"
 DEVICES = PANEL / "panel-devices.mixin.js"
 TEMPLATE_SVG = PANEL / "panel-template-svg.mixin.js"
@@ -35,13 +35,14 @@ class ShoppingListTemplateTests(unittest.TestCase):
         self.template = TEMPLATE.read_text(encoding="utf-8")
         self.devices = DEVICES.read_text(encoding="utf-8")
 
-    def test_it_sits_next_to_the_departures_board(self) -> None:
+    def test_it_is_registered_in_the_catalogue_order(self) -> None:
+        # The v2 templates are grouped by category in ORDER (templates/index.js);
+        # the shopping list sits among the home templates.
         index = INDEX.read_text(encoding="utf-8")
-        entries = re.search(r"export const DISPLAY_TEMPLATES = \[(.*?)\n\];", index, re.S)
-        self.assertIsNotNone(entries)
-        names = [line.strip().rstrip(",") for line in entries.group(1).splitlines()]
-        names = [name for name in names if name and not name.startswith("//")]
-        self.assertEqual("shopping", names[names.index("transport") + 1])
+        order = index[index.index("const ORDER = ["):index.index("const ALL = [")]
+        self.assertIn('"shopping"', order)
+        v2_index = (PANEL / "templates-v2" / "index.js").read_text(encoding="utf-8")
+        self.assertIn('import * as shopping from "./shopping.js";', v2_index)
 
     def test_one_slot_and_it_is_the_list_itself(self) -> None:
         # Three text slots used to stand in for item names because the list
@@ -82,13 +83,12 @@ class ShoppingListTemplateTests(unittest.TestCase):
         )
 
     def test_how_many_items_fit_is_measured_not_hardcoded(self) -> None:
-        self.assertIn("const LINE_PITCH = 17;", self.template)
-        self.assertIn("const lines = Math.max(1, Math.floor(listHeight / LINE_PITCH));", self.template)
-        self.assertIn("const MIN_COLUMN_WIDTH = 84;", self.template)
+        self.assertIn("const lines = Math.max(1, Math.floor(box.h / 17));", self.template)
+        self.assertIn("const maxColumns = Math.max(1, Math.min(3, Math.floor(box.w / 84)));", self.template)
         # Columns follow the list, not the panel: a four-item list on a wall
         # panel stays one legible column.
         self.assertIn(
-            "const columns = Math.min(maxColumns, Math.max(1, Math.ceil(list.items.length / lines)));",
+            "const columns = Math.min(maxColumns, Math.max(1, Math.ceil(items.length / lines)));",
             self.template,
         )
 
@@ -96,20 +96,19 @@ class ShoppingListTemplateTests(unittest.TestCase):
         # A list that came back empty says everything is ticked off. A list that
         # could not be read says nothing, and must keep the last rendered rows
         # rather than blank the page.
-        self.assertIn('"vše odškrtnuto"', self.template)
         automation = AUTOMATION.read_text(encoding="utf-8")
         self.assertIn("async def _async_todo_items(hass: HomeAssistant, entity_id: str) -> list[dict[str, str]] | None:", automation)
-        self.assertIn('str(binding.get("fallback") or "[]")\n                    if items is None', automation)
+        self.assertIn('str(binding.get("fallback") or "[]")\n                        if items is None', automation)
 
     def test_the_refresh_redraws_the_rows_instead_of_leaving_them_painted(self) -> None:
         # A checklist left in clean_background would show the old items under
         # the new ones, the way transit boards did before 0.1.345.
         self.assertIn(
-            '["text", "ratio", "series", "history", "forecast", "calendar", "transit", "todo"].includes(binding.type)',
+            '["text", "ratio", "series", "history", "forecast", "calendar", "transit", "todo", "widget", "weather_icon"].includes(binding.type)',
             self.devices,
         )
         self.assertIn(
-            'return binding.get("type") in ("series", "ratio", "history", "forecast", "calendar", "transit", "todo")',
+            '"series", "ratio", "history", "forecast", "calendar", "transit", "todo", "widget", "weather_icon",',
             RENDER.read_text(encoding="utf-8"),
         )
 

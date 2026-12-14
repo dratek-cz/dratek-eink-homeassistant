@@ -25,12 +25,18 @@ from .render import async_render_camera_binding_data_url, async_render_meteorada
 METEORADAR_CAMERA_ENTITY_ID = "camera.meteoradar"
 
 
+# Pixel size of one rendered block. Nothing a display can show is larger, and
+# an unbounded value would let one websocket call allocate arbitrary memory.
+MAX_RENDER_SIDE = 4096
+_SIZE = vol.All(int, vol.Range(min=1, max=MAX_RENDER_SIDE))
+
+
 @websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         "type": "dratek_eink/render_meteoradar",
-        "width": int,
-        "height": int,
+        "width": _SIZE,
+        "height": _SIZE,
         vol.Optional("country"): str,
         vol.Optional("show_precipitation"): bool,
         vol.Optional("dotted_light"): bool,
@@ -40,8 +46,23 @@ METEORADAR_CAMERA_ENTITY_ID = "camera.meteoradar"
         # panel-template-svg.mixin.js's _blockRadarMap), each fetched at its
         # own box's exact pixel size. Optional: older frontend builds (or a
         # caller that only wants the map) omit these and get the map alone.
-        vol.Optional("sidebar_width"): int,
-        vol.Optional("sidebar_height"): int,
+        vol.Optional("sidebar_width"): _SIZE,
+        vol.Optional("sidebar_height"): _SIZE,
+        # Added with the redesigned renderer (all optional, older panels omit them):
+        # the display's ink palette ("bw" / "bwr" / "bwry"), the text language
+        # ("cs" / "en") and the proportions tier the panel's layout chose.
+        vol.Optional("palette"): str,
+        vol.Optional("language"): str,
+        vol.Optional("tier"): vol.All(int, vol.Range(min=0, max=3)),
+        # Meteoradar v3 (map over the whole slot): "country" = country / Europe,
+        # "local" = surroundings of home with range rings of range_km (50/100/200).
+        # Without a mode the older two-block renderer answers.
+        vol.Optional("mode"): vol.In(["country", "local"]),
+        vol.Optional("range_km"): vol.All(vol.Coerce(int), vol.Range(min=10, max=1000)),
+        # Meteoradar v3: arrows of the direction the weather moves, over the whole map (default on).
+        vol.Optional("show_flow"): bool,
+        # Meteoradar v3: how many flow arrows - "low" / "normal" (default) / "high". Unknown values count as "normal".
+        vol.Optional("flow_density"): str,
     }
 )
 @websocket_api.async_response
@@ -58,6 +79,11 @@ async def websocket_render_meteoradar(
     dotted_light = bool(msg.get("dotted_light", True))
     show_wind = bool(msg.get("show_wind", False))
     preserve_yellow = bool(msg.get("preserve_yellow", False))
+    palette = msg.get("palette")
+    language = str(msg.get("language") or "cs")
+    tier = msg.get("tier")
+    mode = msg.get("mode")
+    range_km = msg.get("range_km")
 
     data_url = await async_render_camera_binding_data_url(
         hass,
@@ -69,6 +95,13 @@ async def websocket_render_meteoradar(
         dotted_light=dotted_light,
         show_wind=show_wind,
         preserve_yellow=preserve_yellow,
+        palette=palette,
+        language=language,
+        tier=tier,
+        mode=mode,
+        range_km=range_km,
+        show_flow=msg.get("show_flow"),
+        flow_density=msg.get("flow_density"),
     )
     if data_url is None:
         connection.send_error(msg["id"], "meteoradar_unavailable", "Radarová mapa není momentálně dostupná.")
@@ -86,6 +119,7 @@ async def websocket_render_meteoradar(
     if sidebar_width and sidebar_height:
         sidebar_data_url = await async_render_meteoradar_sidebar_data_url(
             hass, int(sidebar_width), int(sidebar_height), preserve_yellow=preserve_yellow,
+            palette=palette, language=language, tier=tier,
         )
         if sidebar_data_url is not None:
             result["sidebar_image"] = sidebar_data_url

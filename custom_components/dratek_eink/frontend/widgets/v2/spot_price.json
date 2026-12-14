@@ -1,0 +1,275 @@
+{
+ "id": "spot_price",
+ "group": "energy",
+ "icon": "flash",
+ "time": true,
+ "title": {
+  "cs": "Spotová cena elektřiny",
+  "en": "Spot electricity price"
+ },
+ "desc": {
+  "cs": "Aktuální cena a sloupce cen přes den, nejlevnější a nejdražší hodiny barevně. Pro senzor typu cz_spot_prices.",
+  "en": "Current price and the day's price bars, cheapest and most expensive hours coloured."
+ },
+ "min": [
+  120,
+  56
+ ],
+ "rec": [
+  296,
+  128
+ ],
+ "slots": {
+  "price": {
+   "type": "series",
+   "label": {
+    "cs": "Senzor cen",
+    "en": "Price sensor"
+   },
+   "domains": [
+    "sensor"
+   ],
+   "sample": [
+    2.1,
+    2.0,
+    1.9,
+    1.9,
+    2.0,
+    2.4,
+    3.1,
+    3.8,
+    3.6,
+    3.2,
+    2.9,
+    2.7,
+    2.5,
+    2.4,
+    2.5,
+    2.8,
+    3.4,
+    4.2,
+    4.6,
+    4.1,
+    3.5,
+    3.0,
+    2.6,
+    2.3
+   ],
+   "unit": "Kč/kWh",
+   "name": "Spotová cena",
+   "source": "prices"
+  }
+ },
+ "props": {
+  "label": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Popisek (prázdné = název entity)",
+    "en": "Label (empty = entity name)"
+   }
+  },
+  "decimals": {
+   "type": "int",
+   "default": 2,
+   "section": "look",
+   "label": {
+    "cs": "Desetinná místa",
+    "en": "Decimals"
+   },
+   "min": 0,
+   "max": 3
+  },
+  "show_label": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit popisek",
+    "en": "Show label"
+   }
+  }
+ },
+ "let": {
+  "lab": "show_label ? (label != '' ? label : price_n) : ''",
+  "n": "len(price)",
+  "ci": "n > 0 ? clamp(floor((now_h * 60 + now_mi) / (1440 / n)), 0, n - 1) : 0",
+  "cur": "at(price, ci)",
+  "lo": "amin(price)",
+  "hi": "amax(price)",
+  "span": "max(hi - lo, 0.0001)",
+  "big": "h >= 88",
+  "hh": "big ? 0 : clamp(round(h * 0.26), 14, 64)",
+  "nh": "big ? round(h * 0.38) : 0",
+  "ex": "big && h >= 112 ? cap(fs(clamp(h * 0.1, 10, 32))) + p : 0",
+  "by": "hh + nh + (nh > 0 ? p : (hh > 0 ? p : 0))",
+  "bh": "h - by - ex",
+  "bw2": "w / max(n, 1)",
+  "unit": "price_u != '' ? cat(' ', price_u) : ''",
+  "ct": "price_ok ? cat(nf(cur, decimals), unit) : '–'",
+  "curc": "pal == 'bwr' ? red : fg",
+  "ef": "fs(clamp(h * 0.1, 10, 32))"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "hh > 0",
+   "children": [
+    {
+     "t": "text",
+     "text": "w >= 80 ? lab : ''",
+     "x": 0,
+     "y": "hh / 2",
+     "size": "fs(hh * 0.6)",
+     "maxw": "w * 0.4",
+     "color": "ink"
+    },
+    {
+     "t": "text",
+     "text": "ct",
+     "x": "w",
+     "y": "hh / 2",
+     "size": "fs(hh * 0.78)",
+     "anchor": "'end'",
+     "maxw": "w * 0.58",
+     "color": "fg"
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "nh > 0",
+   "children": [
+    {
+     "t": "text",
+     "text": "lab",
+     "x": 0,
+     "y": 0,
+     "size": "fs(h * 0.1)",
+     "v": "'top'",
+     "maxw": "w",
+     "color": "ink"
+    },
+    {
+     "t": "bignum",
+     "x": 0,
+     "y": "cap(fs(h * 0.1)) + p",
+     "w": "w",
+     "h": "nh - cap(fs(h * 0.1)) - p",
+     "text": "price_ok ? nf(cur, decimals) : '–'",
+     "unit": "price_ok ? price_u : ''",
+     "color": "fg"
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "price_ok",
+   "children": [
+    {
+     "t": "for",
+     "in": "price",
+     "children": [
+      {
+       "t": "let",
+       "vars": {
+        "lvl": "(item - lo) / span",
+        "bt": "max(3, 6 + lvl * (bh - 6))",
+        "bc": "ci == i ? curc : (pal == 'color' ? (lvl < 0.34 ? green : (lvl > 0.66 ? red : yellow)) : (pal == 'bwry' ? (lvl > 0.66 ? red : shade('mid', fg)) : shade('mid', fg)))"
+       },
+       "children": [
+        {
+         "t": "rect",
+         "x": "round(i * bw2) + 1",
+         "y": "by + bh - bt",
+         "w": "max(1, round((i + 1) * bw2) - round(i * bw2) - 1)",
+         "h": "bt",
+         "fill": "bc"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "ex > 0 && price_ok",
+   "children": [
+    {
+     "t": "text",
+     "text": "cat(tx('min', lang == 'en' ? 'min ' : 'min '), nf(lo, decimals))",
+     "x": 0,
+     "y": "h - ex + p",
+     "size": "ef",
+     "v": "'top'",
+     "maxw": "w * 0.45",
+     "color": "ink",
+     "bold": false
+    },
+    {
+     "t": "text",
+     "text": "cat(tx('max', lang == 'en' ? 'max ' : 'max '), nf(hi, decimals))",
+     "x": "w",
+     "y": "h - ex + p",
+     "size": "ef",
+     "v": "'top'",
+     "anchor": "'end'",
+     "maxw": "w * 0.45",
+     "color": "ink",
+     "bold": false
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "!price_ok",
+   "children": [
+    {
+     "t": "text",
+     "text": "'–'",
+     "x": "w / 2",
+     "y": "h / 2",
+     "size": "fs(h * 0.3)",
+     "anchor": "'middle'",
+     "color": "ink"
+    }
+   ]
+  }
+ ],
+ "cat": "energy",
+ "kw": {
+  "cs": "cena elektřiny spot burza sloupce nejlevnější",
+  "en": "electricity price spot market bars cheapest"
+ },
+ "feat": 0,
+ "texts": [
+  {
+   "key": "min",
+   "label": {
+    "cs": "Slovo před minimem",
+    "en": "Word before the minimum"
+   },
+   "def": {
+    "cs": "min ",
+    "en": "min "
+   }
+  },
+  {
+   "key": "max",
+   "label": {
+    "cs": "Slovo před maximem",
+    "en": "Word before the maximum"
+   },
+   "def": {
+    "cs": "max ",
+    "en": "max "
+   }
+  }
+ ],
+ "colors": [
+  "c_text",
+  "c_bg"
+ ]
+}

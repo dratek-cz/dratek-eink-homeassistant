@@ -1,0 +1,256 @@
+{
+ "id": "bar_value",
+ "group": "values",
+ "icon": "chart-bar",
+ "title": {
+  "cs": "Hodnota s ukazatelem",
+  "en": "Value with bar"
+ },
+ "desc": {
+  "cs": "Hodnota a vodorovný pruh podle rozsahu, volitelně barevný podle prahů.",
+  "en": "A value and a horizontal bar against a range, optionally coloured by thresholds."
+ },
+ "min": [
+  72,
+  28
+ ],
+ "rec": [
+  148,
+  56
+ ],
+ "slots": {
+  "value": {
+   "type": "number",
+   "label": {
+    "cs": "Hodnota",
+    "en": "Value"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "number"
+   ],
+   "sample": 64,
+   "unit": "%",
+   "name": "Zásobník"
+  }
+ },
+ "props": {
+  "label": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Popisek (prázdné = název entity)",
+    "en": "Label (empty = entity name)"
+   }
+  },
+  "min": {
+   "type": "number",
+   "default": 0,
+   "section": "data",
+   "label": {
+    "cs": "Od",
+    "en": "From"
+   }
+  },
+  "max": {
+   "type": "number",
+   "default": 100,
+   "section": "data",
+   "label": {
+    "cs": "Do",
+    "en": "To"
+   }
+  },
+  "tone": {
+   "type": "select",
+   "default": "off",
+   "section": "data",
+   "label": {
+    "cs": "Barva podle hodnoty",
+    "en": "Colour by value"
+   },
+   "options": [
+    [
+     "off",
+     {
+      "cs": "Bez barev",
+      "en": "No colours"
+     }
+    ],
+    [
+     "hi",
+     {
+      "cs": "Vyšší = horší",
+      "en": "Higher is worse"
+     }
+    ],
+    [
+     "lo",
+     {
+      "cs": "Nižší = horší",
+      "en": "Lower is worse"
+     }
+    ]
+   ]
+  },
+  "warn": {
+   "type": "number",
+   "default": 70,
+   "section": "data",
+   "label": {
+    "cs": "Výstraha od",
+    "en": "Warning from"
+   },
+   "when": [
+    "tone",
+    "!=",
+    "off"
+   ]
+  },
+  "bad": {
+   "type": "number",
+   "default": 90,
+   "section": "data",
+   "label": {
+    "cs": "Problém od",
+    "en": "Problem from"
+   },
+   "when": [
+    "tone",
+    "!=",
+    "off"
+   ]
+  }
+ },
+ "let": {
+  "lab": "label != '' ? label : value_n",
+  "st": "tone == 'off' ? 'none' : status(value, warn, bad, tone)",
+  "frac": "pct(value, min, max)",
+  "vtxt": "cat(value_t, value_ok && value_u != '' ? cat(' ', value_u) : '')",
+  "big": "szi >= 3 && h >= 96",
+  "inline": "szi <= 0 || h < 36",
+  "hh": "inline ? 0 : clamp(round(h * (big ? 0.18 : 0.34)), 14, 64)",
+  "bh": "clamp(round(h * (big ? 0.14 : 0.26)), 6, 64)",
+  "vf": "fs(hh * 0.8)",
+  "vw": "inline ? tw(vtxt, fs(h * 0.5)) + p : (big ? 0 : tw(vtxt, vf) + p)",
+  "by": "inline ? (h - bh) / 2 : (big ? h - bh - 6 : hh + (h - hh - bh) / 2)",
+  "bx": "inline ? vw : 0",
+  "bw": "w - bx",
+  "rc": "tone == 'off' ? (pal == 'color' ? info : hot) : tone(st)"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "inline",
+   "children": [
+    {
+     "t": "text",
+     "text": "vtxt",
+     "x": 0,
+     "y": "h / 2",
+     "size": "fs(h * 0.5)",
+     "maxw": "vw",
+     "color": "tonet(st)"
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "!inline",
+   "children": [
+    {
+     "t": "text",
+     "text": "lab",
+     "x": 0,
+     "y": "hh / 2",
+     "size": "fs(hh * 0.62)",
+     "maxw": "w - vw",
+     "color": "ink"
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "!inline && !big",
+   "children": [
+    {
+     "t": "text",
+     "text": "vtxt",
+     "x": "w",
+     "y": "hh / 2",
+     "size": "vf",
+     "anchor": "'end'",
+     "maxw": "w",
+     "color": "tonet(st)"
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "big",
+   "children": [
+    {
+     "t": "bignum",
+     "x": 0,
+     "y": "hh + p",
+     "w": "w",
+     "h": "by - hh - p * 2",
+     "text": "value_t",
+     "unit": "value_ok ? value_u : ''",
+     "color": "tonet(st)"
+    }
+   ]
+  },
+  {
+   "t": "rect",
+   "x": "bx",
+   "y": "by",
+   "w": "bw",
+   "h": "bh",
+   "stroke": "fg",
+   "sw": 1
+  },
+  {
+   "t": "if",
+   "cond": "value_ok && frac > 0",
+   "children": [
+    {
+     "t": "rect",
+     "x": "bx + 3",
+     "y": "by + 3",
+     "w": "(bw - 6) * frac",
+     "h": "bh - 6",
+     "fill": "rc"
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "big",
+   "children": [
+    {
+     "t": "for",
+     "n": 5,
+     "children": [
+      {
+       "t": "rect",
+       "x": "bx + (bw - 1) * i / 4",
+       "y": "by + bh + 2",
+       "w": 1,
+       "h": 3,
+       "fill": "fg"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "cat": "gauges",
+ "kw": {
+  "cs": "pruh lišta nádrž zásobník průběh",
+  "en": "bar tank progress level"
+ },
+ "feat": 0
+}

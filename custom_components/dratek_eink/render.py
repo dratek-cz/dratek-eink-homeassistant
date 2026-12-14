@@ -3,18 +3,23 @@ from __future__ import annotations
 import base64
 import io
 import json
+import logging
 import math
 import re
-from datetime import datetime, timedelta, timezone
+import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageMath
 
-from . import svg_blocks, svg_render
+from . import svg_blocks, svg_kit, svg_render, svg_v2_blocks, widget_specs
 from .const import DEVICE_SIZES, SDK_MODELS
 from .meteoradar import fit_to_size
 from .svg_text import MIN_READABLE_FONT_SIZE, svg_text as build_text_element
+from .template_text import adapt as adapt_template_text, slot_markup
+
+_LOGGER = logging.getLogger(__name__)
 
 # The single black/white/red rule, shared verbatim with the panel's
 # _quantizeEinkPixel in panel-template-svg.mixin.js. Preview and payload have to
@@ -153,11 +158,26 @@ def bwr_masks(image: Image.Image) -> tuple[Image.Image, Image.Image]:
     red_band, green_band, blue_band = rgb.split()
     luma = _luma_plane(red_band, green_band, blue_band).convert("L")
     bright = luma.point(lambda v: 255 if v >= BWR_WHITE_THRESHOLD else 0, mode="1")
+    # Pale pinks from antialiased small red type (half a pixel of #e31b1b on
+    # white is ~rgb(241, 141, 141), luma 170) stay red instead of turning white:
+    # red-dominant and not near-white. Mirrors _quantizeEinkPixel.
+    red_lead = ImageChops.subtract(red_band, ImageChops.lighter(green_band, blue_band))
+    soft_red = ImageChops.logical_and(
+        ImageChops.logical_and(
+            red_band.point(lambda v: 255 if v >= 200 else 0, mode="1"),
+            red_lead.point(lambda v: 255 if v >= 90 else 0, mode="1"),
+        ),
+        luma.point(lambda v: 255 if v < 185 else 0, mode="1"),
+    )
+    bright = ImageChops.logical_and(bright, ImageChops.invert(soft_red))
     # White wins the overlap, exactly as the old per-pixel loop did by clearing
     # red_bit whenever white_bit was already set.
-    red = ImageChops.logical_and(
-        red_band.point(lambda v: 255 if v >= BWR_RED_MIN else 0, mode="1"),
-        ImageChops.invert(bright),
+    red = ImageChops.logical_or(
+        ImageChops.logical_and(
+            red_band.point(lambda v: 255 if v >= BWR_RED_MIN else 0, mode="1"),
+            ImageChops.invert(bright),
+        ),
+        soft_red,
     )
     return bright, red
 
@@ -194,6 +214,88 @@ def yellow_mask(rgb: Image.Image) -> Image.Image:
         ),
         blue_band.point(lambda value: 255 if value < 96 else 0, mode="1"),
     )
+
+
+# --- Extended (six/seven-colour) palettes -----------------------------------
+# Channel tests only, so the browser (_quantizeExtendedPixel in panel-palettes.js)
+# and this module classify a pixel identically. Order of precedence, same in both:
+# yellow, orange, green, blue, then the long-standing black/white/red rule above.
+# BW/BWR/BWRY callers never reach this code. Not used by the send path yet: see
+# palettes.py (SIX_COLOUR_WIRE_READY).
+EXT_CHROMA_MIN = 40  # how far the leading channel must stand above the others
+EXT_MAIN_MIN = 100  # and how bright it must be itself (keeps dark fringes black)
+EXT_LUMA_MAX = 185  # pale mixes with white stay white, as for soft red
+
+
+def _band_mask(band: Image.Image, test) -> Image.Image:
+    return band.point(lambda value: 255 if test(value) else 0, mode="1")
+
+
+def extended_ink_masks(image: Image.Image, palette_key: str) -> list[tuple[str, Image.Image]]:
+    """(ink name, mask) for the colours a six/seven-colour palette adds to BWRY."""
+    rgb = image.convert("RGB")
+    red, green, blue = rgb.split()
+    luma = _luma_plane(red, green, blue).convert("L")
+    pale = _band_mask(luma, lambda v: v < EXT_LUMA_MAX)
+    yellow = yellow_mask(rgb)
+    not_yellow = ImageChops.invert(yellow)
+    lead_g = ImageChops.subtract(green, ImageChops.lighter(red, blue))
+    lead_b = ImageChops.subtract(blue, ImageChops.lighter(red, green))
+    green_mask = ImageChops.logical_and(
+        ImageChops.logical_and(_band_mask(green, lambda v: v >= EXT_MAIN_MIN), _band_mask(lead_g, lambda v: v >= EXT_CHROMA_MIN)),
+        ImageChops.logical_and(pale, not_yellow),
+    )
+    blue_mask = ImageChops.logical_and(
+        ImageChops.logical_and(_band_mask(blue, lambda v: v >= EXT_MAIN_MIN), _band_mask(lead_b, lambda v: v >= EXT_CHROMA_MIN)),
+        ImageChops.logical_and(pale, not_yellow),
+    )
+    masks = [("green", green_mask), ("blue", blue_mask)]
+    if palette_key == "bwrgbyo":
+        orange = ImageChops.logical_and(
+            ImageChops.logical_and(_band_mask(red, lambda v: v >= 200), _band_mask(green, lambda v: 64 <= v < 128)),
+            ImageChops.logical_and(
+                _band_mask(blue, lambda v: v < 80),
+                _band_mask(ImageChops.subtract(red, green), lambda v: v >= 90),
+            ),
+        )
+        # Orange outranks green/blue (they cannot overlap it in practice) and,
+        # pasted last among the extras, replaces legacy red but never yellow.
+        masks.append(("orange", ImageChops.logical_and(orange, not_yellow)))
+    return masks
+
+
+def quantize_to_palette(image: Image.Image, palette_key: str = "bwr", dither: bool = False) -> Image.Image:
+    """Reduce an image to a named palette; every output pixel is a master ink.
+
+    ``bw``/``bwr``/``bwry`` reproduce quantize_bwr_preview exactly (that path is
+    what the displays in use take). ``bwrgby``/``bwrgbyo`` add green, blue and
+    orange. With ``dither`` the nearest master ink is chosen with Floyd-Steinberg
+    error diffusion instead (photographs).
+    """
+    from .palettes import INK_MASTER, PALETTES
+
+    names = PALETTES.get(palette_key)
+    if names is None:
+        raise ValueError(f"Unknown palette: {palette_key}")
+    if dither:
+        flat: list[int] = []
+        for name in names:
+            flat.extend(INK_MASTER[name])
+        reference = Image.new("P", (1, 1))
+        reference.putpalette(flat + [0] * (768 - len(flat)))
+        method = getattr(getattr(Image, "Dither", Image), "FLOYDSTEINBERG")
+        return image.convert("RGB").quantize(palette=reference, dither=method).convert("RGB")
+    if palette_key == "bw":
+        rgb = image.convert("RGB")
+        luma = _luma_plane(*rgb.split()).convert("L")
+        output = Image.new("RGB", image.size, BWR_BLACK)
+        output.paste(BWR_WHITE, mask=_band_mask(luma, lambda v: v >= BWR_WHITE_THRESHOLD))
+        return output
+    output = quantize_bwr_preview(image, preserve_yellow=palette_key != "bwr")
+    if palette_key in ("bwrgby", "bwrgbyo"):
+        for name, mask in extended_ink_masks(image, palette_key):
+            output.paste(INK_MASTER[name], mask=mask)
+    return output
 
 
 def _fit_text_font(
@@ -1309,6 +1411,15 @@ def _render_binding_layer(
     binding: dict[str, Any], value: str, force_transparent: bool = False, preserve_yellow: bool = False
 ) -> Image.Image:
     """Rasterise one binding to its own RGBA layer."""
+    if binding.get("type") == "widget":
+        return _render_widget_layer(binding, value)
+    if binding.get("type") == "weather_icon":
+        width = max(1, round(float(binding.get("w", 1))))
+        layer = Image.new("RGBA", (width, max(1, round(float(binding.get("h", 1))))), (0, 0, 0, 0))
+        icon = _weather_condition_icon_image(value, width, preserve_yellow)
+        if icon is not None:
+            layer.alpha_composite(icon.convert("RGBA"))
+        return layer
     if binding.get("type") == "footer":
         return _render_bound_footer(binding, value)
     if binding.get("type") == "chart":
@@ -1326,6 +1437,24 @@ def _render_binding_layer(
     if binding.get("type") == "weather":
         return _render_bound_weather(binding, value, force_transparent)
     return _render_bound_text(binding, value, force_transparent)
+
+
+def _render_widget_layer(binding: dict[str, Any], value: str) -> Image.Image:
+    """One widget as its own layer, for the tiers that composite binding by binding.
+
+    Without this a widget fell through to the text renderer, which printed its raw state
+    snapshot (JSON) on the display. Without the rasteriser the layer stays empty, so the
+    picture underneath (the last manual send) is kept."""
+    width = max(1, round(float(binding.get("w", 1))))
+    height = max(1, round(float(binding.get("h", 1))))
+    markup = _widget_slot(binding, value, {"x": 0.0, "y": 0.0, "w": float(width), "h": float(height)}, None)
+    layer = None
+    if markup and svg_render.render_available():
+        layer = svg_render.rasterize_svg(
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">{markup}</svg>',
+            width, height,
+        )
+    return layer.convert("RGBA") if layer is not None else Image.new("RGBA", (width, height), (0, 0, 0, 0))
 
 
 def _composite_binding(image: Image.Image, binding: dict[str, Any], layer: Image.Image) -> None:
@@ -1378,8 +1507,9 @@ def _svg_text_slot(
             f' width="{float(svg.get("w", 1)):.2f}" height="{float(svg.get("h", 1)):.2f}"'
             f' fill="{background}"/>'
         )
+    drawn = slot_markup(binding, value)
     parts.append(
-        build_text_element(
+        drawn if drawn is not None else build_text_element(
             value,
             float(svg.get("cx", 0)),
             float(svg.get("cy", 0)),
@@ -1412,16 +1542,116 @@ def _decoded_binding_value(value: str, default: Any) -> Any:
     return decoded if isinstance(decoded, type(default)) else default
 
 
-def _svg_graphic_slot(binding: dict[str, Any], value: str, preserve_yellow: bool = False) -> str:
+_V2_PALETTES = {"bw": "bw", "bwr": "bwr", "bwry": "bwry", "bwrgby": "color", "bwrgbyo": "color", "color": "color", "coloro": "color"}
+_V2_DARK_BACKGROUND = re.compile(r'<g data-v2="[^"]*"[^>]*><rect x="0" y="0" width="\d+" height="\d+" fill="#000000"')
+
+
+def _v2_context(
+    palette: str | None,
+    canvas: tuple[int, int] | None,
+    *,
+    backdrop: Image.Image | None = None,
+    document: str | None = None,
+    binding: dict[str, Any] | None = None,
+    now: datetime | None = None,
+    canvas_of: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """What the catalogue-template blocks (svg_v2_blocks.py) need besides the binding.
+
+    None keeps the previous drawing (svg_blocks.py), so every caller that does not
+    know the display palette behaves exactly as before. `dark` (the "Tmavý styl" option of a
+    template) is not part of a binding; it is read back from the picture the block is drawn
+    on: the pixel at the block's corner of the clean background, or the black backing
+    rectangle the template wrote at the start of its own SVG group.
+    """
+    key = _V2_PALETTES.get(str(palette or "").lower())
+    # On a split display a block belongs to its own cell: the panel sized and shaped it by that
+    # cell, which travels with the binding ("canvas").
+    own = (binding or canvas_of or {}).get("canvas")
+    if isinstance(own, (list, tuple)) and len(own) == 2:
+        try:
+            canvas = (int(own[0]), int(own[1])) if int(own[0]) > 0 and int(own[1]) > 0 else canvas
+        except (TypeError, ValueError):
+            pass
+    if key is None or not canvas or canvas[0] < 1 or canvas[1] < 1:
+        return None
+    dark = False
+    if backdrop is not None and binding is not None:
+        try:
+            x = min(backdrop.width - 1, max(0, int(float(binding.get("x") or 0)) + 1))
+            y = min(backdrop.height - 1, max(0, int(float(binding.get("y") or 0)) + 1))
+            pixel = backdrop.convert("RGB").getpixel((x, y))
+            dark = max(pixel) < 40
+        except (TypeError, ValueError):
+            dark = False
+    elif document:
+        dark = bool(_V2_DARK_BACKGROUND.search(document))
+    return {"palette": key, "canvas": (int(canvas[0]), int(canvas[1])), "dark": dark, "now": now}
+
+
+def _widget_slot(binding: dict[str, Any], value: str, box: dict[str, float], v2: dict[str, Any] | None) -> str:
+    """One widget (widget_engine.py) drawn at its captured box; never raises, never blocks long."""
+    try:
+        states = _decoded_binding_value(value, {})
+        raw_palette = str(binding.get("palette") or "").lower()
+        palette = _V2_PALETTES.get(raw_palette) or (v2 or {}).get("palette") or "bwr"
+        if raw_palette in ("coloro", "bwrgbyo"):
+            palette = "coloro"  # widgets know the seven-colour panel also has orange
+        moment = (v2 or {}).get("now") or datetime.now()
+        now = {
+            "y": moment.year, "mo": moment.month, "d": moment.day, "h": moment.hour, "mi": moment.minute,
+            "s": moment.second, "wd": moment.weekday(), "ts": moment.timestamp(),
+            "off": int(((moment.utcoffset() or moment.astimezone().utcoffset()).total_seconds()) // 60),
+        }
+        element = {
+            "widget": str(binding.get("widget") or ""),
+            "props": binding.get("props") if isinstance(binding.get("props"), dict) else {},
+            "bindings": binding.get("slots") if isinstance(binding.get("slots"), dict) else {},
+        }
+        markup = widget_specs.render_element(element, {
+            "w": int(box["w"]), "h": int(box["h"]), "pal": palette, "states": states, "now": now,
+            "lang": "en" if binding.get("lang") == "en" else "cs",
+            "origin": (int(round(box["x"])), int(round(box["y"]))),
+        })
+        turn = float(binding.get("rotation") or 0)
+        if turn and math.isfinite(turn):  # a designer element turned by the user (legacy gauges and charts)
+            markup = f'<g transform="rotate({turn:g} {box["x"] + box["w"] / 2:g} {box["y"] + box["h"] / 2:g})">{markup}</g>'
+        return markup
+    except Exception:  # a broken widget leaves a hole, never a failed refresh
+        _LOGGER.exception("Widget binding %r could not be drawn", binding.get("id"))
+        return ""
+
+
+def _svg_graphic_slot(
+    binding: dict[str, Any], value: str, preserve_yellow: bool = False, v2: dict[str, Any] | None = None
+) -> str:
     """Rebuild one live template row as the panel's own block markup.
 
     series()/ratio()/day()/event() rows are drawn by `_blockBars`/`_blockSpark`,
     `_blockDial`/`_blockRing`/`_blockMeters`, `_blockStrip` and `_blockDatebox`
     respectively; svg_blocks.py is a port of all seven, so the markup here is
     what the browser would have written for the same data.
+
+    The catalogue templates (templates-v2) draw three of those blocks themselves - the
+    forecast strip, the price bars and the calendar events; with `v2` (see _v2_context) these
+    are redrawn by svg_v2_blocks.py, the port of those drawing functions.
     """
     box = _binding_box(binding)
     binding_type = binding.get("type")
+
+    if binding_type == "widget":
+        return _widget_slot(binding, value, box, v2)
+
+    if binding_type == "weather_icon":
+        name = _WEATHER_CONDITION_ICON_NAMES.get(str(value or "").lower(), "") or "weather-partly-cloudy"
+        if v2 is not None:
+            kit = svg_kit.Kit(*v2["canvas"], v2["palette"], v2["dark"])
+        else:
+            kit = svg_kit.Kit(int(box["x"] + box["w"]), int(box["y"] + box["h"]), "bwr", False)
+        svg_v2_blocks.weather_icon(
+            kit, svg_v2_blocks.weather_key(name), box["x"] + box["w"] / 2, box["y"] + box["h"] / 2, box["w"]
+        )
+        return kit.markup()
 
     if binding_type == "series":
         values = _decoded_binding_value(value, [])
@@ -1434,6 +1664,15 @@ def _svg_graphic_slot(binding: dict[str, Any], value: str, preserve_yellow: bool
         accent = binding.get("accent") or ""
         if str(binding.get("chartType") or "line") == "bar":
             highlight = binding.get("highlight")
+            if v2 is not None:
+                numbers = [float(n) for n in values if isinstance(n, (int, float)) and math.isfinite(float(n))]
+                shown = highlight if isinstance(highlight, int) and highlight >= 0 else None
+                if shown is not None:
+                    # The panel froze the interval that was current when it sent; the
+                    # clock moves on, so the marker is recomputed on every refresh.
+                    shown = svg_v2_blocks.current_interval(len(numbers), v2.get("now"))
+                kit = svg_kit.Kit(*v2["canvas"], v2["palette"], v2["dark"])
+                return svg_v2_blocks.price_bars(numbers, [str(label or "") for label in (binding.get("labels") or [])], shown, box, kit)
             return svg_blocks.block_bars(
                 {
                     "values": values,
@@ -1524,12 +1763,18 @@ def _svg_graphic_slot(binding: dict[str, Any], value: str, preserve_yellow: bool
             for day in days
             if isinstance(day, dict)
         ][: max(1, int(binding.get("days") or 4))]
+        if v2 is not None:
+            kit = svg_kit.Kit(*v2["canvas"], v2["palette"], v2["dark"])
+            return svg_v2_blocks.forecast_strip(cells, box, kit)
         return svg_blocks.block_strip(cells, box, preserve_yellow) if cells else ""
 
     if binding_type == "calendar":
         entry = _decoded_binding_value(value, {})
         if not entry:
             return ""
+        if v2 is not None:
+            kit = svg_kit.Kit(*v2["canvas"], v2["palette"], v2["dark"])
+            return svg_v2_blocks.calendar_event(entry, box, kit, binding.get("color") == "red")
         return svg_blocks.block_datebox(
             {
                 "day": entry.get("day"),
@@ -1644,7 +1889,9 @@ def _number_or_zero(value: Any) -> float:
 
 def _svg_graphic_binding(binding: dict[str, Any]) -> bool:
     """A live template row svg_blocks.py can redraw exactly."""
-    return binding.get("type") in ("series", "ratio", "history", "forecast", "calendar", "transit", "todo")
+    return binding.get("type") in (
+        "series", "ratio", "history", "forecast", "calendar", "transit", "todo", "widget", "weather_icon",
+    )
 
 
 # Generation of the panel's graphic-row capture. Mirrors
@@ -1666,6 +1913,9 @@ def _stale_graphic_capture(binding: Any) -> bool:
     return (
         isinstance(binding, dict)
         and _svg_graphic_binding(binding)
+        # A widget carries its exact box and never had the old measuring bug (nor a stamp);
+        # counting it as stale sent whole displays down the weaker template tier.
+        and binding.get("type") != "widget"
         and int(binding.get("capture") or 0) < GRAPHIC_BINDING_CAPTURE_VERSION
     )
 
@@ -1687,6 +1937,9 @@ def _svg_overlay(
     height: int,
     cover_background: bool,
     preserve_yellow: bool = False,
+    palette: str | None = None,
+    backdrop: Image.Image | None = None,
+    now: datetime | None = None,
 ) -> Image.Image | None:
     """Rasterise every captured slot the way the manual send drew it.
 
@@ -1703,7 +1956,12 @@ def _svg_overlay(
     if not svg_render.render_available():
         return None
     slots = "".join(
-        _svg_graphic_slot(binding, values.get(str(binding.get("id")), str(binding.get("fallback", ""))), preserve_yellow)
+        _svg_graphic_slot(
+            binding,
+            values.get(str(binding.get("id")), str(binding.get("fallback", ""))),
+            preserve_yellow,
+            _v2_context(palette, (width, height), backdrop=backdrop, binding=binding, now=now),
+        )
         if _svg_graphic_binding(binding)
         else _svg_text_slot(
             binding,
@@ -1969,346 +2227,6 @@ def _bindings_with_resolved_camera_geometry(
     return resolved
 
 
-_RADAR_SIDEBAR_MIN = 88
-_RADAR_SIDEBAR_MAX = 200
-_RADAR_SIDEBAR_FRACTION = 0.24
-
-
-_RADAR_FORECAST_MAX_HOURS = 12
-
-
-def _sun_below_horizon_window(hass: Any) -> tuple[int, int] | None:
-    """Sunset and sunrise as local minutes-of-day, from Home Assistant's own sun.
-
-    Returns (sunset, sunrise). Home Assistant only publishes the *next* rising
-    and setting, but both move by minutes a day, so their time of day is a good
-    reading of "is it dark then" across the twelve-hour horizon the radar
-    sidebar forecasts. None when sun.sun is missing or unreadable - the caller
-    then treats every hour as daylight, which is what this module did before.
-    """
-    try:
-        state = hass.states.get("sun.sun")
-        rising = datetime.fromisoformat(str(state.attributes["next_rising"]).replace("Z", "+00:00"))
-        setting = datetime.fromisoformat(str(state.attributes["next_setting"]).replace("Z", "+00:00"))
-    except Exception:
-        return None
-    to_minutes = lambda moment: moment.astimezone().hour * 60 + moment.astimezone().minute
-    return to_minutes(setting), to_minutes(rising)
-
-
-def _is_night_at(moment: datetime, window: tuple[int, int] | None) -> bool:
-    """Whether the sun is down at `moment`, given a (sunset, sunrise) window."""
-    if window is None:
-        return False
-    sunset, sunrise = window
-    minutes = moment.astimezone().hour * 60 + moment.astimezone().minute
-    if sunset > sunrise:  # the ordinary case: dark from the evening until dawn
-        return minutes >= sunset or minutes < sunrise
-    return sunset <= minutes < sunrise
-
-
-async def _async_radar_forecast_summary(hass: Any) -> dict[str, Any] | None:
-    """Hourly forecast steps starting at +1 h, plus the entity's current
-    temperature - the same weather.* entity and get_forecasts service the
-    Weather template's own forecast strip reads (automation.py's
-    _async_forecast_days), so the radar sidebar does not invent a second data
-    source for the same kind of value.
-
-    Never raises: no configured weather.* entity, hourly forecasts being
-    unsupported by whatever integration is configured (falls back to the
-    nearest daily entry), or a caller whose `hass` double lacks
-    .states/.services (as in the existing camera-binding unit tests) all just
-    mean the sidebar skips this section - the same "live weather must never
-    break rendering" rule the rest of this module already follows for wind.
-    """
-    try:
-        entity_id = next((state.entity_id for state in hass.states.async_all("weather")), None)
-        if not entity_id:
-            return None
-        state = hass.states.get(entity_id)
-        try:
-            temperature = f"{round(float(state.attributes.get('temperature')))}°C"
-        except (TypeError, ValueError, AttributeError):
-            temperature = ""
-
-        forecast = None
-        hourly = False
-        for forecast_type in ("hourly", "daily"):
-            try:
-                response = await hass.services.async_call(
-                    "weather", "get_forecasts", {"type": forecast_type},
-                    target={"entity_id": entity_id}, blocking=True, return_response=True,
-                )
-                candidate = (response or {}).get(entity_id, {}).get("forecast")
-            except Exception:
-                candidate = None
-            if isinstance(candidate, list) and candidate:
-                forecast = candidate
-                hourly = forecast_type == "hourly"
-                break
-        if not forecast:
-            return {"temperature": temperature, "hourly": False, "entries": []}
-
-        def _parsed(entry: dict[str, Any]) -> datetime | None:
-            try:
-                parsed = datetime.fromisoformat(str(entry.get("datetime")).replace("Z", "+00:00"))
-            except (TypeError, ValueError):
-                return None
-            return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
-
-        def _temperature(entry: dict[str, Any]) -> str:
-            # °C rather than a bare ° on the forecast cells too: the panel showed the unit only on the main reading, which read as an inconsistency rather than a convention. Both renderers have to change together - the backend redraws these same cells on an automatic refresh, and a difference here is exactly the manual/automatic drift svg_blocks.py exists to prevent.
-            try:
-                return f"{round(float(entry.get('temperature')))}°C"
-            except (TypeError, ValueError):
-                return ""
-
-        dated = [
-            (parsed, entry)
-            for entry in forecast if isinstance(entry, dict) and (parsed := _parsed(entry)) is not None
-        ]
-        now = datetime.now(timezone.utc)
-        night_window = _sun_below_horizon_window(hass)
-        entries: list[dict[str, Any]] = []
-        if hourly and dated:
-            for offset in range(1, _RADAR_FORECAST_MAX_HOURS + 1):
-                target = now + timedelta(hours=offset)
-                parsed, entry = min(dated, key=lambda pair: abs((pair[0] - target).total_seconds()))
-                if abs((parsed - target).total_seconds()) > 3600:
-                    break
-                entries.append({
-                    "label": "",
-                    "time": parsed.astimezone().strftime("%H:%M"),
-                    "condition": str(entry.get("condition") or ""),
-                    "temperature": _temperature(entry),
-                    "night": _is_night_at(parsed, night_window),
-                })
-        elif dated:
-            parsed, entry = min(dated, key=lambda pair: abs((pair[0] - now).total_seconds()))
-            entries.append({
-                "label": parsed.astimezone().strftime("%a"),
-                "time": parsed.astimezone().strftime("%H:%M"),
-                "condition": str(entry.get("condition") or ""),
-                "temperature": _temperature(entry),
-                "night": _is_night_at(parsed, night_window),
-            })
-        return {"temperature": temperature, "hourly": hourly, "entries": entries}
-    except Exception:
-        return None
-
-
-def radar_sidebar_width(total_width: int) -> int:
-    """The left-panel width a radar template's own layout reserves for the
-    sidebar, given the full block's width - shared by both the sidebar and
-    the map so the two are always sized to fit together edge to edge, with
-    nothing left over to letterbox or stretch. Mirrors
-    _radarSidebarWidth in panel-template-svg.mixin.js; both sides must move
-    together (see that function's own comment for why).
-    """
-    sidebar_w = max(_RADAR_SIDEBAR_MIN, min(_RADAR_SIDEBAR_MAX, round(total_width * _RADAR_SIDEBAR_FRACTION)))
-    return min(sidebar_w, max(1, total_width - 60))
-
-
-def _radar_forecast_rows(available_h: int, row_h: int, count: int) -> int:
-    """Return the number of complete hourly rows that fit in the sidebar."""
-    if available_h <= 0 or row_h <= 0 or count <= 0:
-        return 0
-    return max(0, min(count, available_h // row_h))
-
-
-def _draw_radar_sidebar(
-    width: int, height: int, forecast: dict[str, Any] | None, preserve_yellow: bool
-) -> Image.Image:
-    """Draw the hourly forecast beside a landscape map or below a portrait map.
-
-    A separate image from the map itself (see radar_sidebar_width) - the two
-    are placed side by side as two independent blocks, each fetched and
-    rasterised at its own box's exact pixel size, rather than one bitmap
-    letterboxed to fit into two differently-shaped boxes. Still the one
-    shared function both the browser preview and an automatic refresh fetch
-    through, so the forecast can never drift out of sync between the browser
-    preview and the image sent to the display.
-    """
-    if width > height * 1.4:
-        return _draw_radar_footer(width, height, forecast, preserve_yellow)
-
-    canvas = Image.new("RGB", (width, height), "white")
-    draw = ImageDraw.Draw(canvas)
-
-    pad = max(3, round(min(width, height) * 0.07))
-    x0, x1 = pad, width - pad
-    inner_w = max(1, x1 - x0)
-    y = pad
-
-    if not forecast:
-        return canvas
-
-    # The current reading is the one number read first, so it is labelled and
-    # ruled off rather than left to float above the hours as a larger
-    # unexplained figure - it used to be indistinguishable from a forecast row
-    # that happened to be drawn bigger.
-    if forecast.get("temperature"):
-        label_h = max(8, min(round(height * 0.035), round(inner_w * 0.16)))
-        _draw_centered_text(
-            draw, "TEĎ", x0, y + label_h / 2,
-            inner_w, label_h, round(label_h * 0.95), align="left",
-        )
-        y += label_h + max(1, round(height * 0.006))
-
-        temp_h = max(14, min(round(height * 0.105), round(inner_w * 0.52)))
-        _draw_centered_text(
-            draw, forecast["temperature"], x0, y + temp_h / 2,
-            inner_w, temp_h, round(temp_h * 0.92), align="left",
-        )
-        y += temp_h + max(3, round(height * 0.016))
-
-        # A rule, not a gap: whitespace alone did not separate "now" from the
-        # hours, so the column read as one undifferentiated stack of numbers.
-        draw.rectangle([x0, y, x1 - 1, y], fill=(0, 0, 0))
-        y += max(3, round(height * 0.018))
-
-    entries = forecast.get("entries") or []
-    if not entries:
-        return canvas
-
-    available_h = max(0, (height - pad) - y)
-    # Fit as many hours as the minimum readable row height allows, then grow
-    # the rows back into whatever is left over. A fixed row height divided into
-    # the column instead, which both dropped the last hour that would have fit
-    # and left the remainder as dead space at the bottom - the label and rule
-    # above cost exactly enough height to lose an hour that way.
-    max_row_h = max(22, min(64, round(inner_w * 0.55)))
-    visible = _radar_forecast_rows(available_h, 22, len(entries))
-    row_h = min(max_row_h, available_h // visible) if visible else max_row_h
-    for entry in entries[:visible]:
-        icon_size = max(12, round(row_h * 0.82))
-        icon = _weather_condition_icon_image(
-            entry.get("condition", ""), icon_size, preserve_yellow, bool(entry.get("night"))
-        )
-        text_x = x0
-        text_w = inner_w
-        if icon is not None:
-            canvas.paste(icon, (x0, y + round((row_h - icon.height) / 2)), icon)
-            text_x = x0 + icon.width + max(2, round(inner_w * 0.04))
-            text_w = max(1, x1 - text_x)
-        label = entry.get("label") or ""
-        if entry.get("time"):
-            label = f"{label} · {entry['time']}" if label else entry["time"]
-        # Both lines share one left edge. Centring them inside the column meant
-        # every row started at a different x - "9°C" and "-11°C" are three
-        # glyphs apart - so nothing lined up down the sidebar and the hours
-        # read as scattered digits rather than a list.
-        line_h = max(7, round(row_h * 0.42))
-        temp_h = max(8, round(row_h * 0.50))
-        _draw_centered_text(
-            draw, label, text_x, y + row_h * 0.26,
-            text_w, line_h, round(line_h * 0.78), bold=False, align="left",
-        )
-        if entry.get("temperature"):
-            # The temperature is what the column is scanned for, so it carries
-            # the weight; the hour is the label beside it, not its equal.
-            _draw_centered_text(
-                draw, entry["temperature"], text_x, y + row_h * 0.70,
-                text_w, temp_h, round(temp_h * 0.95), align="left",
-            )
-        y += row_h
-
-    return canvas
-
-
-def _draw_radar_footer(
-    width: int, height: int, forecast: dict[str, Any] | None, preserve_yellow: bool
-) -> Image.Image:
-    """Draw a compact horizontal forecast strip for portrait radar slots.
-
-    One column per hour - condition icon, the hour, its temperature - with the
-    current temperature in a cell of its own on the left.
-
-    The three bands are measured and then centred as a single block. They used
-    to be pinned to fixed fractions of the strip instead: the icon flush to the
-    top padding, the hour at 0.62 and the temperature at 0.84, while the current
-    temperature was centred at 0.5. Nothing lined up with anything - the icons
-    floated above an empty band, the two text rows were squashed against the
-    bottom edge, and the big current temperature sat in the gap between them
-    rather than beside the columns it belongs to.
-    """
-    canvas = Image.new("RGB", (width, height), "white")
-    if not forecast:
-        return canvas
-    draw = ImageDraw.Draw(canvas)
-    pad = max(3, round(min(width, height) * 0.06))
-    inner_h = max(1, height - 2 * pad)
-
-    temperature = str(forecast.get("temperature") or "")
-    entries = forecast.get("entries") or []
-
-    # The left cell only earns its width when there is a reading to put in it,
-    # and its own padding only when there are columns to be separated from.
-    temp_w = min(round(width * 0.24), max(58, round(height * 0.9))) if temperature else 0
-    entries_x = pad + temp_w + (pad if temp_w else 0)
-    available_w = max(1, width - entries_x - pad)
-    # What a column has to hold is "10:00" over "-12°C" at the band's own text
-    # size - a width, not a height. This used to scale with the strip's height,
-    # so a taller strip fitted fewer hours across than a short one: the
-    # opposite of what the extra room should buy.
-    min_slot_w = 44
-    visible = min(len(entries), max(1, available_w // min_slot_w)) if entries else 0
-
-    if visible <= 0:
-        # No usable forecast, but a current temperature is still worth the
-        # strip: give it the whole width rather than leaving the panel blank.
-        if temperature:
-            _draw_centered_text(
-                draw, temperature, width / 2, height / 2,
-                max(1, width - 2 * pad), inner_h,
-                max(12, round(min(inner_h * 0.7, (width - 2 * pad) * 0.34))),
-            )
-        return canvas
-
-    slot_w = available_w / visible
-    line_h = max(8, min(round(inner_h * 0.30), 20))
-    gap = max(1, round(inner_h * 0.05))
-    icon_size = max(
-        10,
-        min(round(slot_w * 0.55), inner_h - 2 * line_h - 2 * gap),
-    )
-    stack_h = icon_size + gap + line_h + gap + line_h
-    top = pad + max(0, (inner_h - stack_h) / 2)
-    icon_y = round(top)
-    label_cy = top + icon_size + gap + line_h / 2
-    value_cy = label_cy + line_h / 2 + gap + line_h / 2
-
-    if temperature:
-        _draw_centered_text(
-            draw, temperature, pad + temp_w / 2, top + stack_h / 2,
-            temp_w, stack_h, max(12, round(min(stack_h * 0.5, temp_w * 0.34))),
-        )
-        # A hairline the height of the stack, so the left cell reads as its own
-        # column rather than as a first hour that lost its icon.
-        rule_x = round(pad + temp_w + pad / 2)
-        draw.rectangle((rule_x, round(top), rule_x, round(top + stack_h)), fill=(0, 0, 0))
-
-    text_w = max(1, round(slot_w - 4))
-    for index, entry in enumerate(entries[:visible]):
-        cx = entries_x + slot_w * (index + 0.5)
-        icon = _weather_condition_icon_image(
-            entry.get("condition", ""), icon_size, preserve_yellow, bool(entry.get("night"))
-        )
-        if icon is not None:
-            canvas.paste(icon, (round(cx - icon.width / 2), icon_y), icon)
-        label = entry.get("time") or entry.get("label") or ""
-        _draw_centered_text(
-            draw, label, cx, label_cy, text_w, line_h,
-            max(8, round(line_h * 0.78)), bold=False,
-        )
-        if entry.get("temperature"):
-            _draw_centered_text(
-                draw, entry["temperature"], cx, value_cy, text_w, line_h,
-                max(9, round(line_h * 0.88)),
-            )
-    return canvas
-
-
 async def async_render_camera_binding_data_url(
     hass: Any,
     entity_id: str,
@@ -2319,8 +2237,32 @@ async def async_render_camera_binding_data_url(
     dotted_light: bool = True,
     show_wind: bool = False,
     preserve_yellow: bool = False,
+    palette: str | None = None,
+    language: str = "cs",
+    tier: int | None = None,
+    mode: str | None = None,
+    range_km: Any = None,
+    show_flow: bool | None = None,
+    flow_density: str | None = None,
 ) -> str | None:
     """Fetch a camera entity's current snapshot, fit and quantise it for the panel."""
+    # The Meteoradar template's map is drawn by the redesigned renderer
+    # (meteoradar_render.py): a map of the surroundings of home, never an
+    # exception and never an empty picture - "Data nedostupná" when nothing loads.
+    if entity_id == "camera.meteoradar" and mode in ("country", "local"):
+        # Meteoradar v3: one picture, the map fills the whole slot.
+        return await async_render_meteoradar_full_data_url(
+            hass, width, height, mode=mode, country=country, range_km=range_km,
+            show_precipitation=show_precipitation, show_flow=True if show_flow is None else bool(show_flow),
+            palette=palette, language=language, flow_density=flow_density,
+        )
+    if entity_id == "camera.meteoradar":
+        return await async_render_meteoradar_map_data_url(
+            hass, width, height, country=country, show_precipitation=show_precipitation,
+            show_wind=show_wind, preserve_yellow=preserve_yellow, palette=palette,
+            language=language, tier=tier,
+        )
+
     from homeassistant.components.camera import async_get_image
     from .meteoradar import async_render_meteoradar
 
@@ -2407,27 +2349,156 @@ def _encode_radar_png(image: Image.Image, preserve_yellow: bool) -> bytes:
     return buffer.getvalue()
 
 
-async def async_render_meteoradar_sidebar_data_url(
-    hass: Any, width: int, height: int, preserve_yellow: bool = False
-) -> str | None:
-    """Render the Meteoradar template's hourly forecast sidebar as its own
-    image, sized to exactly (width, height). Never raises: a display should
-    still get its map if the weather-entity lookup fails.
-    """
-    try:
-        forecast_summary = await _async_radar_forecast_summary(hass)
-    except Exception:
-        forecast_summary = None
+def _radar_palette(palette: str | None, preserve_yellow: bool) -> str:
+    key = str(palette or "").lower()
+    if key in ("bw", "bwr", "bwry"):
+        return key
+    if key in ("bwrgby", "bwrgbyo"):
+        return "bwry"           # colour panels are fed as BWRY (the packers' common ground)
+    return "bwry" if preserve_yellow else "bwr"
 
-    def _prepare_sidebar() -> bytes:
-        canvas = _draw_radar_sidebar(width, height, forecast_summary, preserve_yellow)
-        return _encode_radar_png(canvas, preserve_yellow)
 
+def _radar_timezone(hass: Any) -> Any:
     try:
-        png_bytes = await hass.async_add_executor_job(_prepare_sidebar)
+        from zoneinfo import ZoneInfo
+
+        return ZoneInfo(str(hass.config.time_zone))
     except Exception:
         return None
-    return "data:image/png;base64," + base64.b64encode(png_bytes).decode("ascii")
+
+
+def _encode_radar_block(image: Image.Image, palette_key: str) -> str:
+    """PNG data URL of a radar block, passed through the shared quantiser once more
+    (the block is drawn in master inks only, so this is a no-op safety net)."""
+    quantized = quantize_to_palette(image, palette_key)
+    buffer = io.BytesIO()
+    quantized.save(buffer, format="PNG", optimize=True)
+    return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+_RADAR_NODATA = {"nowcast": {"state": "nodata", "radar_ok": False, "om_ok": False}, "field": None, "scale_km": None, "home": None}
+
+
+async def _async_radar_nowcast(hass: Any) -> dict[str, Any]:
+    """Live nowcast for the redesigned Meteoradar blocks; never raises."""
+    try:
+        from .meteoradar import async_get_nowcast
+
+        result = await async_get_nowcast(hass)
+        return result if isinstance(result, dict) and isinstance(result.get("nowcast"), dict) else _RADAR_NODATA
+    except Exception:
+        return _RADAR_NODATA
+
+
+async def async_render_meteoradar_sidebar_data_url(
+    hass: Any, width: int, height: int, preserve_yellow: bool = False,
+    palette: str | None = None, language: str = "cs", tier: int | None = None,
+) -> str | None:
+    """Render the Meteoradar template's headline column (state, time, intensity
+    legend) as its own image, sized to exactly (width, height). Never raises: a
+    failed source gives the "Data nedostupná" column, not an error.
+    """
+    from . import meteoradar_render as mr
+
+    palette_key = _radar_palette(palette, preserve_yellow)
+    live = await _async_radar_nowcast(hass)
+    tz = _radar_timezone(hass)
+
+    def _draw() -> str:
+        image = mr.safe_text_block(
+            int(width), int(height), live["nowcast"], palette=palette_key, lang=language, tz=tz,
+            tier=tier, now=time.time(), last_radar_time=live.get("last_radar_time"),
+        )
+        return _encode_radar_block(image, palette_key)
+
+    try:
+        return await hass.async_add_executor_job(_draw)
+    except Exception:
+        return None
+
+
+async def async_render_meteoradar_map_data_url(
+    hass: Any, width: int, height: int, *, country: str = "cz", show_precipitation: bool = True,
+    show_wind: bool = False, preserve_yellow: bool = False, palette: str | None = None,
+    language: str = "cs", tier: int | None = None,
+) -> str | None:
+    """Render the Meteoradar template's map block (surroundings of home, 25/50 km
+    rings, precipitation in three levels). Never raises; "bez dat" when unavailable.
+    """
+    from . import meteoradar_render as mr
+
+    palette_key = _radar_palette(palette, preserve_yellow)
+    live = await _async_radar_nowcast(hass)
+    tz = _radar_timezone(hass)
+    home = live.get("home")
+
+    def _draw() -> str:
+        image = mr.safe_map_block(
+            int(width), int(height), live["nowcast"], live.get("field"), live.get("scale_km"), home,
+            country=country, show_precipitation=bool(show_precipitation), show_wind=bool(show_wind),
+            palette=palette_key, lang=language, tz=tz, tier=tier,
+        )
+        return _encode_radar_block(image, palette_key)
+
+    try:
+        return await hass.async_add_executor_job(_draw)
+    except Exception:
+        return None
+
+
+def _radar_palette_full(palette: str | None) -> str:
+    key = str(palette or "").lower()
+    return key if key in ("bw", "bwr", "bwry", "bwrgby", "bwrgbyo") else "bwr"
+
+
+async def async_render_meteoradar_full_data_url(
+    hass: Any, width: int, height: int, *, mode: str = "country", country: str = "cz", range_km: Any = None,
+    show_precipitation: bool = True, show_flow: bool = True, palette: str | None = None, language: str = "cs",
+    flow_density: str | None = None,
+) -> str | None:
+    """Meteoradar v3: the whole slot as one picture (map hero, message strip or panel).
+
+    ``mode`` "country" = chosen country / Europe, "local" = surroundings of home with
+    range rings. ``show_flow``: arrows of the direction the weather moves, all over the map;
+    ``flow_density``: "low" / "normal" (default, also for None) / "high" - how many arrows. Never raises; "Data nedostupná" when nothing loads.
+    """
+    from . import meteoradar_map as mm
+
+    palette_key = _radar_palette_full(palette)
+    live = await _async_radar_nowcast(hass)
+    tz = _radar_timezone(hass)
+    home = live.get("home")
+    if home is None:
+        try:
+            home = (float(hass.config.latitude), float(hass.config.longitude))
+        except Exception:
+            home = None
+    radar = None
+    if show_precipitation or show_flow:
+        try:
+            from .meteoradar import async_get_radar_view
+
+            bounds = mm.view_bounds(int(width), int(height), mode, country, range_km, home)
+            radar = await async_get_radar_view(hass, bounds)
+        except Exception:
+            radar = None
+    nowcast = dict(live["nowcast"])
+    if radar is None and nowcast.get("state") != "nodata":
+        nowcast["radar_ok"] = nowcast.get("radar_ok", False)
+
+    def _draw() -> str:
+        image = mm.safe_render(
+            int(width), int(height), nowcast, radar, home, mode=mode, country=country, range_km=range_km,
+            palette=palette_key, lang=language, tz=tz, now=time.time(),
+            show_precipitation=bool(show_precipitation), show_flow=bool(show_flow),
+            last_radar_time=live.get("last_radar_time"), flow_density=mm.normalize_flow_density(flow_density),
+        )
+        return _encode_radar_block(image, palette_key)
+
+    try:
+        return await hass.async_add_executor_job(_draw)
+    except Exception:
+        return None
 
 
 def render_entity_bound_template_image(
@@ -2435,6 +2506,8 @@ def render_entity_bound_template_image(
     bindings: list[dict[str, Any]],
     values: dict[str, str],
     preserve_yellow: bool = False,
+    palette: str | None = None,
+    now: datetime | None = None,
 ) -> Image.Image | None:
     """Rebuild the exact template the panel would draw, with live entity values.
 
@@ -2486,7 +2559,12 @@ def render_entity_bound_template_image(
             # and can look as if the graph never refreshed.
             value = values.get(element_id, str(binding.get("fallback", "")))
             document = _replace_svg_group_by_id(
-                document, element_id, _svg_graphic_slot(binding, value, preserve_yellow)
+                document,
+                element_id,
+                _svg_graphic_slot(
+                    binding, value, preserve_yellow,
+                    _v2_context(palette, (width, height), document=svg_template, now=now, canvas_of=binding),
+                ),
             )
             continue
         if not (_is_text_binding(binding) and binding.get("svg") and element_id):
@@ -2500,17 +2578,19 @@ def render_entity_bound_template_image(
             continue
         value = values.get(element_id, str(binding.get("fallback", "")))
         svg = binding["svg"]
-        replacement = build_text_element(
-            value,
-            float(svg.get("cx", 0)),
-            float(svg.get("cy", 0)),
-            float(svg.get("size", 12)),
-            bold=bool(svg.get("bold")),
-            anchor=str(svg.get("anchor") or "middle"),
-            color=str(svg.get("color") or "#000000"),
-            max_width=float(svg.get("maxWidth", 0) or 0),
-            element_id=element_id,
-        )
+        replacement = slot_markup(binding, value, element_id)
+        if replacement is None:
+            replacement = build_text_element(
+                value,
+                float(svg.get("cx", 0)),
+                float(svg.get("cy", 0)),
+                float(svg.get("size", 12)),
+                bold=bool(svg.get("bold")),
+                anchor=str(svg.get("anchor") or "middle"),
+                color=str(svg.get("color") or "#000000"),
+                max_width=float(svg.get("maxWidth", 0) or 0),
+                element_id=element_id,
+            )
         document = _replace_svg_element_by_id(document, element_id, replacement)
 
     image = svg_render.rasterize_svg(document, width, height, background="#ffffff")
@@ -2528,6 +2608,8 @@ def render_entity_bound_clean_background_image(
     bindings: list[dict[str, Any]],
     values: dict[str, str],
     preserve_yellow: bool = False,
+    palette: str | None = None,
+    now: datetime | None = None,
 ) -> Image.Image | None:
     """Composite fresh values over a true, value-free background capture.
 
@@ -2590,7 +2672,7 @@ def render_entity_bound_clean_background_image(
     # panel captured: the template's own rows are pushed ahead of the radar
     # image and the designer's overlay widgets in the binding list, and a manual
     # send paints those overlay widgets on top of the template SVG too.
-    layer = _svg_overlay(svg_bindings, values, width, height, False, preserve_yellow)
+    layer = _svg_overlay(svg_bindings, values, width, height, False, preserve_yellow, palette, image, now)
     if layer is not None:
         image.alpha_composite(layer)
     else:
@@ -2635,8 +2717,14 @@ def render_automatic_refresh_image(
     clean_background: str,
     bindings: list[dict[str, Any]],
     values: dict[str, str],
+    palette: str | None = None,
+    now: datetime | None = None,
 ) -> Image.Image:
     """Pick the closest-to-manual rendering path an automatic refresh can use.
+
+    `palette` (bw, bwr, bwry, ...) is the palette of the display being refreshed; with it the
+    live blocks of the catalogue templates are drawn by svg_v2_blocks.py in the accent
+    colours of that display. `now` is the local time used to move the current-interval marker.
 
     Preferred: composite fresh values over a real, value-free background the
     panel captured at manual-send time (render_entity_bound_clean_background_image)
@@ -2659,6 +2747,8 @@ def render_automatic_refresh_image(
     # static icon and footer but every bound value and icon missing.
     #
     # Only a capture too old to carry that geometry still needs the old route.
+    # Capitals, the "akt. " lead-in and a unit the template draws on its own (template_text.py).
+    bindings, values = adapt_template_text(bindings, values, svg_template)
     camera_without_geometry = any(
         isinstance(binding, dict)
         and binding.get("type") == "camera"
@@ -2677,15 +2767,15 @@ def render_automatic_refresh_image(
     # preferred tier takes over on its own.
     stale_graphic_capture = any(_stale_graphic_capture(binding) for binding in bindings)
     if clean_background and not ((camera_without_geometry or stale_graphic_capture) and svg_template):
-        image = render_entity_bound_clean_background_image(clean_background, bindings, values, True)
+        image = render_entity_bound_clean_background_image(clean_background, bindings, values, True, palette, now)
         if image is not None:
             return image
     if svg_template:
-        image = render_entity_bound_template_image(svg_template, bindings, values, True)
+        image = render_entity_bound_template_image(svg_template, bindings, values, True, palette, now)
         if image is not None:
             return image
     if clean_background:
-        image = render_entity_bound_clean_background_image(clean_background, bindings, values, True)
+        image = render_entity_bound_clean_background_image(clean_background, bindings, values, True, palette, now)
         if image is not None:
             return image
     if svg_render.render_available() and any(

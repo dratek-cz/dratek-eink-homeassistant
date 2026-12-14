@@ -27,9 +27,11 @@ PANEL = ROOT / "custom_components" / "dratek_eink" / "frontend" / "panel"
 _NODE_SCRIPT = """
 import { templatesMixin } from %(templates)s;
 import { devicesMixin } from %(devices)s;
+import { editorVariantsMixin } from %(variants)s;
 const label = { id: "el-1", type: "text", text: "Popisek" };
 const panel = {
   ...devicesMixin,
+  ...editorVariantsMixin,
   ...templatesMixin,
   _normalizeTemplateEditorElement: (item) => item,
   _templateDefinitions: () => [{ id: "weather", title: "Pocasi", objects: [] }],
@@ -54,10 +56,12 @@ console.log(JSON.stringify({
 
 _PRUNE_SCRIPT = """
 import { devicesMixin } from %(devices)s;
+import { editorVariantsMixin } from %(variants)s;
 const gauge = { id: "template-element-1-0", type: "gauge" };
 const own = { id: "template-element-9-9", type: "text" };
 const panel = {
   ...devicesMixin,
+  ...editorVariantsMixin,
   _normalizeTemplateEditorElement: (item) => item,
   _userDisplayTemplates: [{ id: "user-template-a", user_created: true, editor_elements: [gauge] }],
   // What a build with the bug left in the stored draft: the custom template's
@@ -94,6 +98,7 @@ class TemplateSwitchKeepsElementsApartTests(unittest.TestCase):
                 _NODE_SCRIPT % {
                     "templates": json.dumps((PANEL / "panel-templates.mixin.js").as_uri()),
                     "devices": json.dumps((PANEL / "panel-devices.mixin.js").as_uri()),
+                    "variants": json.dumps((PANEL / "panel-editor-variants.mixin.js").as_uri()),
                 },
                 encoding="utf-8",
             )
@@ -110,7 +115,10 @@ class TemplateSwitchKeepsElementsApartTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp) / "run.mjs"
             script.write_text(
-                _PRUNE_SCRIPT % {"devices": json.dumps((PANEL / "panel-devices.mixin.js").as_uri())},
+                _PRUNE_SCRIPT % {
+                    "devices": json.dumps((PANEL / "panel-devices.mixin.js").as_uri()),
+                    "variants": json.dumps((PANEL / "panel-editor-variants.mixin.js").as_uri()),
+                },
                 encoding="utf-8",
             )
             out = subprocess.run(

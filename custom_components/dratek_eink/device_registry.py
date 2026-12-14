@@ -205,7 +205,7 @@ async def async_register_gateway_displays(
             continue
         if not result or not result.get("ok"):
             continue
-        for remote in result.get("devices", []):
+        for remote in result.get("devices") or []:
             if not isinstance(remote, dict) or not remote.get("dratek"):
                 continue
             address = str(remote.get("address") or "").upper()

@@ -1,0 +1,469 @@
+{
+ "id": "weather_now",
+ "group": "weather",
+ "icon": "weather-partly-cloudy",
+ "title": {
+  "cs": "Počasí teď",
+  "en": "Weather now"
+ },
+ "desc": {
+  "cs": "Ikona, teplota, stav počasí, vlhkost a vítr z entity weather.",
+  "en": "Icon, temperature, condition, humidity and wind from a weather entity."
+ },
+ "min": [
+  96,
+  48
+ ],
+ "rec": [
+  200,
+  100
+ ],
+ "slots": {
+  "cond": {
+   "type": "text",
+   "label": {
+    "cs": "Entita počasí",
+    "en": "Weather entity"
+   },
+   "domains": [
+    "weather"
+   ],
+   "sample": "partlycloudy",
+   "unit": "",
+   "name": "Praha"
+  },
+  "temp": {
+   "type": "number",
+   "label": {
+    "cs": "Teplota",
+    "en": "Temperature"
+   },
+   "domains": [
+    "sensor"
+   ],
+   "sample": 14.2,
+   "unit": "°C",
+   "name": "",
+   "link": "cond",
+   "attribute": "temperature",
+   "unit_attr": "temperature_unit",
+   "unit_fallback": "°C"
+  },
+  "hum": {
+   "type": "number",
+   "label": {
+    "cs": "Vlhkost",
+    "en": "Humidity"
+   },
+   "domains": [
+    "sensor"
+   ],
+   "sample": 71,
+   "unit": "%",
+   "name": "",
+   "link": "cond",
+   "attribute": "humidity",
+   "unit_fallback": "%"
+  },
+  "wind": {
+   "type": "number",
+   "label": {
+    "cs": "Vítr",
+    "en": "Wind"
+   },
+   "domains": [
+    "sensor"
+   ],
+   "sample": 12,
+   "unit": "km/h",
+   "name": "",
+   "link": "cond",
+   "attribute": "wind_speed",
+   "unit_attr": "wind_speed_unit",
+   "unit_fallback": "km/h"
+  }
+ },
+ "props": {
+  "details": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Vlhkost a vítr",
+    "en": "Humidity and wind"
+   }
+  },
+  "show_label": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit stav počasí slovy",
+    "en": "Show the condition in words"
+   }
+  },
+  "icon": {
+   "type": "icon",
+   "default": "auto",
+   "section": "look",
+   "label": {
+    "cs": "Ikona počasí",
+    "en": "Weather icon"
+   }
+  }
+ },
+ "let": {
+  "ci": "lookup(cond, 'clear-night=weather-night;cloudy=weather-cloudy;fog=weather-fog;hail=weather-hail;lightning=weather-lightning;lightning-rainy=weather-lightning-rainy;partlycloudy=weather-partly-cloudy;pouring=weather-pouring;rainy=weather-rainy;snowy=weather-snowy;snowy-rainy=weather-snowy-rainy;sunny=weather-sunny;windy=weather-windy;windy-variant=weather-windy;exceptional=alert-circle-outline', 'help-circle-outline')",
+  "ct": "lookup(cond, 'sunny=warn;clear-night=info;rainy=info;pouring=info;snowy=info;snowy-rainy=info;lightning=bad;lightning-rainy=bad;hail=info', 'none')",
+  "ctext": "tx(cat('w_', cond), lang == 'en' ? lookup(cond, 'clear-night=Clear night;cloudy=Cloudy;fog=Fog;hail=Hail;lightning=Thunderstorm;lightning-rainy=Thunderstorm and rain;partlycloudy=Partly cloudy;pouring=Pouring;rainy=Rain;snowy=Snow;snowy-rainy=Sleet;sunny=Sunny;windy=Windy;windy-variant=Windy;exceptional=Exceptional', cond) : lookup(cond, 'clear-night=Jasná noc;cloudy=Zataženo;fog=Mlha;hail=Kroupy;lightning=Bouřky;lightning-rainy=Bouřky s deštěm;partlycloudy=Polojasno;pouring=Liják;rainy=Déšť;snowy=Sníh;snowy-rainy=Déšť se sněhem;sunny=Slunečno;windy=Větrno;windy-variant=Větrno;exceptional=Výjimečné', cond))",
+  "side": "w >= h * 1.25",
+  "det": "details && h >= 92 && (hum_ok || wind_ok)",
+  "ih": "icon == 'none' ? 0 : (szi <= 0 ? 0 : round((side ? min(h * (det ? 0.5 : 0.66), w * 0.34) : min(h * 0.4, w * 0.4)) / 4) * 4)",
+  "ic": "ct == 'none' ? info : (ct == 'warn' && pal == 'bw' ? fg : tone(ct))",
+  "lf": "fs(clamp(h * 0.14, 10, 48))",
+  "df": "fs(clamp(h * 0.12, 10, 40))",
+  "lh": "!show_label ? 0 : (szi >= 1 && h >= 44 ? cap(lf) + p : 0)",
+  "dh": "det ? cap(df) + p : 0",
+  "dt": "cat(hum_ok ? cat(nf(hum, 0), '%') : '', hum_ok && wind_ok ? '  ·  ' : '', wind_ok ? cat(nf(wind, 0), ' ', wind_u) : '')"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "side",
+   "children": [
+    {
+     "t": "let",
+     "vars": {
+      "tx": "ih > 0 ? ih + g : 0",
+      "tw": "w - tx",
+      "numh": "h - lh - dh - (lh + dh > 0 ? p : 0)",
+      "y0": "(h - (numh + (lh + dh > 0 ? p : 0) + lh + dh)) / 2"
+     },
+     "children": [
+      {
+       "t": "if",
+       "cond": "ih > 0",
+       "children": [
+        {
+         "t": "icon",
+         "name": "icon == 'auto' ? ci : icon",
+         "x": 0,
+         "y": "(h - ih) / 2",
+         "size": "ih",
+         "color": "ic"
+        }
+       ]
+      },
+      {
+       "t": "bignum",
+       "x": "tx",
+       "y": "y0",
+       "w": "tw",
+       "h": "numh",
+       "text": "temp_t",
+       "unit": "temp_ok ? temp_u : ''",
+       "color": "fg"
+      },
+      {
+       "t": "if",
+       "cond": "lh > 0",
+       "children": [
+        {
+         "t": "text",
+         "text": "ctext",
+         "x": "tx",
+         "y": "y0 + numh + p",
+         "size": "lf",
+         "v": "'top'",
+         "maxw": "tw",
+         "color": "ink"
+        }
+       ]
+      },
+      {
+       "t": "if",
+       "cond": "det",
+       "children": [
+        {
+         "t": "text",
+         "text": "dt",
+         "x": "tx",
+         "y": "y0 + numh + p + lh",
+         "size": "df",
+         "v": "'top'",
+         "maxw": "tw",
+         "color": "ink",
+         "bold": false
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "else": [
+    {
+     "t": "let",
+     "vars": {
+      "rh": "max(ih, 16)",
+      "numw": "ih > 0 ? w - ih - g : w",
+      "nx": "ih > 0 ? ih + g : 0"
+     },
+     "children": [
+      {
+       "t": "if",
+       "cond": "ih > 0",
+       "children": [
+        {
+         "t": "icon",
+         "name": "icon == 'auto' ? ci : icon",
+         "x": 0,
+         "y": 0,
+         "size": "ih",
+         "color": "ic"
+        }
+       ]
+      },
+      {
+       "t": "bignum",
+       "x": "nx",
+       "y": 0,
+       "w": "numw",
+       "h": "rh",
+       "text": "temp_t",
+       "unit": "temp_ok ? temp_u : ''",
+       "color": "fg"
+      },
+      {
+       "t": "if",
+       "cond": "lh > 0",
+       "children": [
+        {
+         "t": "text",
+         "text": "ctext",
+         "x": 0,
+         "y": "rh + p * 2",
+         "size": "lf",
+         "v": "'top'",
+         "maxw": "w",
+         "color": "ink"
+        }
+       ]
+      },
+      {
+       "t": "if",
+       "cond": "det",
+       "children": [
+        {
+         "t": "text",
+         "text": "dt",
+         "x": 0,
+         "y": "rh + p * 2 + lh",
+         "size": "df",
+         "v": "'top'",
+         "maxw": "w",
+         "color": "ink",
+         "bold": false
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "cat": "weather_time",
+ "kw": {
+  "cs": "počasí teplota vítr vlhkost venku",
+  "en": "weather temperature wind humidity outside"
+ },
+ "feat": 2,
+ "texts": [
+  {
+   "key": "w_sunny",
+   "label": {
+    "cs": "Počasí „Slunečno“",
+    "en": "Weather “Sunny”"
+   },
+   "def": {
+    "cs": "Slunečno",
+    "en": "Sunny"
+   },
+   "group": "states"
+  },
+  {
+   "key": "w_clear-night",
+   "label": {
+    "cs": "Počasí „Jasná noc“",
+    "en": "Weather “Clear night”"
+   },
+   "def": {
+    "cs": "Jasná noc",
+    "en": "Clear night"
+   },
+   "group": "states"
+  },
+  {
+   "key": "w_partlycloudy",
+   "label": {
+    "cs": "Počasí „Polojasno“",
+    "en": "Weather “Partly cloudy”"
+   },
+   "def": {
+    "cs": "Polojasno",
+    "en": "Partly cloudy"
+   },
+   "group": "states"
+  },
+  {
+   "key": "w_cloudy",
+   "label": {
+    "cs": "Počasí „Zataženo“",
+    "en": "Weather “Cloudy”"
+   },
+   "def": {
+    "cs": "Zataženo",
+    "en": "Cloudy"
+   },
+   "group": "states"
+  },
+  {
+   "key": "w_fog",
+   "label": {
+    "cs": "Počasí „Mlha“",
+    "en": "Weather “Fog”"
+   },
+   "def": {
+    "cs": "Mlha",
+    "en": "Fog"
+   },
+   "group": "states"
+  },
+  {
+   "key": "w_rainy",
+   "label": {
+    "cs": "Počasí „Déšť“",
+    "en": "Weather “Rain”"
+   },
+   "def": {
+    "cs": "Déšť",
+    "en": "Rain"
+   },
+   "group": "states"
+  },
+  {
+   "key": "w_pouring",
+   "label": {
+    "cs": "Počasí „Liják“",
+    "en": "Weather “Pouring”"
+   },
+   "def": {
+    "cs": "Liják",
+    "en": "Pouring"
+   },
+   "group": "states"
+  },
+  {
+   "key": "w_lightning",
+   "label": {
+    "cs": "Počasí „Bouřky“",
+    "en": "Weather “Thunderstorm”"
+   },
+   "def": {
+    "cs": "Bouřky",
+    "en": "Thunderstorm"
+   },
+   "group": "states"
+  },
+  {
+   "key": "w_lightning-rainy",
+   "label": {
+    "cs": "Počasí „Bouřky s deštěm“",
+    "en": "Weather “Thunderstorm and rain”"
+   },
+   "def": {
+    "cs": "Bouřky s deštěm",
+    "en": "Thunderstorm and rain"
+   },
+   "group": "states"
+  },
+  {
+   "key": "w_hail",
+   "label": {
+    "cs": "Počasí „Kroupy“",
+    "en": "Weather “Hail”"
+   },
+   "def": {
+    "cs": "Kroupy",
+    "en": "Hail"
+   },
+   "group": "states"
+  },
+  {
+   "key": "w_snowy",
+   "label": {
+    "cs": "Počasí „Sníh“",
+    "en": "Weather “Snow”"
+   },
+   "def": {
+    "cs": "Sníh",
+    "en": "Snow"
+   },
+   "group": "states"
+  },
+  {
+   "key": "w_snowy-rainy",
+   "label": {
+    "cs": "Počasí „Déšť se sněhem“",
+    "en": "Weather “Sleet”"
+   },
+   "def": {
+    "cs": "Déšť se sněhem",
+    "en": "Sleet"
+   },
+   "group": "states"
+  },
+  {
+   "key": "w_windy",
+   "label": {
+    "cs": "Počasí „Větrno“",
+    "en": "Weather “Windy”"
+   },
+   "def": {
+    "cs": "Větrno",
+    "en": "Windy"
+   },
+   "group": "states"
+  },
+  {
+   "key": "w_windy-variant",
+   "label": {
+    "cs": "Počasí „Větrno (silný vítr)“",
+    "en": "Weather “Very windy”"
+   },
+   "def": {
+    "cs": "Větrno (silný vítr)",
+    "en": "Very windy"
+   },
+   "group": "states"
+  },
+  {
+   "key": "w_exceptional",
+   "label": {
+    "cs": "Počasí „Výjimečné“",
+    "en": "Weather “Exceptional”"
+   },
+   "def": {
+    "cs": "Výjimečné",
+    "en": "Exceptional"
+   },
+   "group": "states"
+  }
+ ],
+ "colors": [
+  "c_text",
+  "c_accent",
+  "c_warn",
+  "c_bad",
+  "c_bg"
+ ]
+}

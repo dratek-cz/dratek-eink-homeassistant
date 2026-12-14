@@ -1,0 +1,71 @@
+{
+  "title": "DRATEK eInk",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Activate DRATEK eInk",
+        "description": "Click Submit. The integration is added to Home Assistant and a DRATEK eInk item appears in the left menu. Display discovery and Bluetooth diagnostics are available there."
+      },
+      "zeroconf_confirm": {
+        "title": "DRATEK eInk gateway found",
+        "description": "Home Assistant found the gateway {name} at {host}. Confirm to add it."
+      },
+      "bluetooth_confirm": {
+        "title": "DRATEK eInk display found",
+        "description": "Home Assistant found the display {name}. Confirm to add the integration."
+      }
+    },
+    "abort": {
+      "already_configured": "The DRATEK eInk integration is already set up; the discovered gateway was updated automatically.",
+      "not_dratek_gateway": "The device did not announce a valid DRATEK gateway identifier.",
+      "not_dratek_display": "The Bluetooth device is not a supported DRATEK eInk display.",
+      "cannot_connect": "The gateway has no usable network address."
+    }
+  },
+  "config_subentries": {
+    "ui": {
+      "entry_type": "Integration interface",
+      "initiate_flow": {
+        "user": "Add integration interface"
+      },
+      "step": {
+        "user": {
+          "title": "Add integration interface"
+        }
+      }
+    },
+    "scheduler": {
+      "entry_type": "Automatic refresh scheduling",
+      "initiate_flow": {
+        "user": "Add automatic refresh scheduling"
+      },
+      "step": {
+        "user": {
+          "title": "Add automatic refresh scheduling"
+        }
+      }
+    },
+    "transfer": {
+      "entry_type": "Image transfer to devices",
+      "initiate_flow": {
+        "user": "Add image transfer to devices"
+      },
+      "step": {
+        "user": {
+          "title": "Add image transfer to devices"
+        }
+      }
+    },
+    "meteoradar": {
+      "entry_type": "Weather radar image service",
+      "initiate_flow": {
+        "user": "Add weather radar image service"
+      },
+      "step": {
+        "user": {
+          "title": "Add weather radar image service"
+        }
+      }
+    }
+  }
+}

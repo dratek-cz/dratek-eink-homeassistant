@@ -99,8 +99,8 @@ class UnseenSettleFrontendTests(unittest.TestCase):
 
     def test_the_tile_asks_out_of_range_not_temporarily_unseen(self) -> None:
         self.assertIn(
-            "const temporarilyUnseen = this._displayIsOutOfRange(device);",
-            self.devices,
+            "const offline = this._displayIsOutOfRange(device);",
+            (PANEL / "panel-overview.mixin.js").read_text(encoding="utf-8"),
         )
         self.assertIn("_displayIsOutOfRange(device) {", self.devices)
         self.assertIn('typeof device?.out_of_range === "boolean"', self.devices)
@@ -121,7 +121,6 @@ class UnseenSettleFrontendTests(unittest.TestCase):
 
     def test_the_tooltip_says_how_long_and_is_translated(self) -> None:
         self.assertIn("_formatUnseenFor(seconds) {", self.devices)
-        self.assertIn("_displayReachabilityTitle(device) {", self.devices)
         i18n = (PANEL / "panel-i18n.mixin.js").read_text(encoding="utf-8")
         # Interpolated strings never match the whole-string table, so both need
         # a pattern - see EN_PATTERNS.

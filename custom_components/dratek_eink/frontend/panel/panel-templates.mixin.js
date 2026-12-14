@@ -255,85 +255,6 @@ export const templatesMixin = {
     return { type: "qr", x, y, w: side, h: side, text, color: "black", rotation: 0, keepRatio: true };
   },
 
-  _symbolCategories() {
-    return [
-      ["all", "Vše"],
-      ["weather", "Počasí"],
-      ["home", "Domácnost"],
-      ["energy", "Energie"],
-      ["tech", "Technika"],
-      ["status", "Stavy"],
-      ["people", "Lidé"],
-      ["time", "Čas"],
-      ["transport", "Doprava"],
-      ["finance", "Finance"],
-      ["security", "Bezpečnost"],
-      ["health", "Zdraví"],
-      ["media", "Media"],
-      ["food", "Jídlo"],
-      ["shop", "Obchod"],
-      ["nature", "Příroda"],
-      ["arrows", "Šipky"],
-      ["symbols", "Značky"],
-    ];
-  },
-
-  _symbolCatalog() {
-    return [
-      ["weather", "slunce", "☀"], ["weather", "slunce male", "☼"], ["weather", "mrak", "☁"], ["weather", "dest", "☂"], ["weather", "snih", "❄"], ["weather", "blesk", "⚡"], ["weather", "teplota", "℃"], ["weather", "teplota f", "℉"], ["weather", "vitr", "≋"], ["weather", "noc", "☾"], ["weather", "mesic", "☽"], ["weather", "hvezda", "★"], ["weather", "kapka", "●"], ["weather", "vlhkost", "%"], ["weather", "tlak", "hPa"], ["weather", "uv", "UV"], ["weather", "mlha", "≡"], ["weather", "mrholeni", "⋮"], ["weather", "duha", "⌒"], ["weather", "mraz", "*"],
-      ["home", "dum", "⌂"], ["home", "doma", "⌂"], ["home", "zamek", "▣"], ["home", "odemceno", "▢"], ["home", "klic", "⚿"], ["home", "svetlo", "◉"], ["home", "zarovka", "●"], ["home", "voda", "●"], ["home", "kohout", "⌐"], ["home", "odpad", "♜"], ["home", "recyklace", "♻"], ["home", "pracka", "▣"], ["home", "mycka", "▤"], ["home", "lednice", "▯"], ["home", "trouba", "▥"], ["home", "topeni", "♨"], ["home", "termostat", "℃"], ["home", "ventilator", "✶"], ["home", "okno", "▥"], ["home", "dvere", "▯"], ["home", "garaz", "▰"], ["home", "zahrada", "♧"], ["home", "bazén", "≈"], ["home", "zaluzie", "▤"],
-      ["energy", "blesk", "⚡"], ["energy", "solar", "▦"], ["energy", "panel", "▦"], ["energy", "uspora", "✓"], ["energy", "list", "♧"], ["energy", "graf", "▥"], ["energy", "baterie plna", "▰"], ["energy", "baterie pul", "▱"], ["energy", "zasuvka", "⌁"], ["energy", "nabijeni", "⚡"], ["energy", "vykon", "kW"], ["energy", "energie", "kWh"], ["energy", "plyn", "◌"], ["energy", "voda", "≈"], ["energy", "co2", "CO₂"], ["energy", "nahoru", "▲"], ["energy", "dolu", "▼"], ["energy", "tarif", "T"], ["energy", "cena", "Kč"], ["energy", "sit", "▤"],
-      ["tech", "wifi", "≋"], ["tech", "signal", "▂"], ["tech", "signal 2", "▃"], ["tech", "signal 3", "▄"], ["tech", "qr", "▦"], ["tech", "barcode", "▥"], ["tech", "server", "▤"], ["tech", "senzor", "◌"], ["tech", "chip", "▣"], ["tech", "bluetooth", "B"], ["tech", "mobil", "▯"], ["tech", "tablet", "▭"], ["tech", "pc", "▰"], ["tech", "router", "▤"], ["tech", "cloud", "☁"], ["tech", "database", "▦"], ["tech", "api", "API"], ["tech", "kamera", "▣"], ["tech", "mikrofon", "♪"], ["tech", "reproduktor", "◁"], ["tech", "nastaveni", "⚙"], ["tech", "terminal", ">_"], ["tech", "download", "↓"], ["tech", "upload", "↑"],
-      ["status", "ok", "✓"], ["status", "hotovo", "✓"], ["status", "chyba", "✕"], ["status", "krizek", "×"], ["status", "varovani", "!"], ["status", "info", "i"], ["status", "otazka", "?"], ["status", "nahoru", "▲"], ["status", "dolu", "▼"], ["status", "zapnuto", "●"], ["status", "vypnuto", "○"], ["status", "stop", "■"], ["status", "pauza", "Ⅱ"], ["status", "play", "▶"], ["status", "record", "●"], ["status", "minus", "−"], ["status", "plus", "+"], ["status", "rovna se", "="], ["status", "stav dobry", "OK"], ["status", "stav low", "LOW"], ["status", "stav high", "HI"],
-      ["people", "osoba", "●"], ["people", "clovek", "●"], ["people", "doma", "⌂"], ["people", "prace", "▣"], ["people", "skola", "▥"], ["people", "srdce", "♥"], ["people", "hvezda", "★"], ["people", "rodina", "●●"], ["people", "dite", "•"], ["people", "spanek", "Zz"], ["people", "aktivita", "▲"], ["people", "prichod", "→"], ["people", "odchod", "←"], ["people", "host", "G"], ["people", "uzivatel", "U"], ["people", "telefon", "▯"],
-      ["time", "hodiny", "◷"], ["time", "cas", "◷"], ["time", "kalendar", "▣"], ["time", "den", "☀"], ["time", "noc", "☾"], ["time", "alarm", "!"], ["time", "pauza", "Ⅱ"], ["time", "timer", "◴"], ["time", "stopky", "◵"], ["time", "obnovit", "↻"], ["time", "opakovat", "↺"], ["time", "dnes", "D"], ["time", "zitra", "Z"], ["time", "tyden", "T"], ["time", "mesic", "M"], ["time", "rok", "R"],
-      ["transport", "auto", "▰"], ["transport", "bus", "▣"], ["transport", "vlak", "▤"], ["transport", "kolo", "○"], ["transport", "kolobezka", "o"], ["transport", "nabijeni", "⚡"], ["transport", "parkovani", "P"], ["transport", "letadlo", "✈"], ["transport", "lod", "⌁"], ["transport", "pesky", "●"], ["transport", "trasa", "→"], ["transport", "sever", "N"], ["transport", "jih", "S"], ["transport", "vychod", "E"], ["transport", "zapad", "W"], ["transport", "domu", "⌂"],
-      ["finance", "koruna", "Kč"], ["finance", "euro", "€"], ["finance", "dolar", "$"], ["finance", "libra", "£"], ["finance", "yen", "¥"], ["finance", "procenta", "%"], ["finance", "promile", "‰"], ["finance", "tag", "◆"], ["finance", "sleva", "-%"], ["finance", "nahoru", "▲"], ["finance", "dolu", "▼"], ["finance", "cena", "Kč"], ["finance", "faktura", "▤"], ["finance", "platba", "✓"], ["finance", "kosik", "▢"], ["finance", "nejlevnejsi", "★"],
-      ["security", "alarm", "!"], ["security", "zamek", "▣"], ["security", "odemceno", "▢"], ["security", "straz", "◉"], ["security", "kamera", "▣"], ["security", "pohyb", "◌"], ["security", "sirena", ")))"], ["security", "pozar", "▲"], ["security", "kour", "≋"], ["security", "voda", "≈"], ["security", "okno", "▥"], ["security", "dvere", "▯"], ["security", "bezpecne", "✓"], ["security", "problem", "✕"], ["security", "pin", "●●●"], ["security", "sos", "SOS"],
-      ["health", "srdce", "♥"], ["health", "tep", "♥"], ["health", "teplota", "℃"], ["health", "kroky", "●"], ["health", "spanek", "Zz"], ["health", "vaha", "kg"], ["health", "lek", "+"], ["health", "prvni pomoc", "✚"], ["health", "voda", "●"], ["health", "jidlo", "◐"], ["health", "sport", "▲"], ["health", "klid", "○"], ["health", "varovani", "!"], ["health", "ok", "✓"],
-      ["media", "play", "▶"], ["media", "pause", "Ⅱ"], ["media", "stop", "■"], ["media", "record", "●"], ["media", "prev", "◀"], ["media", "next", "▶"], ["media", "volume", ")))"], ["media", "mute", "×"], ["media", "hudba", "♪"], ["media", "radio", "▤"], ["media", "tv", "▭"], ["media", "film", "▥"], ["media", "foto", "▣"], ["media", "kamera", "▣"], ["media", "playlist", "≡"],
-      ["food", "jidlo", "◐"], ["food", "kava", "☕"], ["food", "caj", "☕"], ["food", "voda", "●"], ["food", "vino", "◡"], ["food", "pivo", "▱"], ["food", "snidane", "☀"], ["food", "obed", "○"], ["food", "vecere", "☾"], ["food", "nakup", "▢"], ["food", "lednice", "▯"], ["food", "teplota", "℃"], ["food", "hotovo", "✓"], ["food", "cas", "◷"],
-      ["shop", "kosik", "▢"], ["shop", "tag", "◆"], ["shop", "sleva", "%"], ["shop", "cena", "Kč"], ["shop", "ean", "▥"], ["shop", "qr", "▦"], ["shop", "balik", "▣"], ["shop", "sklad", "▤"], ["shop", "doprava", "→"], ["shop", "hotovo", "✓"], ["shop", "chybi", "!"], ["shop", "plus", "+"], ["shop", "minus", "−"], ["shop", "favorite", "★"],
-      ["nature", "list", "♧"], ["nature", "strom", "♣"], ["nature", "kvetina", "✿"], ["nature", "slunce", "☀"], ["nature", "voda", "≈"], ["nature", "hora", "▲"], ["nature", "oheň", "▲"], ["nature", "snih", "❄"], ["nature", "mesic", "☾"], ["nature", "hvezda", "★"], ["nature", "recyklace", "♻"], ["nature", "co2", "CO₂"], ["nature", "eko", "ECO"],
-      ["arrows", "vpravo", "→"], ["arrows", "vlevo", "←"], ["arrows", "nahoru", "↑"], ["arrows", "dolu", "↓"], ["arrows", "severovychod", "↗"], ["arrows", "severozapad", "↖"], ["arrows", "jihovychod", "↘"], ["arrows", "jihozapad", "↙"], ["arrows", "obnovit", "↻"], ["arrows", "zpet", "↺"], ["arrows", "enter", "↵"], ["arrows", "tam zpet", "↔"], ["arrows", "nahoru dolu", "↕"], ["arrows", "rychle", "»"], ["arrows", "pomalu", "«"], ["arrows", "pokračovat", "▶"],
-      ["symbols", "check", "✓"], ["symbols", "cross", "✕"], ["symbols", "krat", "×"], ["symbols", "plus", "+"], ["symbols", "minus", "−"], ["symbols", "star", "★"], ["symbols", "heart", "♥"], ["symbols", "circle", "●"], ["symbols", "circle empty", "○"], ["symbols", "square", "■"], ["symbols", "square empty", "□"], ["symbols", "diamond", "◆"], ["symbols", "diamond empty", "◇"], ["symbols", "triangle up", "▲"], ["symbols", "triangle down", "▼"], ["symbols", "dot", "•"], ["symbols", "hash", "#"], ["symbols", "at", "@"], ["symbols", "ampersand", "&"], ["symbols", "degree", "°"], ["symbols", "copyright", "©"], ["symbols", "registered", "®"], ["symbols", "section", "§"],
-    ].map(([category, label, symbol]) => ({ category, label, symbol }));
-  },
-
-  _addSymbol(symbol) {
-    this._pushHistory();
-    const size = this._displaySize();
-    const object = {
-      id: `obj-${this._nextId++}`,
-      type: "text",
-      x: this._snapValue(size.width * 0.42),
-      y: this._snapValue(size.height * 0.38),
-      w: this._snapValue(Math.max(36, size.width * 0.16)),
-      h: this._snapValue(Math.max(36, size.height * 0.16)),
-      rotation: 0,
-      flipH: false,
-      color: "black",
-      text: symbol,
-      fontSize: Math.max(26, Math.round(Math.min(size.width, size.height) * 0.12)),
-      fontFamily: "Arial",
-      minFontSize: 18,
-      bold: true,
-      variable: false,
-      variableName: "",
-      entityId: "",
-      entityAttribute: "",
-      textAlign: "center",
-      verticalAlign: "middle",
-      autoFit: true,
-    };
-    this._objects.push(object);
-    this._selectedIds = [object.id];
-    this._symbolPickerOpen = false;
-    this._render();
-    this._paint();
-    this._scheduleDraftSave();
-  },
-
   _applyTemplate(templateId, skipConfirm = false) {
     this._templateUndoStack = [];
     this._templateRedoStack = [];
@@ -363,10 +284,6 @@ export const templatesMixin = {
       this._selectedProjectId = "";
       this._projectName = "Vlastní šablona";
       this._nextId = 1;
-      this._templateDialogOpen = false;
-      this._newProjectDialogOpen = false;
-      this._fileMenuOpen = false;
-      this._fitZoom();
       this._render();
       this._paint();
       this._scheduleDraftSave();
@@ -386,7 +303,7 @@ export const templatesMixin = {
       this._scheduleDraftSave();
       return;
     }
-    if (!skipConfirm && this._objects.length && !confirm(`Nahradit aktualni navrh sablonou "${template.title}"?`)) return;
+    if (!skipConfirm && this._objects.length && !confirm(`Nahradit aktuální návrh šablonou "${template.title}"?`)) return;
     this._pushHistory();
     const device = this._device();
     const size = this._displaySize(device);
@@ -422,196 +339,9 @@ export const templatesMixin = {
     this._selectedProjectId = "";
     this._projectName = `Sablona ${template.title}`;
     this._nextId = this._nextObjectId();
-    this._templateDialogOpen = false;
-    this._newProjectDialogOpen = false;
-    this._fileMenuOpen = false;
-    this._fitZoom();
     this._render();
     this._paint();
     this._scheduleDraftSave();
   },
 
-  _addObject(type) {
-    this._pushHistory();
-    const size = this._displaySize();
-    const requestedType = type;
-    if (type === "status") type = "text";
-    const object = {
-      id: `obj-${this._nextId++}`,
-      type,
-      x: this._snapValue(size.width * 0.12),
-      y: this._snapValue(size.height * 0.15),
-      w: this._snapValue(size.width * 0.35),
-      h: this._snapValue(size.height * 0.2),
-      rotation: 0,
-      flipH: false,
-      color: "black",
-      backgroundColor: "white",
-      fill: "none",
-      stroke: "black",
-      strokeWidth: 2,
-      text: type === "text" ? "Text" : type === "qr" ? "https://dratek.cz" : "8591234567890",
-      fontSize: Math.max(16, Math.round(size.height * 0.16)),
-      fontFamily: "Arial",
-      minFontSize: 12,
-      bold: false,
-      variable: false,
-      variableName: "",
-      textAlign: "left",
-      verticalAlign: "middle",
-      autoFit: true,
-      image: "",
-      keepRatio: type === "image",
-    };
-    if (type === "rect") object.fill = "red";
-    if (requestedType === "status") {
-      object.text = "●";
-      object.w = this._snapValue(size.width * 0.28);
-      object.h = this._snapValue(size.height * 0.34);
-      object.fontSize = Math.max(22, Math.round(size.height * 0.24));
-      object.bold = true;
-      object.variable = true;
-      object.variableName = this._uniqueVariableName("stav_on_off", object.id);
-      object.textAlign = "center";
-      object.statusIcons = true;
-      object.statusOnSymbol = "●";
-      object.statusOffSymbol = "○";
-      object.statusOnValues = "on,true,1,open,home";
-      object.conditionRules = [];
-      object.defaultSymbol = "○";
-      object.autoUpdate = true;
-    }
-    if (type === "line") {
-      object.x2 = object.x + this._snapValue(size.width * 0.38);
-      object.y2 = object.y + this._snapValue(size.height * 0.2);
-    }
-    if (type === "barcode") object.h = this._snapValue(size.height * 0.32);
-    if (type === "chart") {
-      object.w = this._snapValue(size.width * 0.72);
-      object.h = this._snapValue(size.height * 0.62);
-      object.chartType = "bar";
-      object.data = "1.62, 1.48, 1.36, 1.29, 1.34, 1.51, 1.88, 2.24, 2.06, 1.72, 1.38, 1.12, 0.94, 0.86, 0.91, 1.08, 1.42, 1.96, 2.58, 2.74, 2.39, 2.05, 1.84, 1.68";
-      object.chartLabels = "00, 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23";
-      object.chartTitle = "Cena elektřiny";
-      object.xLabel = "Hodina";
-      object.yLabel = "Kč/kWh";
-      object.chartMin = "";
-      object.chartMax = "";
-      object.maxPoints = 24;
-      object.showAxes = true;
-      object.showGrid = true;
-      object.showValues = false;
-      object.barColor = "red";
-      object.graphColor = "black";
-      object.legendFontSize = 12;
-      object.variable = true;
-      object.variableName = this._uniqueVariableName("ceny_spot_24h", object.id);
-    }
-    if (requestedType === "bar_gauge") {
-      Object.assign(object, {
-        type: "bar_gauge", w: this._snapValue(size.width * 0.68), h: this._snapValue(size.height * 0.25),
-        label: "Ukazatel", min_value: 0, max_value: 100, sample_value: 65, unit: "%",
-        orientation: "horizontal", fill: "red", stroke: "black", stroke_width: 2,
-        show_value: true, entityId: "", entityAttribute: "", autoUpdate: true,
-      });
-    }
-    if (requestedType === "pie") {
-      const side = this._snapValue(Math.min(size.width * 0.38, size.height * 0.72));
-      Object.assign(object, {
-        type: "pie", w: side, h: side, label: "Koláč", min_value: 0, max_value: 100,
-        sample_value: 65, unit: "%", hole_percent: 45, color: "red",
-        show_value: true, entityId: "", entityAttribute: "", autoUpdate: true, keepRatio: true,
-      });
-    }
-    if (requestedType === "slider") {
-      Object.assign(object, {
-        type: "slider", w: this._snapValue(size.width * 0.64), h: this._snapValue(size.height * 0.34),
-        label: "Hodnota", min_value: 0, max_value: 100, sample_value: 50, unit: "%",
-        color: "red", show_value: true, entityId: "", entityAttribute: "", autoUpdate: true,
-      });
-    }
-    if (requestedType === "gauge" || requestedType === "potentiometer") {
-      Object.assign(object, {
-        type: "gauge", w: this._snapValue(size.width * 0.45), h: this._snapValue(size.height * 0.68),
-        label: "Budík", min_value: 0, max_value: 100, sample_value: 62, unit: "%",
-        color: "red", stroke_width: 6, arc_mode: "240", show_arc: true,
-        show_needle: true, show_value: true, entityId: "", entityAttribute: "", autoUpdate: true,
-      });
-    }
-    if (type === "qr") {
-      object.w = Math.min(object.w, object.h);
-      object.h = object.w;
-      object.keepRatio = true;
-    }
-    this._objects.push(object);
-    if (object.variable && object.variableName) this._variables[object.variableName] = object.type === "chart" ? object.data : object.text;
-    this._selectedIds = [object.id];
-    this._render();
-    this._paint();
-    this._scheduleDraftSave();
-  },
-
-  _addImage(file) {
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const size = this._displaySize();
-        const maxW = Math.round(size.width * 0.45);
-        const scale = Math.min(1, maxW / img.width);
-        this._pushHistory();
-        const object = {
-          id: `obj-${this._nextId++}`,
-          type: "image",
-          x: this._snapValue(size.width * 0.12),
-          y: this._snapValue(size.height * 0.15),
-          w: Math.max(20, this._snapValue(img.width * scale)),
-          h: Math.max(20, this._snapValue(img.height * scale)),
-          rotation: 0,
-          flipH: false,
-          image: reader.result,
-          tint: "original",
-          keepRatio: true,
-        };
-        this._objects.push(object);
-        this._selectedIds = [object.id];
-        this._render();
-        this._paint();
-        this._scheduleDraftSave();
-      };
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(file);
-  },
-
-  _renderSymbolDialog() {
-    if (!this._symbolPickerOpen) return "";
-    const query = this._symbolSearch.trim().toLowerCase();
-    const symbols = this._symbolCatalog().filter((item) => {
-      const categoryMatch = this._symbolCategory === "all" || item.category === this._symbolCategory;
-      const queryMatch = !query || item.label.toLowerCase().includes(query) || item.symbol.includes(query);
-      return categoryMatch && queryMatch;
-    });
-    return `<div class="modal-backdrop symbol-modal-backdrop">
-      <div class="symbol-dialog" role="dialog" aria-modal="true" aria-labelledby="symbolDialogTitle">
-        <div class="section-title"><h2 id="symbolDialogTitle">Vložit symbol</h2><button id="closeSymbols" class="secondary"><ha-icon icon="mdi:close"></ha-icon>Zavřít</button></div>
-        <div class="symbol-search"><input type="search" id="symbolSearch" value="${this._escape(this._symbolSearch)}" placeholder="Hledat symbol, například Wi-Fi, teplota, světlo..."><span class="pill muted">${symbols.length} symbolů</span></div>
-        <div class="category-row">${this._symbolCategories().map(([id, label]) => `<button class="secondary ${this._symbolCategory === id ? "active" : ""}" data-symbol-category="${this._escape(id)}">${this._escape(label)}</button>`).join("")}</div>
-        <div class="symbol-grid">${symbols.map((item) => {
-      const label = this._translateSymbolLabel(item.label);
-      return `<button class="symbol-tile" data-symbol="${this._escape(item.symbol)}" title="${this._escape(label)}"><strong>${this._escape(item.symbol)}</strong><span>${this._escape(label)}</span></button>`;
-    }).join("")}</div>
-      </div>
-    </div>`;
-  },
-
-  _renderTemplates() {
-    return this._templateDefinitions().map((template) => `
-      <button class="template-card" data-template="${this._escape(template.id)}" title="Pouzit sablonu ${this._escape(template.title)}">
-        <ha-icon icon="${this._escape(template.icon)}"></ha-icon>
-        <div><strong>${this._escape(template.title)}</strong><span>vlozit layout</span></div>
-      </button>
-    `).join("");
-  },
 };

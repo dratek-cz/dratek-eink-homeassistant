@@ -58,7 +58,14 @@ SPACERS = {"flex", "gap"}
 # to prevent, so each one has to bring at least one real content block.
 SKELETON = {"icon", "text", "rule", "footer"}
 
-MINIMUM_TEMPLATES = 20
+# Only the templates that are still built from row blocks live in templates/
+# (price, radar, custom_image, dratek_logo); every other template was moved to
+# templates-v2/, where each one is a single `v2` row with its own draw() - see
+# V2TemplateDistinctnessTests below.
+MINIMUM_TEMPLATES = 4
+V2_DIR = TEMPLATES_DIR.parent / "templates-v2"
+V2_NOT_TEMPLATES = {"index.js", "kit.js", "parts.js", "icons-color.js", "icons-glyph.js", "weather-icons.js"}
+MINIMUM_V2_TEMPLATES = 20
 
 # A template built from a single full-bleed content block is already maximally
 # distinctive - there is nothing the old icon/title/rule/value/list/footer
@@ -185,16 +192,57 @@ class DisplayTemplateShapeTests(unittest.TestCase):
                     "template is nothing but icon/title/rule/footer again",
                 )
 
-    def test_the_block_vocabulary_is_actually_spread_around(self) -> None:
-        # A vocabulary that exists but is used by one template each would still leave
-        # the catalog looking uniform, and one used everywhere would mean it is not
-        # doing any distinguishing. Neither is asserted precisely - what matters is
-        # that a good number of distinct content blocks are in play.
-        content = Counter(key for shape in self.shapes.values() for key in shape if key not in SKELETON)
-        self.assertGreaterEqual(len(content), 12, "the templates draw on too few block kinds")
-        for key, count in content.items():
-            with self.subTest(block=key):
-                self.assertLessEqual(count, len(self.shapes) // 2, f"{key} is on too many templates to distinguish any")
+
+class V2TemplateDistinctnessTests(unittest.TestCase):
+    """The v2 templates cannot be "the same skeleton with other words" any more:
+    each file brings its own draw(c, data), so what is pinned here is that every
+    template has one, registers it, and does not copy another template's."""
+
+    def setUp(self) -> None:
+        self.files = sorted(p for p in V2_DIR.glob("*.js") if p.name not in V2_NOT_TEMPLATES)
+        self.sources = {p.stem: p.read_text(encoding="utf-8") for p in self.files}
+
+    @staticmethod
+    def _function_body(source: str, signature: str) -> str:
+        start = source.index(signature)
+        brace = source.index("{", start)
+        depth = 0
+        for index in range(brace, len(source)):
+            if source[index] == "{":
+                depth += 1
+            elif source[index] == "}":
+                depth -= 1
+                if depth == 0:
+                    return source[brace:index + 1]
+        return source[brace:]
+
+    def test_the_scan_finds_every_template(self) -> None:
+        self.assertGreaterEqual(len(self.files), MINIMUM_V2_TEMPLATES)
+        index = (V2_DIR / "index.js").read_text(encoding="utf-8")
+        for name in self.sources:
+            with self.subTest(template=name):
+                self.assertIn(f'import * as {name} from "./{name}.js";', index)
+
+    def test_every_template_has_its_own_catalog_id_and_drawer(self) -> None:
+        ids: Counter[str] = Counter()
+        for name, source in self.sources.items():
+            with self.subTest(template=name):
+                self.assertIn("export const template = {", source)
+                self.assertIn("export function draw(c, ", source)
+                match = TEMPLATE_ID.search(source)
+                self.assertIsNotNone(match)
+                ids[match.group(1)] += 1
+                self.assertIn("v2: {", source, "design() must hand the drawer its data as a v2 row")
+        self.assertEqual({}, {key: n for key, n in ids.items() if n > 1}, "two templates share a catalog id")
+
+    def test_no_two_templates_share_a_drawing(self) -> None:
+        seen: dict[str, str] = {}
+        for name, source in self.sources.items():
+            body = re.sub(r"\s+", " ", self._function_body(source, "export function draw(c, "))
+            with self.subTest(template=name):
+                self.assertGreater(len(body), 200, "the drawer is hardly more than a stub")
+                self.assertNotIn(body, seen, f"{name} draws exactly what {seen.get(body)} draws")
+            seen[body] = name
 
 
 if __name__ == "__main__":

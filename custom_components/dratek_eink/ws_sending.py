@@ -3,17 +3,16 @@
 from __future__ import annotations
 
 from typing import Any
-import base64
-import io
 import logging
 import time
 
-from PIL import Image
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
 import voluptuous as vol
 
 from .const import DOMAIN, LOCAL_ROUTE_ID
+from .display_locks import async_reject_if_locked
+from .design_image import async_decode_design_image
 from .display_preview import async_save_display_preview
 from .render import render_text_image
 from .queue import gateway_resource, gateway_transport_name, get_transfer_queue
@@ -37,6 +36,7 @@ DESIGN_UPLOAD_CHUNK_BYTES = 64 * 1024
 DESIGN_UPLOAD_MAX_CHUNKS = 128
 DESIGN_UPLOAD_MAX_BYTES = 8 * 1024 * 1024
 DESIGN_UPLOAD_TTL_SECONDS = 10 * 60
+DESIGN_UPLOAD_MAX_SESSIONS = 16
 # A ceiling on how many times one submission may put itself back at the end of
 # the queue. Four is enough to ride out a display that is asleep, a gateway in
 # its recovery backoff and a panel mid-refresh - the three ordinary reasons a
@@ -203,6 +203,7 @@ async def _async_submit_routed_transfer(
         vol.Optional("software_version"): int,
         vol.Optional("automation"): dict,
         vol.Optional("template_ids"): [str],
+        vol.Optional("override_lock", default=False): bool,
     }
 )
 @websocket_api.async_response
@@ -212,6 +213,8 @@ async def websocket_send_design(
     msg: dict[str, Any],
 ) -> None:
     address = msg["address"]
+    if await async_reject_if_locked(hass, connection, msg, address):
+        return
     sdk_type = msg["sdk_type"]
     image_data = msg["image"]
     orientation = msg.get("orientation", "landscape")
@@ -222,10 +225,7 @@ async def websocket_send_design(
         log_lines.append(message)
 
     try:
-        if "," in image_data:
-            image_data = image_data.split(",", 1)[1]
-        raw = base64.b64decode(image_data)
-        image = Image.open(io.BytesIO(raw)).convert("RGB")
+        image = await async_decode_design_image(hass, image_data)
         await _clear_previous_entity_automation(hass, address)
         automation = msg.get("automation")
         automation = await _install_entity_automation(
@@ -401,6 +401,10 @@ async def websocket_upload_design_chunk(
         return
 
     uploads = _design_uploads(hass)
+    # Abandoned sessions already expire after the TTL; this bounds what a
+    # client that keeps opening new ones can hold (8 MB each) until then.
+    while msg["upload_id"] not in uploads and len(uploads) >= DESIGN_UPLOAD_MAX_SESSIONS:
+        uploads.pop(min(uploads, key=lambda key: uploads[key].get("created_at", 0)), None)
     upload = uploads.setdefault(
         msg["upload_id"],
         {"created_at": time.time(), "total": msg["total"], "chunks": {}},
@@ -440,6 +444,11 @@ async def websocket_upload_design_chunk(
         vol.Optional("template_ids"): [str],
         vol.Optional("wait_for_completion", default=False): bool,
         vol.Optional("retry_budget", default=0): int,
+        vol.Optional("override_lock", default=False): bool,
+        # Keep the display's scheduled automation instead of clearing it. Used
+        # when the display is locked right after this send: the automation then
+        # stays configured but dormant, and resumes when the display is unlocked.
+        vol.Optional("keep_automation", default=False): bool,
     }
 )
 @websocket_api.async_response
@@ -449,6 +458,9 @@ async def websocket_commit_design_upload(
     msg: dict[str, Any],
 ) -> None:
     """Reassemble a confirmed upload and enqueue its BLE transfer."""
+    # Checked before the upload is consumed, so a refusal leaves it intact.
+    if await async_reject_if_locked(hass, connection, msg, msg["address"]):
+        return
     uploads = _design_uploads(hass)
     upload = uploads.pop(msg["upload_id"], None)
     if upload is None:
@@ -467,15 +479,19 @@ async def websocket_commit_design_upload(
 
     try:
         image_data = "".join(chunks[index] for index in range(total))
-        raw = base64.b64decode(image_data, validate=True)
-        image = Image.open(io.BytesIO(raw)).convert("RGB")
+        image = await async_decode_design_image(hass, image_data, validate=True)
         address = msg["address"]
         sdk_type = msg["sdk_type"]
-        await _clear_previous_entity_automation(hass, address)
+        keep_automation = bool(msg.get("keep_automation"))
+        if not keep_automation:
+            await _clear_previous_entity_automation(hass, address)
         automation = msg.get("automation")
-        automation = await _install_entity_automation(
-            hass, address, automation, image=image, svg_template=msg.get("svg_template")
-        )
+        # Installing "no automation" clears the display's schedule too, so a write
+        # that keeps it and brings none of its own must not get that far.
+        if automation is not None or not keep_automation:
+            automation = await _install_entity_automation(
+                hass, address, automation, image=image, svg_template=msg.get("svg_template")
+            )
 
 
         async def run_transfer(add_log) -> dict[str, Any]:
@@ -574,6 +590,7 @@ async def websocket_commit_design_upload(
         "height": int,
         "clear_screen": int,
         vol.Optional("transform"): str,
+        vol.Optional("override_lock", default=False): bool,
     }
 )
 @websocket_api.async_response
@@ -583,6 +600,8 @@ async def websocket_send_partial_design(
     msg: dict[str, Any],
 ) -> None:
     address = msg["address"]
+    if await async_reject_if_locked(hass, connection, msg, address):
+        return
     sdk_type = msg["sdk_type"]
     image_data = msg["image"]
     transform = msg.get("transform")
@@ -592,10 +611,7 @@ async def websocket_send_partial_design(
         log_lines.append(message)
 
     try:
-        if "," in image_data:
-            image_data = image_data.split(",", 1)[1]
-        raw = base64.b64decode(image_data)
-        image = Image.open(io.BytesIO(raw)).convert("RGB")
+        image = await async_decode_design_image(hass, image_data)
         # A partial write is still a manual write. Leaving the scheduled entity
         # refresh in place would let it repaint the whole panel a moment later and
         # wipe out what was just sent.
@@ -673,6 +689,7 @@ async def websocket_send_partial_design(
         "address": str,
         "sdk_type": int,
         "text": str,
+        vol.Optional("override_lock", default=False): bool,
     }
 )
 @websocket_api.async_response
@@ -682,6 +699,8 @@ async def websocket_send_text(
     msg: dict[str, Any],
 ) -> None:
     address = msg["address"]
+    if await async_reject_if_locked(hass, connection, msg, address):
+        return
     sdk_type = msg["sdk_type"]
     text = msg["text"]
     log_lines: list[str] = []

@@ -1,0 +1,145 @@
+{
+ "id": "heading",
+ "group": "deco",
+ "icon": "format-title",
+ "title": {
+  "cs": "Nadpis s linkou",
+  "en": "Heading with rule"
+ },
+ "desc": {
+  "cs": "Nadpis sekce s oddělovací linkou.",
+  "en": "A section heading with a rule."
+ },
+ "min": [
+  48,
+  20
+ ],
+ "rec": [
+  200,
+  28
+ ],
+ "slots": {},
+ "props": {
+  "text": {
+   "type": "text",
+   "default": "Nadpis",
+   "section": "data",
+   "label": {
+    "cs": "Text",
+    "en": "Text"
+   }
+  },
+  "align": {
+   "type": "select",
+   "default": "left",
+   "section": "look",
+   "label": {
+    "cs": "Zarovnání",
+    "en": "Alignment"
+   },
+   "options": [
+    [
+     "left",
+     {
+      "cs": "Vlevo",
+      "en": "Left"
+     }
+    ],
+    [
+     "center",
+     {
+      "cs": "Na střed",
+      "en": "Centre"
+     }
+    ],
+    [
+     "right",
+     {
+      "cs": "Vpravo",
+      "en": "Right"
+     }
+    ]
+   ]
+  },
+  "size": {
+   "type": "select",
+   "default": "m",
+   "section": "look",
+   "label": {
+    "cs": "Velikost",
+    "en": "Size"
+   },
+   "options": [
+    [
+     "s",
+     {
+      "cs": "Malý",
+      "en": "Small"
+     }
+    ],
+    [
+     "m",
+     {
+      "cs": "Střední",
+      "en": "Medium"
+     }
+    ],
+    [
+     "l",
+     {
+      "cs": "Velký",
+      "en": "Large"
+     }
+    ]
+   ]
+  },
+  "line": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Linka pod textem",
+    "en": "Rule below"
+   }
+  }
+ },
+ "let": {
+  "lt": "line ? (h >= 40 ? 3 : 2) : 0",
+  "room": "h - lt - (line ? p : 0)",
+  "sf": "fs(room * (size == 's' ? 0.55 : (size == 'l' ? 0.9 : 0.72)))",
+  "ax": "align == 'center' ? w / 2 : (align == 'right' ? w : 0)",
+  "an": "align == 'center' ? 'middle' : (align == 'right' ? 'end' : 'start')"
+ },
+ "draw": [
+  {
+   "t": "text",
+   "text": "text",
+   "x": "ax",
+   "y": "room / 2",
+   "size": "sf",
+   "anchor": "an",
+   "maxw": "w",
+   "color": "fg"
+  },
+  {
+   "t": "if",
+   "cond": "line",
+   "children": [
+    {
+     "t": "rect",
+     "x": 0,
+     "y": "h - lt",
+     "w": "w",
+     "h": "lt",
+     "fill": "hot"
+    }
+   ]
+  }
+ ],
+ "cat": "deco",
+ "kw": {
+  "cs": "nadpis linka oddělovač",
+  "en": "heading title divider rule"
+ },
+ "feat": 0
+}

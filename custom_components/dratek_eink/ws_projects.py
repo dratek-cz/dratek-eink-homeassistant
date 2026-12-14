@@ -6,16 +6,21 @@ from typing import Any
 import time
 import uuid
 
+import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
 
 from .automation import get_entity_auto_update_manager
 from .display_preview import async_display_preview, async_load_display_previews
+from .draft_store import UnresolvedMarker, light_draft, resolve_incoming_draft
 from .ws_shared import (
     _load_project_data,
     _normalize_address,
     _project_store,
 )
+
+# Preview fields the client needs back after a draft save (the rest it already has).
+_SAVE_ECHO_KEYS = ("device_address", "updated_at")
 
 
 @websocket_api.require_admin
@@ -229,11 +234,41 @@ async def websocket_list_device_drafts(
 
 
 @websocket_api.require_admin
+@websocket_api.websocket_command({"type": "dratek_eink/device_drafts/list_light"})
+@websocket_api.async_response
+async def websocket_list_device_drafts_light(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Like device_drafts/list, but long strings (embedded images) are placeholders.
+
+    A draft that had anything replaced carries `_light: true`; the client must fetch
+    it whole with device_drafts/load before editing. Placeholders that come back in a
+    save are resolved from the stored draft (see resolve_incoming_draft).
+    """
+    data = await _load_project_data(hass)
+    previews = await async_load_display_previews(hass)
+    drafts = {
+        _normalize_address(address): {
+            **light_draft(draft),
+            **previews.get(_normalize_address(address), {}),
+        }
+        for address, draft in data["device_drafts"].items()
+        if isinstance(address, str) and isinstance(draft, dict)
+    }
+    for address, preview in previews.items():
+        drafts.setdefault(address, {}).update(preview)
+    connection.send_result(msg["id"], {"drafts": drafts})
+
+
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         "type": "dratek_eink/device_drafts/save",
         "address": str,
         "draft": dict,
+        vol.Optional("light_response"): bool,
     }
 )
 @websocket_api.async_response
@@ -243,16 +278,22 @@ async def websocket_save_device_draft(
     msg: dict[str, Any],
 ) -> None:
     address = _normalize_address(msg["address"])
-    draft = dict(msg["draft"])
+    data = await _load_project_data(hass)
+    try:
+        draft = resolve_incoming_draft(dict(msg["draft"]), data["device_drafts"].get(address))
+    except UnresolvedMarker as err:
+        connection.send_error(msg["id"], "draft_placeholder_unresolved", str(err))
+        return
     draft.update(
         {
             "device_address": address,
             "updated_at": int(time.time()),
         }
     )
-    data = await _load_project_data(hass)
     data["device_drafts"][address] = draft
-    await _project_store(hass).async_save(data)
+    # Coalesced write of the in-memory store (flushed on stop/unload) - the store
+    # file with every display used to be rewritten synchronously per autosave.
+    _project_store(hass).async_queue_save(data, address)
     if "refresh_interval_seconds" in draft:
         await get_entity_auto_update_manager(hass).async_set_refresh_interval(
             address, draft["refresh_interval_seconds"]
@@ -262,6 +303,10 @@ async def websocket_save_device_draft(
             address, draft["refresh_trigger_mode"]
         )
     preview = await async_display_preview(hass, address)
+    if msg.get("light_response"):
+        echo = {key: draft[key] for key in _SAVE_ECHO_KEYS if key in draft}
+        connection.send_result(msg["id"], {"draft": {**echo, **(preview or {})}, "partial": True})
+        return
     connection.send_result(msg["id"], {"draft": {**draft, **(preview or {})}})
 
 
@@ -294,14 +339,14 @@ async def websocket_delete_device_draft_image(
     if not isinstance(template_config, dict):
         connection.send_result(msg["id"], {"ok": True, "deleted": False})
         return
-    library = [item for item in template_config.get("image_library", []) if isinstance(item, dict)]
+    library = [item for item in (template_config.get("image_library") or []) if isinstance(item, dict)]
     removed = next((item for item in library if str(item.get("id") or "") == image_id), None)
     if removed is None:
         connection.send_result(msg["id"], {"ok": True, "deleted": False})
         return
     remaining = [item for item in library if str(item.get("id") or "") != image_id]
     template_config["image_library"] = remaining
-    cycle_ids = [str(value) for value in template_config.get("custom_image_cycle_ids", [])]
+    cycle_ids = [str(value) for value in (template_config.get("custom_image_cycle_ids") or [])]
     template_config["custom_image_cycle_ids"] = [value for value in cycle_ids if value != image_id]
     if len(template_config["custom_image_cycle_ids"]) < 2:
         template_config["custom_image_cycle_enabled"] = False

@@ -1,0 +1,668 @@
+{
+ "id": "week_heatmap",
+ "group": "charts",
+ "cat": "gauges",
+ "sub": "chart",
+ "icon": "chart-bar",
+ "title": {
+  "cs": "Tepelná mřížka týdne",
+  "en": "Week heat map"
+ },
+ "desc": {
+  "cs": "Sedm dní po hodinách: sytost políčka ukazuje, kdy se nejvíc topí, svítí nebo spotřebovává.",
+  "en": "Seven days by hours: the darker the cell, the higher the value."
+ },
+ "kw": {
+  "cs": "mřížka heatmapa týden hodiny spotřeba histogram",
+  "en": "heat map week hours consumption grid"
+ },
+ "min": [
+  72,
+  44
+ ],
+ "rec": [
+  340,
+  160
+ ],
+ "slots": {
+  "series": {
+   "type": "series",
+   "label": {
+    "cs": "Entita pro mřížku",
+    "en": "Entity for the grid"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "climate",
+    "number"
+   ],
+   "sample": [
+    120.0,
+    131.0,
+    144.0,
+    166.0,
+    213.0,
+    309.0,
+    447.0,
+    561.0,
+    572.0,
+    390.0,
+    274.0,
+    201.0,
+    177.0,
+    185.0,
+    217.0,
+    283.0,
+    397.0,
+    460.0,
+    603.0,
+    669.0,
+    625.0,
+    504.0,
+    373.0,
+    281.0,
+    157.0,
+    168.0,
+    181.0,
+    203.0,
+    250.0,
+    256.0,
+    394.0,
+    508.0,
+    519.0,
+    427.0,
+    311.0,
+    238.0,
+    214.0,
+    132.0,
+    164.0,
+    230.0,
+    344.0,
+    497.0,
+    640.0,
+    706.0,
+    662.0,
+    541.0,
+    320.0,
+    228.0,
+    194.0,
+    205.0,
+    128.0,
+    150.0,
+    197.0,
+    293.0,
+    431.0,
+    545.0,
+    556.0,
+    464.0,
+    258.0,
+    185.0,
+    161.0,
+    169.0,
+    201.0,
+    267.0,
+    381.0,
+    534.0,
+    587.0,
+    653.0,
+    609.0,
+    488.0,
+    357.0,
+    265.0,
+    141.0,
+    152.0,
+    165.0,
+    187.0,
+    234.0,
+    330.0,
+    468.0,
+    492.0,
+    503.0,
+    411.0,
+    295.0,
+    222.0,
+    198.0,
+    206.0,
+    238.0,
+    214.0,
+    328.0,
+    481.0,
+    624.0,
+    690.0,
+    646.0,
+    525.0,
+    394.0,
+    212.0,
+    178.0,
+    189.0,
+    202.0,
+    134.0,
+    181.0,
+    277.0,
+    415.0,
+    529.0,
+    540.0,
+    448.0,
+    332.0,
+    259.0,
+    145.0,
+    153.0,
+    185.0,
+    251.0,
+    365.0,
+    518.0,
+    661.0,
+    727.0,
+    593.0,
+    472.0,
+    341.0,
+    249.0,
+    125.0,
+    136.0,
+    149.0,
+    171.0,
+    218.0,
+    314.0,
+    452.0,
+    566.0,
+    487.0,
+    575.0,
+    459.0,
+    386.0,
+    362.0,
+    370.0,
+    402.0,
+    468.0,
+    492.0,
+    645.0,
+    608.0,
+    674.0,
+    630.0,
+    509.0,
+    378.0,
+    286.0,
+    162.0,
+    173.0,
+    186.0,
+    208.0,
+    255.0,
+    261.0,
+    399.0,
+    513.0,
+    524.0,
+    612.0,
+    496.0,
+    423.0,
+    399.0,
+    317.0,
+    349.0,
+    415.0,
+    529.0,
+    682.0,
+    645.0,
+    711.0,
+    667.0,
+    456.0,
+    325.0,
+    233.0
+   ],
+   "unit": "W",
+   "name": "Spotřeba",
+   "source": "history"
+  }
+ },
+ "props": {
+  "label": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Popisek (prázdné = název entity)",
+    "en": "Label (empty = entity name)"
+   }
+  },
+  "show_label": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit popisek",
+    "en": "Show label"
+   }
+  },
+  "cols": {
+   "type": "select",
+   "default": "1",
+   "section": "data",
+   "label": {
+    "cs": "Jedno políčko",
+    "en": "One cell"
+   },
+   "options": [
+    [
+     "1",
+     {
+      "cs": "1 hodina",
+      "en": "1 hour"
+     }
+    ],
+    [
+     "2",
+     {
+      "cs": "2 hodiny",
+      "en": "2 hours"
+     }
+    ],
+    [
+     "3",
+     {
+      "cs": "3 hodiny",
+      "en": "3 hours"
+     }
+    ],
+    [
+     "4",
+     {
+      "cs": "4 hodiny",
+      "en": "4 hours"
+     }
+    ],
+    [
+     "6",
+     {
+      "cs": "6 hodin",
+      "en": "6 hours"
+     }
+    ]
+   ]
+  },
+  "vmin": {
+   "type": "onum",
+   "default": null,
+   "section": "data",
+   "label": {
+    "cs": "Nejsvětlejší od (prázdné = automaticky)",
+    "en": "Lightest from (empty = auto)"
+   }
+  },
+  "vmax": {
+   "type": "onum",
+   "default": null,
+   "section": "data",
+   "label": {
+    "cs": "Nejtmavší od (prázdné = automaticky)",
+    "en": "Darkest from (empty = auto)"
+   }
+  },
+  "show_x": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Hodiny pod mřížkou",
+    "en": "Hours under the grid"
+   }
+  },
+  "show_legend": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Stupnice odstínů",
+    "en": "Shade scale"
+   }
+  },
+  "c_main": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva ukazatele",
+    "en": "Indicator colour"
+   }
+  },
+  "c_label": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva popisků",
+    "en": "Label colour"
+   }
+  }
+ },
+ "let": {
+  "lab": "show_label ? (label != '' ? label : series_n) : ''",
+  "lc": "ink(c_label, ink)",
+  "vals": "valid(series)",
+  "has": "len(vals) > 0",
+  "lo": "vmin != null ? vmin : coalesce(amin(vals), 0)",
+  "hi": "vmax != null ? vmax : coalesce(amax(vals), 1)",
+  "fsz": "fs(clamp(h * 0.07, 10, 18))",
+  "hh": "h >= 74 && lab != '' ? clamp(round(h * 0.13), 13, 32) + 2 : 0",
+  "dw": "w >= 110 && (h - hh) / 7 >= 10 ? max(tw('Po', fsz), tw('St', fsz)) + 5 : 0",
+  "xh": "show_x && h >= 96 ? cap(fsz) + 6 : 0",
+  "grp": "(w - dw) / (24 / cols) >= 4 ? cols / 1 : ((w - dw) / 8 >= 4 ? 3 : 6)",
+  "ncol": "24 / grp",
+  "cw": "(w - dw) / ncol",
+  "ch": "(h - hh - xh) / 7",
+  "gp": "cw >= 6 && ch >= 6 ? 1 + (cw >= 24 && ch >= 18) : 0",
+  "base": "ink(c_main, pal == 'bwry' || pal == 'color' ? red : (pal == 'bwr' ? red : fg))",
+  "ramp": "c_main == 'auto' && (pal == 'bwry' || pal == 'color') ? [bg, shade('mid', yellow, bg), yellow, shade('mid', red, yellow), red] : [bg, shade('light', base, bg), shade('mid', base, bg), shade('dark', base, bg), base]"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "hh > 0",
+   "children": [
+    {
+     "t": "text",
+     "text": "lab",
+     "x": 0,
+     "y": "(hh - 2) / 2",
+     "size": "fs((hh - 2) * 0.68)",
+     "color": "lc",
+     "maxw": "show_legend && w >= 190 ? w * 0.5 : w"
+    },
+    {
+     "t": "if",
+     "cond": "show_legend && w >= 190 && has",
+     "children": [
+      {
+       "t": "let",
+       "vars": {
+        "sz": "min(14, hh - 4)",
+        "lt": "nf(lo, 0)",
+        "ht": "cat(nf(hi, 0), series_u != '' ? ' ' : '', series_u)"
+       },
+       "children": [
+        {
+         "t": "let",
+         "vars": {
+          "x1": "w - tw(ht, fsz) - 4 - 5 * (sz + 2)"
+         },
+         "children": [
+          {
+           "t": "text",
+           "text": "ht",
+           "x": "w",
+           "y": "(hh - 2) / 2",
+           "size": "fsz",
+           "color": "lc",
+           "maxw": "w * 0.2",
+           "anchor": "'end'",
+           "bold": false
+          },
+          {
+           "t": "for",
+           "children": [
+            {
+             "t": "if",
+             "cond": "i == 0",
+             "children": [
+              {
+               "t": "box",
+               "x": "x1 + i * (sz + 2)",
+               "y": "floor((hh - 2 - sz) / 2)",
+               "w": "sz",
+               "h": "sz",
+               "stroke": "fg",
+               "sw": 1
+              }
+             ],
+             "else": [
+              {
+               "t": "box",
+               "x": "x1 + i * (sz + 2)",
+               "y": "floor((hh - 2 - sz) / 2)",
+               "w": "sz",
+               "h": "sz",
+               "fill": "at(ramp, i)"
+              }
+             ]
+            }
+           ],
+           "n": 5
+          },
+          {
+           "t": "text",
+           "text": "lt",
+           "x": "x1 - 4",
+           "y": "(hh - 2) / 2",
+           "size": "fsz",
+           "color": "lc",
+           "maxw": "w * 0.14",
+           "anchor": "'end'",
+           "bold": false
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "!has",
+   "children": [
+    {
+     "t": "if",
+     "cond": "(h - hh) >= 10",
+     "children": [
+      {
+       "t": "text",
+       "text": "tw(tx('nodata', lang == 'en' ? 'No data' : 'Bez dat'), 10) < (w) ? (tx('nodata', lang == 'en' ? 'No data' : 'Bez dat')) : '–'",
+       "x": "(0) + (w) / 2",
+       "y": "(hh) + (h - hh) / 2",
+       "size": "fs(clamp((h - hh) * 0.22, 10, 28))",
+       "color": "lc",
+       "maxw": "w",
+       "anchor": "'middle'"
+      }
+     ]
+    }
+   ],
+   "else": [
+    {
+     "t": "if",
+     "cond": "ch >= 1.5",
+     "children": [
+      {
+       "t": "for",
+       "children": [
+        {
+         "t": "let",
+         "vars": {
+          "y0": "hh + floor(d * ch)",
+          "y1": "hh + floor((d + 1) * ch) - gp"
+         },
+         "children": [
+          {
+           "t": "if",
+           "cond": "dw > 0",
+           "children": [
+            {
+             "t": "text",
+             "text": "wd(now_wd - 6 + d)",
+             "x": 0,
+             "y": "(y0 + y1) / 2",
+             "size": "fsz",
+             "color": "lc",
+             "maxw": "dw - 2",
+             "bold": "d == 6"
+            }
+           ]
+          },
+          {
+           "t": "for",
+           "children": [
+            {
+             "t": "let",
+             "vars": {
+              "seg": "valid(slice(series, d * 24 + k * grp, grp))",
+              "x0": "dw + floor(k * cw)",
+              "x1": "dw + floor((k + 1) * cw) - gp"
+             },
+             "children": [
+              {
+               "t": "if",
+               "cond": "len(seg) == 0",
+               "children": [
+                {
+                 "t": "if",
+                 "cond": "x1 - x0 >= 5 && y1 - y0 >= 5",
+                 "children": [
+                  {
+                   "t": "rect",
+                   "x": "floor((x0 + x1) / 2)",
+                   "y": "floor((y0 + y1) / 2)",
+                   "w": 1,
+                   "h": 1,
+                   "fill": "fg"
+                  }
+                 ]
+                }
+               ],
+               "else": [
+                {
+                 "t": "let",
+                 "vars": {
+                  "lv": "min(4, floor(pct(amean(seg), lo, hi) * 5))"
+                 },
+                 "children": [
+                  {
+                   "t": "if",
+                   "cond": "lv == 0",
+                   "children": [
+                    {
+                     "t": "if",
+                     "cond": "x1 - x0 >= 4 && y1 - y0 >= 4",
+                     "children": [
+                      {
+                       "t": "box",
+                       "x": "x0",
+                       "y": "y0",
+                       "w": "x1 - x0",
+                       "h": "y1 - y0",
+                       "stroke": "fg",
+                       "sw": 1
+                      }
+                     ],
+                     "else": [
+                      {
+                       "t": "rect",
+                       "x": "x0",
+                       "y": "y0",
+                       "w": "x1 - x0",
+                       "h": "y1 - y0",
+                       "shade": "'thin'",
+                       "color": "fg",
+                       "paper": "none"
+                      }
+                     ]
+                    }
+                   ],
+                   "else": [
+                    {
+                     "t": "box",
+                     "x": "x0",
+                     "y": "y0",
+                     "w": "max(1, x1 - x0)",
+                     "h": "max(1, y1 - y0)",
+                     "fill": "at(ramp, lv)"
+                    },
+                    {
+                     "t": "if",
+                     "cond": "lv < 4 && x1 - x0 >= 8 && y1 - y0 >= 8",
+                     "children": [
+                      {
+                       "t": "box",
+                       "x": "x0",
+                       "y": "y0",
+                       "w": "x1 - x0",
+                       "h": "y1 - y0",
+                       "stroke": "fg",
+                       "sw": 1
+                      }
+                     ]
+                    }
+                   ]
+                  }
+                 ]
+                }
+               ]
+              }
+             ]
+            }
+           ],
+           "n": "ncol",
+           "i": "k"
+          }
+         ]
+        }
+       ],
+       "n": 7,
+       "i": "d"
+      }
+     ]
+    },
+    {
+     "t": "if",
+     "cond": "xh > 0",
+     "children": [
+      {
+       "t": "for",
+       "children": [
+        {
+         "t": "if",
+         "cond": "w - dw >= 70 || i % 2 == 0",
+         "children": [
+          {
+           "t": "text",
+           "text": "cat(i * 6, '')",
+           "x": "dw + i * 6 / grp * cw",
+           "y": "h - cap(fsz) / 2 - 1",
+           "size": "fsz",
+           "color": "lc",
+           "maxw": "cw * 6 / grp",
+           "bold": false
+          }
+         ]
+        }
+       ],
+       "n": 4
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "time": true,
+ "texts": [
+  {
+   "key": "nodata",
+   "label": {
+    "cs": "Text bez dat",
+    "en": "Text without data"
+   },
+   "def": {
+    "cs": "Bez dat",
+    "en": "No data"
+   }
+  }
+ ],
+ "history": {
+  "slot": "series",
+  "hours": 168,
+  "points": 168,
+  "agg": "grid"
+ },
+ "colors": [
+  "c_main",
+  "c_label",
+  "c_bg"
+ ]
+}

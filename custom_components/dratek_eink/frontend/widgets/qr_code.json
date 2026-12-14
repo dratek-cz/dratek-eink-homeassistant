@@ -1,0 +1,241 @@
+{
+ "id": "qr_code",
+ "group": "deco",
+ "icon": "qrcode",
+ "title": {
+  "cs": "QR kód",
+  "en": "QR code"
+ },
+ "desc": {
+  "cs": "QR kód s odkazem, textem nebo přihlášením k Wi-Fi, s popiskem.",
+  "en": "A QR code with a link, text or Wi-Fi login, with a label."
+ },
+ "min": [
+  64,
+  64
+ ],
+ "rec": [
+  120,
+  120
+ ],
+ "slots": {},
+ "props": {
+  "kind": {
+   "type": "select",
+   "default": "url",
+   "section": "data",
+   "label": {
+    "cs": "Obsah",
+    "en": "Content"
+   },
+   "options": [
+    [
+     "url",
+     {
+      "cs": "Odkaz nebo text",
+      "en": "Link or text"
+     }
+    ],
+    [
+     "wifi",
+     {
+      "cs": "Wi-Fi",
+      "en": "Wi-Fi"
+     }
+    ]
+   ]
+  },
+  "text": {
+   "type": "text",
+   "default": "https://dratek.cz",
+   "section": "data",
+   "label": {
+    "cs": "Odkaz nebo text",
+    "en": "Link or text"
+   },
+   "when": [
+    "kind",
+    "!=",
+    "wifi"
+   ]
+  },
+  "ssid": {
+   "type": "text",
+   "default": "Domov",
+   "section": "data",
+   "label": {
+    "cs": "Název sítě (SSID)",
+    "en": "Network name (SSID)"
+   },
+   "when": [
+    "kind",
+    "==",
+    "wifi"
+   ]
+  },
+  "password": {
+   "type": "text",
+   "default": "heslo1234",
+   "section": "data",
+   "label": {
+    "cs": "Heslo",
+    "en": "Password"
+   },
+   "when": [
+    "kind",
+    "==",
+    "wifi"
+   ]
+  },
+  "sec": {
+   "type": "select",
+   "default": "WPA",
+   "section": "data",
+   "label": {
+    "cs": "Zabezpečení",
+    "en": "Security"
+   },
+   "when": [
+    "kind",
+    "==",
+    "wifi"
+   ],
+   "options": [
+    [
+     "WPA",
+     "WPA/WPA2/WPA3"
+    ],
+    [
+     "WEP",
+     "WEP"
+    ],
+    [
+     "nopass",
+     {
+      "cs": "Bez hesla",
+      "en": "Open"
+     }
+    ]
+   ]
+  },
+  "level": {
+   "type": "select",
+   "default": "M",
+   "section": "advanced",
+   "label": {
+    "cs": "Odolnost proti poškození",
+    "en": "Error correction"
+   },
+   "options": [
+    [
+     "L",
+     {
+      "cs": "Nízká (menší kód)",
+      "en": "Low (smaller)"
+     }
+    ],
+    [
+     "M",
+     {
+      "cs": "Střední",
+      "en": "Medium"
+     }
+    ],
+    [
+     "Q",
+     {
+      "cs": "Vyšší",
+      "en": "Higher"
+     }
+    ]
+   ]
+  },
+  "label": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Popisek",
+    "en": "Label"
+   }
+  }
+ },
+ "let": {
+  "payload": "kind == 'wifi' ? cat('WIFI:T:', sec, ';S:', rep(rep(rep(rep(ssid, '\\\\', '\\\\\\\\'), ';', '\\\\;'), ',', '\\\\,'), ':', '\\\\:'), ';P:', rep(rep(rep(rep(password, '\\\\', '\\\\\\\\'), ';', '\\\\;'), ',', '\\\\,'), ':', '\\\\:'), ';;') : text",
+  "mods": "qrn(payload, level)",
+  "side": "w >= h * 1.5 && label != ''",
+  "lh": "label != '' && !side && h >= 90 ? clamp(round(h * 0.14), 12, 22) : 0",
+  "sz": "min(side ? h : w, h - lh - (lh > 0 ? p : 0))",
+  "qx": "side ? 0 : (w - sz) / 2",
+  "qy": "(h - sz - lh - (lh > 0 ? p : 0)) / 2"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "mods > 0",
+   "children": [
+    {
+     "t": "qr",
+     "text": "payload",
+     "level": "level",
+     "x": "qx",
+     "y": "qy",
+     "size": "sz",
+     "color": "'#000000'",
+     "paper": "'#ffffff'",
+     "quiet": 1
+    },
+    {
+     "t": "if",
+     "cond": "lh > 0",
+     "children": [
+      {
+       "t": "text",
+       "text": "label",
+       "x": "w / 2",
+       "y": "qy + sz + p + lh / 2",
+       "size": "fs(lh * 0.66)",
+       "anchor": "'middle'",
+       "maxw": "w",
+       "color": "ink"
+      }
+     ]
+    },
+    {
+     "t": "if",
+     "cond": "side",
+     "children": [
+      {
+       "t": "para",
+       "text": "label",
+       "x": "sz + g",
+       "y": "h * 0.3",
+       "w": "w - sz - g",
+       "size": "fs(clamp(h * 0.16, 10, 22))",
+       "lines": 3,
+       "color": "fg"
+      }
+     ]
+    }
+   ],
+   "else": [
+    {
+     "t": "text",
+     "text": "lang == 'en' ? 'Too long' : 'Příliš dlouhé'",
+     "x": "w / 2",
+     "y": "h / 2",
+     "size": "fs(h * 0.14)",
+     "anchor": "'middle'",
+     "maxw": "w",
+     "color": "ink"
+    }
+   ]
+  }
+ ],
+ "cat": "deco",
+ "kw": {
+  "cs": "qr kód wifi odkaz",
+  "en": "qr code wifi link"
+ },
+ "feat": 0
+}

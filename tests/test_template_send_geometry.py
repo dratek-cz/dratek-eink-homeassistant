@@ -39,13 +39,13 @@ class TemplateSendGeometryTests(unittest.TestCase):
 
     def test_the_send_path_uses_the_renderer(self) -> None:
         self.assertIn(
-            '_renderCurrentDisplayTemplateImage(device = this._device(), customSourceOverride = "") {',
+            '_renderCurrentDisplayTemplateImage(device = this._device(), customSourceOverride = "", previewPalette = null, variant = undefined) {',
             self.devices,
         )
         self.assertIn("return await this._rasterizeDisplayTemplateSvg(", self.devices)
         # and the remembered thumbnail is that same image, not a second rendering
         self.assertIn(
-            "const image = await this._renderCurrentDisplayTemplateImage(device);",
+            "image = await this._renderCurrentDisplayTemplateImage(device);",
             self.devices,
         )
 
@@ -63,7 +63,7 @@ class TemplateSendGeometryTests(unittest.TestCase):
         self.assertIn("canvas.height = height;", raster)
 
     def test_editor_overlays_are_still_composited(self) -> None:
-        self.assertIn("_collectTemplateOverlayBoxes(request) {", self.devices)
+        self.assertIn("_collectTemplateOverlayBoxes(request, skip = null) {", self.devices)
         self.assertIn("_paintTemplateOverlays(context, overlays, width, height) {", self.devices)
         self.assertIn("if (paintOverlay) paintOverlay(context, width, height);", self.svg)
         # and they must land before quantisation, or they leave the panel's palette
@@ -84,7 +84,7 @@ class TemplateSendGeometryTests(unittest.TestCase):
         # template's elements and lost every other slot's; and it took the
         # first surface only, so a slot's percentages were applied to the whole
         # display instead of to that slot's rectangle.
-        collector = self.devices[self.devices.index("  _collectTemplateOverlayBoxes(request) {"):]
+        collector = self.devices[self.devices.index("  _collectTemplateOverlayBoxes(request, skip = null) {"):]
         collector = collector[: collector.index("\n  },")]
         for dom in ("getBoundingClientRect", "querySelectorAll", "querySelector", "shadowRoot"):
             with self.subTest(dom=dom):
@@ -101,7 +101,8 @@ class TemplateSendGeometryTests(unittest.TestCase):
         resolver = self.devices[self.devices.index("  _templateEditorElementsFor(template) {"):]
         resolver = resolver[: resolver.index("\n  },")]
         self.assertIn("this._activeTemplateEditorStateId()", resolver)
-        self.assertIn("this._templateEditorStates?.[id]?.editor_elements", resolver)
+        self.assertIn("this._templateEditorStates?.[id]", resolver)
+        self.assertIn("state?.editor_elements", resolver)
         self.assertIn("template.user_created ? template.editor_elements", resolver)
 
     def test_image_elements_are_redithered_at_the_size_they_land_in(self) -> None:

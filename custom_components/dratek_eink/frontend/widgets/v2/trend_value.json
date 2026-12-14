@@ -1,0 +1,471 @@
+{
+ "id": "trend_value",
+ "group": "values",
+ "cat": "gauges",
+ "sub": "gauge",
+ "icon": "trending-up",
+ "title": {
+  "cs": "Číslo s trendem",
+  "en": "Value with trend"
+ },
+ "desc": {
+  "cs": "Velká hodnota se šipkou, změnou za období a malou křivkou.",
+  "en": "A large value with an arrow, the change over the period and a small curve."
+ },
+ "kw": {
+  "cs": "trend šipka změna rozdíl růst pokles číslo",
+  "en": "trend arrow change delta rise fall number"
+ },
+ "min": [
+  60,
+  36
+ ],
+ "rec": [
+  200,
+  120
+ ],
+ "slots": {
+  "value": {
+   "type": "number",
+   "label": {
+    "cs": "Hodnota",
+    "en": "Value"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "number"
+   ],
+   "sample": 21.4,
+   "unit": "°C",
+   "name": "Obývák"
+  },
+  "series": {
+   "type": "series",
+   "label": {
+    "cs": "Historie (z hlavní entity)",
+    "en": "History"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "climate",
+    "number"
+   ],
+   "sample": [
+    19.8,
+    19.9,
+    20.1,
+    20.0,
+    20.4,
+    20.7,
+    20.6,
+    20.9,
+    21.1,
+    21.0,
+    21.3,
+    21.4
+   ],
+   "unit": "°C",
+   "name": "Venku",
+   "source": "history",
+   "link": "value",
+   "optional": true
+  }
+ },
+ "props": {
+  "label": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Popisek (prázdné = název entity)",
+    "en": "Label (empty = entity name)"
+   }
+  },
+  "show_label": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit popisek",
+    "en": "Show label"
+   }
+  },
+  "show_value": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit hodnotu",
+    "en": "Show value"
+   }
+  },
+  "range": {
+   "type": "select",
+   "default": "24",
+   "section": "data",
+   "label": {
+    "cs": "Období",
+    "en": "Period"
+   },
+   "options": [
+    [
+     "1",
+     {
+      "cs": "1 hodina",
+      "en": "1 hour"
+     }
+    ],
+    [
+     "3",
+     {
+      "cs": "3 hodiny",
+      "en": "3 hours"
+     }
+    ],
+    [
+     "6",
+     {
+      "cs": "6 hodin",
+      "en": "6 hours"
+     }
+    ],
+    [
+     "12",
+     {
+      "cs": "12 hodin",
+      "en": "12 hours"
+     }
+    ],
+    [
+     "24",
+     {
+      "cs": "24 hodin",
+      "en": "24 hours"
+     }
+    ],
+    [
+     "48",
+     {
+      "cs": "2 dny",
+      "en": "2 days"
+     }
+    ],
+    [
+     "72",
+     {
+      "cs": "3 dny",
+      "en": "3 days"
+     }
+    ],
+    [
+     "168",
+     {
+      "cs": "7 dní (po dnech)",
+      "en": "7 days (daily)"
+     }
+    ],
+    [
+     "336",
+     {
+      "cs": "14 dní (po dnech)",
+      "en": "14 days (daily)"
+     }
+    ]
+   ]
+  },
+  "points": {
+   "type": "int",
+   "default": 32,
+   "section": "advanced",
+   "label": {
+    "cs": "Počet bodů",
+    "en": "Points"
+   },
+   "min": 6,
+   "max": 96
+  },
+  "show_delta": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit změnu",
+    "en": "Show the change"
+   }
+  },
+  "delta": {
+   "type": "select",
+   "default": "abs",
+   "section": "look",
+   "label": {
+    "cs": "Změna jako",
+    "en": "Change as"
+   },
+   "options": [
+    [
+     "abs",
+     {
+      "cs": "Rozdíl",
+      "en": "Difference"
+     }
+    ],
+    [
+     "pct",
+     {
+      "cs": "Procenta",
+      "en": "Percent"
+     }
+    ]
+   ]
+  },
+  "good": {
+   "type": "select",
+   "default": "none",
+   "section": "limits",
+   "label": {
+    "cs": "Barva šipky",
+    "en": "Arrow colour"
+   },
+   "options": [
+    [
+     "none",
+     {
+      "cs": "Neutrální",
+      "en": "Neutral"
+     }
+    ],
+    [
+     "up",
+     {
+      "cs": "Růst je dobře",
+      "en": "Rise is good"
+     }
+    ],
+    [
+     "down",
+     {
+      "cs": "Pokles je dobře",
+      "en": "Fall is good"
+     }
+    ]
+   ]
+  },
+  "show_spark": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Malá křivka",
+    "en": "Small curve"
+   }
+  },
+  "c_ok": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva „dobré“ změny",
+    "en": "Good change colour"
+   },
+   "when": [
+    "good",
+    "!=",
+    "none"
+   ]
+  },
+  "c_value": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva hodnoty",
+    "en": "Value colour"
+   }
+  },
+  "c_label": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva popisků",
+    "en": "Label colour"
+   }
+  }
+ },
+ "let": {
+  "lab": "show_label ? (label != '' ? label : value_n) : ''",
+  "vu": "value_ok ? value_u : ''",
+  "vs": "abs(value) >= 1000000 ? cat(nf(value / 1000000, 1), 'M') : (abs(value) >= 10000 ? cat(nf(value / 1000, 0), 'k') : value_t)",
+  "vtxt": "cat(value_t, value_ok && value_u != '' ? ' ' : '', value_ok ? value_u : '')",
+  "lc": "ink(c_label, ink)",
+  "has": "len(series) >= 2 && value_ok",
+  "d0": "has ? value - at(series, 0) : 0",
+  "dir": "abs(d0) < 0.05 ? 0 : (d0 > 0 ? 1 : -1)",
+  "mag": "delta == 'pct' ? (at(series, 0) != 0 ? cat(nf(abs(d0 / at(series, 0)) * 100, 1), ' %') : '–') : cat(nf(abs(d0), value_u == '' ? null : 1), value_u != '' ? cat(' ', value_u) : '')",
+  "dtxt": "cat(dir > 0 ? '+' : (dir < 0 ? '−' : '±'), mag)",
+  "dc": "good == 'none' || dir == 0 ? fg : ((dir > 0) == (good == 'up') ? tone('ok') : hot)",
+  "dtc": "good == 'none' || dir == 0 ? ink : ((dir > 0) == (good == 'up') ? tonet('ok') : hott)",
+  "mini": "h < 34 || w < 48",
+  "lh": "mini || lab == '' || h < 54 ? 0 : clamp(round(h * 0.18), 13, 36)",
+  "sh": "show_spark && has && h >= 112 && w >= 80 ? floor(h * 0.27) : 0",
+  "dh": "show_delta && has && !mini && h - lh - sh >= 40 ? clamp(round(h * 0.18), 14, 40) : 0",
+  "aside": "show_delta && has && dh == 0 && w >= 100",
+  "aw": "aside ? min(round(w * 0.24), max(10, round(h * 0.5))) : 0",
+  "vh": "h - lh - dh - sh",
+  "as0": "aside ? aw * 0.8 : round(dh * 0.62)",
+  "ay": "aside ? lh + (vh - as0) / 2 : lh + vh + (dh - as0) / 2",
+  "ax": "aside ? w - as0 : 0",
+  "df": "fs(dh * 0.72)",
+  "dfull": "cat(dtxt, w >= tw(cat(dtxt, ' / ', range / 1 >= 48 ? cat(range / 24, ' d') : cat(range, ' h')), df) + as0 + p * 2 && !value_f ? cat(' / ', range / 1 >= 48 ? cat(range / 24, ' d') : cat(range, ' h')) : '')",
+  "vals": "resample(series, max(2, floor(w / 3)))",
+  "pts": "spark(vals, 3, h - sh + 3, w - 8, sh - 6)",
+  "npts": "len(pts)",
+  "lc2": "pal == 'color' ? info : hot"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "mini",
+   "children": [
+    {
+     "t": "bignum",
+     "x": 0,
+     "y": 0,
+     "w": "w",
+     "h": "(h) - 2",
+     "text": "tw(value_t, 10) <= (w) * 0.95 ? value_t : vs",
+     "unit": "tw(value_t, 10) + tw(vu, 10) + 4 <= (w) * 0.95 && (w) >= 34 ? vu : ''",
+     "color": "ink(c_value, ink)",
+     "anchor": "'middle'",
+     "max": "value_ok ? 400 : max(10, (h) * 0.5)"
+    }
+   ],
+   "else": [
+    {
+     "t": "if",
+     "cond": "lh > 0",
+     "children": [
+      {
+       "t": "text",
+       "text": "lab",
+       "x": 0,
+       "y": "lh / 2",
+       "size": "fs(lh * 0.68)",
+       "color": "lc",
+       "maxw": "w"
+      }
+     ]
+    },
+    {
+     "t": "if",
+     "cond": "show_value",
+     "children": [
+      {
+       "t": "bignum",
+       "x": 0,
+       "y": "lh",
+       "w": "w - aw - (aside ? p : 0)",
+       "h": "(vh) - 2",
+       "text": "tw(value_t, 10) <= (w - aw - (aside ? p : 0)) * 0.95 ? value_t : vs",
+       "unit": "tw(value_t, 10) + tw(vu, 10) + 4 <= (w - aw - (aside ? p : 0)) * 0.95 && (w - aw - (aside ? p : 0)) >= 34 ? vu : ''",
+       "color": "ink(c_value, ink)",
+       "anchor": "'start'",
+       "max": "value_ok ? 400 : max(10, (vh) * 0.5)"
+      }
+     ]
+    },
+    {
+     "t": "if",
+     "cond": "(dh > 0 || aside) && has",
+     "children": [
+      {
+       "t": "if",
+       "cond": "dir > 0",
+       "children": [
+        {
+         "t": "region",
+         "pts": "[ax + as0 / 2, ay, ax + as0, ay + as0 * 0.9, ax, ay + as0 * 0.9]",
+         "fill": "dc"
+        }
+       ]
+      },
+      {
+       "t": "if",
+       "cond": "dir < 0",
+       "children": [
+        {
+         "t": "region",
+         "pts": "[ax, ay + as0 * 0.1, ax + as0, ay + as0 * 0.1, ax + as0 / 2, ay + as0]",
+         "fill": "dc"
+        }
+       ]
+      },
+      {
+       "t": "if",
+       "cond": "dir == 0",
+       "children": [
+        {
+         "t": "region",
+         "pts": "[ax, ay + as0 * 0.36, ax + as0, ay + as0 * 0.36, ax + as0, ay + as0 * 0.64, ax, ay + as0 * 0.64]",
+         "fill": "dc"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "t": "if",
+     "cond": "dh > 0",
+     "children": [
+      {
+       "t": "text",
+       "text": "dfull",
+       "x": "as0 + p + 2",
+       "y": "lh + vh + dh / 2",
+       "size": "df",
+       "color": "dtc",
+       "maxw": "w - as0 - p - 2"
+      }
+     ]
+    },
+    {
+     "t": "if",
+     "cond": "sh > 0 && npts >= 4",
+     "children": [
+      {
+       "t": "trace",
+       "pts": "pts",
+       "color": "lc2",
+       "sw": 2
+      },
+      {
+       "t": "sector",
+       "cx": "at(pts, npts - 2)",
+       "cy": "at(pts, npts - 1)",
+       "r": 3,
+       "th": 3,
+       "a0": 0,
+       "a1": 360,
+       "fill": "lc2"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "history": {
+  "slot": "series",
+  "from": "value",
+  "hours_from": "range",
+  "points_from": "points",
+  "agg": "mean"
+ },
+ "colors": [
+  "c_ok",
+  "c_value",
+  "c_label",
+  "c_bg"
+ ]
+}

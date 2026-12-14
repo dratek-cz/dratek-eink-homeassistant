@@ -1,0 +1,254 @@
+{
+ "id": "forecast",
+ "group": "weather",
+ "icon": "weather-partly-cloudy",
+ "title": {
+  "cs": "Předpověď",
+  "en": "Forecast"
+ },
+ "desc": {
+  "cs": "3 až 6 sloupců: den (nebo hodina), ikona, teplota. Denní i hodinová předpověď z entity weather.",
+  "en": "3 to 6 columns: day (or hour), icon, temperature. Daily or hourly forecast from a weather entity."
+ },
+ "min": [
+  120,
+  64
+ ],
+ "rec": [
+  296,
+  100
+ ],
+ "slots": {
+  "fc": {
+   "type": "list",
+   "label": {
+    "cs": "Entita počasí",
+    "en": "Weather entity"
+   },
+   "domains": [
+    "weather"
+   ],
+   "sample": [
+    {
+     "wd": 4,
+     "d": 20,
+     "mo": 11,
+     "h": 14,
+     "temp": 8.2,
+     "low": 2.1,
+     "cond": "partlycloudy",
+     "precip": 20
+    },
+    {
+     "wd": 5,
+     "d": 21,
+     "mo": 11,
+     "h": 17,
+     "temp": 6.0,
+     "low": 3.0,
+     "cond": "rainy",
+     "precip": 70
+    },
+    {
+     "wd": 6,
+     "d": 22,
+     "mo": 11,
+     "h": 20,
+     "temp": 5.5,
+     "low": 1.2,
+     "cond": "cloudy",
+     "precip": 30
+    },
+    {
+     "wd": 0,
+     "d": 23,
+     "mo": 11,
+     "h": 23,
+     "temp": 9.8,
+     "low": 0.4,
+     "cond": "sunny",
+     "precip": 0
+    },
+    {
+     "wd": 1,
+     "d": 24,
+     "mo": 11,
+     "h": 2,
+     "temp": 1.0,
+     "low": -3.0,
+     "cond": "snowy",
+     "precip": 80
+    },
+    {
+     "wd": 2,
+     "d": 25,
+     "mo": 11,
+     "h": 5,
+     "temp": 3.0,
+     "low": -1.0,
+     "cond": "fog",
+     "precip": 10
+    }
+   ],
+   "unit": "°C",
+   "name": "Praha",
+   "source": "forecast",
+   "limit_from": "count"
+  }
+ },
+ "props": {
+  "mode": {
+   "type": "select",
+   "default": "daily",
+   "section": "data",
+   "label": {
+    "cs": "Předpověď",
+    "en": "Forecast"
+   },
+   "options": [
+    [
+     "daily",
+     {
+      "cs": "Denní",
+      "en": "Daily"
+     }
+    ],
+    [
+     "hourly",
+     {
+      "cs": "Hodinová",
+      "en": "Hourly"
+     }
+    ]
+   ]
+  },
+  "count": {
+   "type": "int",
+   "default": 4,
+   "section": "data",
+   "label": {
+    "cs": "Počet sloupců",
+    "en": "Columns"
+   },
+   "min": 2,
+   "max": 6
+  },
+  "show_low": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit noční minimum",
+    "en": "Show overnight low"
+   }
+  }
+ },
+ "let": {
+  "n": "max(1, min(count, len(fc), floor(w / 44)))",
+  "cw": "w / n",
+  "lf": "fs(clamp(h * 0.14, 10, 44))",
+  "tf": "fs(clamp(h * 0.2, 11, 96))",
+  "lowon": "show_low && mode == 'daily' && h >= 96",
+  "isz": "max(16, round(min(cw * 0.6, h * 0.34) / 4) * 4)",
+  "blk": "cap(lf) + p + isz + p + cap(tf) + (lowon ? p + cap(lf) : 0)",
+  "top": "(h - blk) / 2"
+ },
+ "draw": [
+  {
+   "t": "for",
+   "n": "n",
+   "children": [
+    {
+     "t": "let",
+     "vars": {
+      "it": "at(fc, i)",
+      "cnd": "get(it, 'cond')",
+      "ic": "lookup(cnd, 'clear-night=weather-night;cloudy=weather-cloudy;fog=weather-fog;hail=weather-hail;lightning=weather-lightning;lightning-rainy=weather-lightning-rainy;partlycloudy=weather-partly-cloudy;pouring=weather-pouring;rainy=weather-rainy;snowy=weather-snowy;snowy-rainy=weather-snowy-rainy;sunny=weather-sunny;windy=weather-windy;windy-variant=weather-windy;exceptional=alert-circle-outline', 'help-circle-outline')",
+      "tn": "lookup(cnd, 'sunny=warn;clear-night=info;rainy=info;pouring=info;snowy=info;snowy-rainy=info;lightning=bad;lightning-rainy=bad;hail=info', 'none')",
+      "lab": "mode == 'hourly' ? cat(two(get(it, 'h')), ' h') : wd(get(it, 'wd'))",
+      "icc": "tn == 'none' ? info : (tn == 'warn' && pal == 'bw' ? fg : tone(tn))"
+     },
+     "children": [
+      {
+       "t": "group",
+       "x": "i * cw",
+       "w": "cw",
+       "children": [
+        {
+         "t": "text",
+         "text": "lab",
+         "x": "cw / 2",
+         "y": "top",
+         "size": "lf",
+         "v": "'top'",
+         "anchor": "'middle'",
+         "maxw": "cw - 2",
+         "color": "ink"
+        },
+        {
+         "t": "icon",
+         "name": "ic",
+         "x": "(cw - isz) / 2",
+         "y": "top + cap(lf) + p",
+         "size": "isz",
+         "color": "icc"
+        },
+        {
+         "t": "text",
+         "text": "cat(nf(get(it, 'temp'), 0), '°')",
+         "x": "cw / 2",
+         "y": "top + cap(lf) + p + isz + p",
+         "size": "tf",
+         "v": "'top'",
+         "anchor": "'middle'",
+         "maxw": "cw - 2",
+         "color": "fg"
+        },
+        {
+         "t": "if",
+         "cond": "lowon",
+         "children": [
+          {
+           "t": "text",
+           "text": "cat(nf(get(it, 'low'), 0), '°')",
+           "x": "cw / 2",
+           "y": "top + cap(lf) + p + isz + p + cap(tf) + p",
+           "size": "lf",
+           "v": "'top'",
+           "anchor": "'middle'",
+           "maxw": "cw - 2",
+           "color": "ink",
+           "bold": false
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "!fc_ok",
+   "children": [
+    {
+     "t": "text",
+     "text": "lang == 'en' ? 'No forecast' : 'Bez předpovědi'",
+     "x": "w / 2",
+     "y": "h / 2",
+     "size": "fs(h * 0.16)",
+     "anchor": "'middle'",
+     "maxw": "w",
+     "color": "ink"
+    }
+   ]
+  }
+ ],
+ "cat": "weather_time",
+ "kw": {
+  "cs": "předpověď počasí dny hodiny zítra",
+  "en": "forecast weather days hours tomorrow"
+ },
+ "feat": 0
+}

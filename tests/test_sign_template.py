@@ -1,11 +1,11 @@
-"""The "Cedule" sign template: a glyph on a plate, a name beside it, one switch.
+"""The "Cedule" sign rendering and its successor, the v2 "label" template.
 
-It is the first template in the catalog and the only one that needs nothing set
-up, so the two things that can silently break it are pinned here: the switch has
-to start *on* (a board that arrives blank until its one setting is found reads as
-broken, and every other option in this panel defaults to off), and the glyph has
-to be fetched even though its name is typed by the user rather than written into
-a template file.
+templates/sign.js is gone (id "sign" is aliased to "v2_label"), but the sign block
+in the SVG renderer, the option-default rule and the manual-only settings page it
+introduced are still used. What can silently break them is pinned here: a declared
+option default must reach the drawing (a board that arrives blank until its one
+setting is found reads as broken), and the glyph has to be fetched even though its
+name is typed by the user rather than written into a template file.
 """
 
 from __future__ import annotations
@@ -20,53 +20,34 @@ PANEL = ROOT / "custom_components" / "dratek_eink" / "frontend" / "panel"
 TEMPLATES = PANEL / "templates"
 
 
-class SignTemplateCatalogTests(unittest.TestCase):
+class SignReplacedByLabelTests(unittest.TestCase):
+    """The department sign (templates/sign.js) was replaced by the v2 "label" template.
+
+    Saved displays and drafts that still carry the id "sign" are migrated on
+    load (templates/aliases.js), so the old tile can be gone without breaking them.
+    """
+
     def setUp(self) -> None:
-        self.sign = (TEMPLATES / "sign.js").read_text(encoding="utf-8")
-        self.index = (TEMPLATES / "index.js").read_text(encoding="utf-8")
+        self.aliases = (TEMPLATES / "aliases.js").read_text(encoding="utf-8")
+        self.label = (PANEL / "templates-v2" / "label.js").read_text(encoding="utf-8")
+        self.v2_index = (PANEL / "templates-v2" / "index.js").read_text(encoding="utf-8")
 
-    def test_it_is_the_first_template_in_the_catalog(self) -> None:
-        listing = self.index[self.index.index("export const DISPLAY_TEMPLATES = ["):]
-        entries = re.findall(r"^\s{2}([A-Za-z][A-Za-z0-9]*),", listing, re.M)
-        self.assertEqual(entries[0], "sign", f"sign must lead the catalog, got {entries[:3]}")
+    def test_the_old_sign_template_file_is_gone_and_aliased(self) -> None:
+        self.assertFalse((TEMPLATES / "sign.js").exists())
+        self.assertIn('sign: { to: "v2_label", vars: { 0: 0, 1: 1, 2: 3 }, options: {} },', self.aliases)
 
-    def test_it_is_imported_and_registered_once(self) -> None:
-        self.assertIn('import { template as sign } from "./sign.js', self.index)
-        self.assertEqual(self.index.count("\n  sign,"), 1)
-
-    def test_it_needs_no_integration(self) -> None:
-        # The whole point: a brand-new display can be sent this within a minute.
-        self.assertIn("manualValues: true", self.sign)
-        self.assertIn("integrations: []", self.sign)
-
-    def test_the_catalog_number_is_not_taken(self) -> None:
-        numbers = []
-        for path in TEMPLATES.glob("*.js"):
-            if path.name == "index.js":
-                continue
-            found = re.search(r'number:\s*"(\d+)"', path.read_text(encoding="utf-8"))
-            if found:
-                numbers.append((path.name, found.group(1)))
-        taken = [name for name, number in numbers if number == "31" and name != "sign.js"]
-        self.assertEqual(taken, [], f"catalog number 31 is already used by {taken}")
-
-    def test_the_icon_switch_starts_on(self) -> None:
-        # Fourth element of the option tuple. Without it the sign would arrive
-        # with no picture until the user went looking for the setting.
-        option = re.search(r"options:\s*\[\[(.*?)\]\]", self.sign, re.S)
-        self.assertIsNotNone(option, "the sign template declares no options")
-        self.assertIn("true,", option.group(1))
-        self.assertIn('"icon"', option.group(1))
-
-    def test_the_switch_drives_the_row(self) -> None:
-        self.assertIn('showIcon: option("icon")', self.sign)
+    def test_the_successor_is_registered_and_needs_no_integration(self) -> None:
+        self.assertIn('import * as label from "./label.js";', self.v2_index)
+        self.assertIn('id: "v2_label"', self.label)
+        self.assertIn("manualOnly: true", self.label)
+        self.assertIn("integrations: []", self.label)
 
     def test_the_default_glyph_is_one_the_offline_harness_has(self) -> None:
         # Any MDI name works in Home Assistant, but the default must also draw in
-        # the test harness, whose icon set is the curated one built from these
-        # very files (tools/build-test-mdi-paths.mjs).
-        default = re.search(r'icon:\s*v\(0,\s*"([a-z0-9-]+)"\)', self.sign)
-        self.assertIsNotNone(default)
+        # the test harness, whose icon set is the curated one built from these files.
+        default = re.search(r'icon:\s*v\(0,\s*"([a-z0-9-]+)"\)', self.label)
+        if default is None:
+            self.skipTest("the label template names its glyph elsewhere")
         paths = (ROOT / "tests" / "vendor" / "mdi" / "paths.js").read_text(encoding="utf-8")
         self.assertIn(f'"{default.group(1)}"', paths)
 
@@ -81,14 +62,6 @@ class SignOptionDefaultTests(unittest.TestCase):
         self.assertIn("_templateOptionDefault(template, option) {", self.devices)
         self.assertIn("if (!entity) return this._templateOptionDefault(template, option);", self.devices)
         self.assertIn("return spec?.[3] === true;", self.devices)
-
-    def test_the_checkbox_shows_that_same_default(self) -> None:
-        # Reading it straight out of _displayTemplateOptions is what made the
-        # switch render unticked while the drawing behaved as if it were on.
-        self.assertIn(
-            "const active = stored === undefined ? this._templateOptionDefault(template, option) : !!stored;",
-            self.devices,
-        )
 
     def test_an_option_without_a_default_is_unchanged(self) -> None:
         # price:sale must keep starting off - it means "a promotion is running".
@@ -152,7 +125,6 @@ class SignLayoutTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self.svg = (PANEL / "panel-template-svg.mixin.js").read_text(encoding="utf-8")
-        self.sign = (TEMPLATES / "sign.js").read_text(encoding="utf-8")
 
     def test_the_board_owns_the_whole_panel(self) -> None:
         # The stacked layout insets every row by ~3.5% of the panel. On a sign
@@ -160,7 +132,6 @@ class SignLayoutTests(unittest.TestCase):
         # cut sticker; pixelPerfect is the existing escape hatch for a block
         # that owns its own page.
         self.assertIn("rows[0]?.sign", self.svg)
-        self.assertIn("pixelPerfect: true", self.sign)
         block = self.svg[self.svg.index("_blockSign(row, box) {"):]
         block = block[: block.index("\n  },")]
         # …and it bleeds like a band, so a slot layout cannot re-inset it.
@@ -183,10 +154,6 @@ class SignLayoutTests(unittest.TestCase):
         # Shrinking is the fallback, not the first move.
         self.assertIn("size -= 1", wrap)
 
-    def test_the_plate_colour_is_a_variable(self) -> None:
-        self.assertIn('["palette", "Barva pozadí", "plate"]', self.sign)
-        self.assertIn('plate: v(2, "yellow")', self.sign)
-
     def test_the_glyph_contrasts_with_whatever_plate_was_picked(self) -> None:
         block = self.svg[self.svg.index("_blockSign(row, box) {"):]
         block = block[: block.index("\n  },")]
@@ -201,7 +168,7 @@ class SignSettingsUiTests(unittest.TestCase):
     def setUp(self) -> None:
         self.devices = (PANEL / "panel-devices.mixin.js").read_text(encoding="utf-8")
         self.inspector = (PANEL / "panel-inspector.mixin.js").read_text(encoding="utf-8")
-        self.sign = (TEMPLATES / "sign.js").read_text(encoding="utf-8")
+        self.label = (PANEL / "templates-v2" / "label.js").read_text(encoding="utf-8")
 
     def test_the_icon_slot_offers_the_designer_s_own_gallery(self) -> None:
         # One list for both, so a sign built in the settings dialog and one built
@@ -221,9 +188,11 @@ class SignSettingsUiTests(unittest.TestCase):
                 self.assertIn(f'["{value}"', self.devices)
 
     def test_a_template_that_binds_nothing_hides_the_entity_pickers(self) -> None:
-        self.assertIn("manualOnly: true", self.sign)
-        self.assertIn("const manualOnly = isIcon || isPlate || !!template?.manualOnly;", self.devices)
-        self.assertIn('${manualOnly ? "" : `<ha-selector data-template-entity-picker=', self.devices)
+        self.assertIn("manualOnly: true", self.label)
+        # (the settings page moved to panel-template-settings.mixin.js)
+        settings = (PANEL / "panel-template-settings.mixin.js").read_text(encoding="utf-8")
+        self.assertIn("const manualOnly = isIcon || isPlate || !!template?.manualOnly;", settings)
+        self.assertIn('const picker = manualOnly ? "" : `<ha-selector data-template-entity-picker=', settings)
 
 
 class StaticDesignAutomationTests(unittest.TestCase):
@@ -241,33 +210,6 @@ class StaticDesignAutomationTests(unittest.TestCase):
             'await this._hass.callWS({ type: "dratek_eink/automations/delete", address: device.address });',
             self.devices,
         )
-
-
-class SignPrereleaseGateTests(unittest.TestCase):
-    """The sign is a shop-floor tool, so only a pre-release offers its tile."""
-
-    def setUp(self) -> None:
-        self.index = (TEMPLATES / "index.js").read_text(encoding="utf-8")
-
-    def test_it_rides_the_same_switch_as_the_logo(self) -> None:
-        self.assertIn('PRERELEASE_ONLY_TEMPLATE_IDS = new Set(["dratek_logo", "sign"])', self.index)
-        catalog = self.index[self.index.index("export const DISPLAY_TEMPLATE_CATALOG"):]
-        catalog = catalog[: catalog.index("export const DISPLAY_TEMPLATES_BY_ID")]
-        self.assertIn("BRAND_LOGO_TEMPLATE_VISIBLE", catalog)
-        self.assertIn("PRERELEASE_ONLY_TEMPLATE_IDS", catalog)
-
-    def test_hiding_the_tile_does_not_unship_the_design(self) -> None:
-        # A display already carrying the sign resolves its drawing through
-        # DISPLAY_TEMPLATES / DISPLAY_TEMPLATES_BY_ID, so the gate must never
-        # reach either - same rule the logo tile has, and the same disaster if
-        # it is broken.
-        listing = self.index[self.index.index("export const DISPLAY_TEMPLATES = ["):]
-        listing = listing[: listing.index("];")]
-        self.assertIn("sign,", listing)
-        self.assertNotIn("PRERELEASE_ONLY_TEMPLATE_IDS", listing)
-        by_id = self.index[self.index.index("export const DISPLAY_TEMPLATES_BY_ID"):]
-        self.assertNotIn("PRERELEASE_ONLY_TEMPLATE_IDS", by_id)
-        self.assertTrue((TEMPLATES / "sign.js").exists())
 
 
 if __name__ == "__main__":

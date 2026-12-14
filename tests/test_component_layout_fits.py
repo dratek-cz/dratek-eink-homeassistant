@@ -65,20 +65,10 @@ class ComponentLayoutSourceTests(unittest.TestCase):
 
     def test_a_band_too_short_for_type_is_dropped_not_clipped(self) -> None:
         self.assertIn("const MIN_TEXT_BAND = 11;", self.components)
-        # Each of the four bands that used to overflow now checks against the
-        # box before it is used.
-        for guard in (
-            "if (headerHeight + barWanted > box.h) headerHeight = 0;",
-            "if (headerHeight + scaleHeight + barWanted > box.h) scaleHeight = 0;",
-            "if (headerHeight && box.h - headerHeight < 12) headerHeight = 0;",
-            "if (captionHeight && box.h - captionHeight < 8) captionHeight = 0;",
-        ):
-            with self.subTest(guard=guard):
-                self.assertIn(guard, self.components)
-        # The indicator's caption and the donut's label are conditional on the
-        # room existing at all, rather than written at a fixed offset.
-        self.assertIn("const captionBand = showState && pillHeight + MIN_TEXT_BAND <= box.h ? MIN_TEXT_BAND : 0;", self.components)
-        self.assertIn("showLabel && box.h >= MIN_TEXT_BAND * 2.4", self.components)
+        # What is left of the composite drawing here is the barcode (charts,
+        # gauges, sliders and indicators are drawn by the widget interpreter
+        # now): its digit band is dropped when it would leave the bars too short.
+        self.assertIn("if (captionHeight && box.h - captionHeight < 8) captionHeight = 0;", self.components)
 
     def test_nothing_is_hung_a_fraction_below_the_part_above_it(self) -> None:
         # The overflowing baselines were all of the form "edge + a fraction of
@@ -92,29 +82,8 @@ class ComponentLayoutSourceTests(unittest.TestCase):
             with self.subTest(expression=gone):
                 self.assertNotIn(gone, self.components)
 
-    def test_the_battery_reading_is_knocked_out_of_its_own_fill(self) -> None:
-        self.assertIn("_componentClipped(markup, x, y, width, height) {", self.components)
-        self.assertIn("glyphs(INK_WHITE)", self.components)
-        self.assertIn("glyphs(valueInk)", self.components)
-
-    def test_round_gauges_allow_for_the_band_they_are_drawn_with(self) -> None:
-        # radius + half the band is what has to fit, not the radius alone.
-        self.assertIn("const spread = 1.13;", self.components)
-        self.assertIn("Math.min(face.w * 0.5 / spread", self.components)
-        self.assertIn("Math.min(face.w, face.h) * 0.5 / spread", self.components)
-
     def test_strokes_allow_for_the_half_that_falls_outside_the_path(self) -> None:
         self.assertIn("this._componentStroke(item, { w, h }) / 2 + 0.5", self.components)
-        self.assertIn("const y = plot.y + 0.5 + (plot.h - 1) * line;", self.components)
-        self.assertIn("box.x + edge / 2", self.components)
-        # The thermometer's column is the stem minus its two walls, so the stem
-        # has to be wider than the walls before there is a column at all.
-        self.assertIn("Math.max(edge * 2 + 3, bulb * 0.9)", self.components)
-
-    def test_chart_markers_stay_inside_the_element(self) -> None:
-        self.assertIn("const markerRoom =", self.components)
-        self.assertIn("plot.x + markerRoom + (p.x / 100) * Math.max(1, plot.w - markerRoom * 2)", self.components)
-        self.assertIn("plot.y + markerRoom + ((p.y - 10) / 44) * Math.max(1, plot.h - markerRoom * 2)", self.components)
 
     def test_palette_defaults_are_big_enough_for_their_own_sample(self) -> None:
         # A block dropped at its palette size has to look like the tile that
@@ -140,7 +109,20 @@ class ComponentLayoutRenderTests(unittest.TestCase):
           import {{ templateComponentsMixin }} from {json.dumps(COMPONENTS.as_uri())};
           import {{ templateSvgMixin }} from {json.dumps((PANEL / "panel-template-svg.mixin.js").as_uri())};
           import {{ devicesMixin }} from {json.dumps((PANEL / "panel-devices.mixin.js").as_uri())};
-          const panel = Object.assign({{}}, templateSvgMixin, devicesMixin, templateComponentsMixin, {{
+          import {{ widgetsMixin }} from {json.dumps((PANEL / "panel-widgets.mixin.js").as_uri())};
+          import {{ setWidgets }} from {json.dumps((PANEL.parent / "widgets" / "registry.js").as_uri() + "?v=w3")};
+          import fs from "node:fs";
+          // The registry normally fetches the widget specs over HTTP; hand it
+          // the same files from disk (same module URL as the panel's import).
+          const widgetDir = {json.dumps(str(PANEL.parent / "widgets"))};
+          const widgetSpecs = {{}};
+          for (const file of fs.readdirSync(widgetDir + "/v2")) {{
+            if (!file.endsWith(".json") || ["icons.json", "index.json"].includes(file)) continue;
+            const spec = JSON.parse(fs.readFileSync(widgetDir + "/v2/" + file, "utf8"));
+            widgetSpecs[spec.id] = spec;
+          }}
+          setWidgets(widgetSpecs, Object.keys(widgetSpecs), JSON.parse(fs.readFileSync(widgetDir + "/icons.json", "utf8")));
+          const panel = Object.assign({{}}, templateSvgMixin, devicesMixin, widgetsMixin, templateComponentsMixin, {{
             _escape: (value) => String(value ?? ""),
             _displaySupportsYellow: () => false,
             _requestTemplateIcons: () => {{}},

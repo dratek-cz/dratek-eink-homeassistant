@@ -1,0 +1,534 @@
+{
+ "id": "ring_gauge",
+ "group": "values",
+ "cat": "gauges",
+ "sub": "gauge",
+ "icon": "chart-donut",
+ "title": {
+  "cs": "Kruhový ukazatel",
+  "en": "Ring gauge"
+ },
+ "desc": {
+  "cs": "Hodnota v kruhu podle rozsahu, s popiskem a prahy. Pro vlhkost, zaplnění, výkon.",
+  "en": "A value on a ring against a range, with a label and thresholds."
+ },
+ "kw": {
+  "cs": "kruh kruhový procenta ukazatel vlhkost zaplnění donut",
+  "en": "ring circle percent gauge humidity fill level donut"
+ },
+ "min": [
+  40,
+  40
+ ],
+ "rec": [
+  110,
+  110
+ ],
+ "slots": {
+  "value": {
+   "type": "number",
+   "label": {
+    "cs": "Hodnota",
+    "en": "Value"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "number"
+   ],
+   "sample": 68,
+   "unit": "%",
+   "name": "Vlhkost"
+  }
+ },
+ "props": {
+  "label": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Popisek (prázdné = název entity)",
+    "en": "Label (empty = entity name)"
+   }
+  },
+  "show_label": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit popisek",
+    "en": "Show label"
+   }
+  },
+  "show_value": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit hodnotu",
+    "en": "Show value"
+   }
+  },
+  "label_pos": {
+   "type": "select",
+   "default": "auto",
+   "section": "look",
+   "label": {
+    "cs": "Umístění popisku",
+    "en": "Label position"
+   },
+   "options": [
+    [
+     "auto",
+     {
+      "cs": "Vedle ukazatele",
+      "en": "Outside"
+     }
+    ],
+    [
+     "inside",
+     {
+      "cs": "Uvnitř",
+      "en": "Inside"
+     }
+    ]
+   ]
+  },
+  "form": {
+   "type": "select",
+   "default": "full",
+   "section": "look",
+   "label": {
+    "cs": "Tvar",
+    "en": "Shape"
+   },
+   "options": [
+    [
+     "full",
+     {
+      "cs": "Celý kruh",
+      "en": "Full circle"
+     }
+    ],
+    [
+     "open",
+     {
+      "cs": "Otevřený dole",
+      "en": "Open at the bottom"
+     }
+    ]
+   ]
+  },
+  "thick": {
+   "type": "select",
+   "default": "normal",
+   "section": "look",
+   "label": {
+    "cs": "Tloušťka",
+    "en": "Thickness"
+   },
+   "options": [
+    [
+     "thin",
+     {
+      "cs": "Tenký",
+      "en": "Thin"
+     }
+    ],
+    [
+     "normal",
+     {
+      "cs": "Střední",
+      "en": "Medium"
+     }
+    ],
+    [
+     "thick",
+     {
+      "cs": "Tlustý",
+      "en": "Thick"
+     }
+    ]
+   ]
+  },
+  "min": {
+   "type": "number",
+   "default": 0,
+   "section": "data",
+   "label": {
+    "cs": "Rozsah od",
+    "en": "Range from"
+   }
+  },
+  "max": {
+   "type": "number",
+   "default": 100,
+   "section": "data",
+   "label": {
+    "cs": "Rozsah do",
+    "en": "Range to"
+   }
+  },
+  "tone": {
+   "type": "select",
+   "default": "off",
+   "section": "limits",
+   "label": {
+    "cs": "Prahy a barvy podle hodnoty",
+    "en": "Thresholds and colour by value"
+   },
+   "options": [
+    [
+     "off",
+     {
+      "cs": "Bez prahů",
+      "en": "No thresholds"
+     }
+    ],
+    [
+     "hi",
+     {
+      "cs": "Vyšší = horší",
+      "en": "Higher is worse"
+     }
+    ],
+    [
+     "lo",
+     {
+      "cs": "Nižší = horší",
+      "en": "Lower is worse"
+     }
+    ]
+   ]
+  },
+  "warn": {
+   "type": "number",
+   "default": 70,
+   "section": "limits",
+   "label": {
+    "cs": "Práh výstrahy",
+    "en": "Warning threshold"
+   },
+   "when": [
+    "tone",
+    "!=",
+    "off"
+   ]
+  },
+  "bad": {
+   "type": "number",
+   "default": 90,
+   "section": "limits",
+   "label": {
+    "cs": "Práh problému",
+    "en": "Problem threshold"
+   },
+   "when": [
+    "tone",
+    "!=",
+    "off"
+   ]
+  },
+  "c_main": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva ukazatele",
+    "en": "Indicator colour"
+   }
+  },
+  "c_value": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva hodnoty",
+    "en": "Value colour"
+   }
+  },
+  "c_label": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva popisků",
+    "en": "Label colour"
+   }
+  },
+  "c_track": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva dráhy",
+    "en": "Track colour"
+   }
+  }
+ },
+ "let": {
+  "lab": "show_label ? (label != '' ? label : value_n) : ''",
+  "st": "tone == 'off' ? 'none' : status(value, warn, bad, tone)",
+  "frac": "pct(value, min, max)",
+  "mc": "ink(c_main, tone == 'off' ? (pal == 'color' ? info : hot) : tone(st))",
+  "vc": "ink(c_value, tonet(st))",
+  "vu": "value_ok ? value_u : ''",
+  "vs": "abs(value) >= 1000000 ? cat(nf(value / 1000000, 1), 'M') : (abs(value) >= 10000 ? cat(nf(value / 1000, 0), 'k') : value_t)",
+  "vtxt": "cat(value_t, value_ok && value_u != '' ? ' ' : '', value_ok ? value_u : '')",
+  "lc": "ink(c_label, ink)",
+  "tc": "c_track == 'auto' ? shade('light', fg, 'none') : (label_pos == 'inside' && c_track == 'white' ? bg : ink(c_track, fg))",
+  "mini": "min(w, h) < 34",
+  "ins": "label_pos == 'inside' && lab != '' && !mini && min(w, h) * (thick == 'thin' ? 0.83 : thick == 'thick' ? 0.6 : 0.72) >= 40",
+  "side": "!ins && !mini && lab != '' && (shape == 'wide' || (shape == 'land' && w >= 150))",
+  "lh": "ins || side || mini || lab == '' || h < 68 ? 0 : clamp(round(h * 0.16), 14, 48)",
+  "gp": "lh > 0 ? p : 0",
+  "dia": "floor(side ? min(h, w * 0.55) : min(w, h - lh - gp))",
+  "rr": "dia / 2",
+  "th": "clamp(round(dia * (thick == 'thin' ? 0.085 : thick == 'thick' ? 0.2 : 0.14)), 3, 70)",
+  "top": "side ? floor((h - dia) / 2) : floor((h - dia - lh - gp) / 2)",
+  "cx": "side ? rr : floor(w / 2)",
+  "cy": "top + rr",
+  "a0": "form == 'open' ? -135 : 0",
+  "sweep": "form == 'open' ? 270 : 360",
+  "ib": "(dia - th * 2) * 0.8",
+  "lw": "w - dia - g",
+  "lf": "fit(lab, lw, clamp(h * 0.17, 10, 48), 13)",
+  "nl": "len(wrap(lab, lw, lf, true, 3))"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "min(w, h) < 28",
+   "children": [
+    {
+     "t": "bignum",
+     "x": 0,
+     "y": 0,
+     "w": "w",
+     "h": "(h) - 2",
+     "text": "tw(value_t, 10) <= (w) * 0.95 ? value_t : vs",
+     "unit": "tw(value_t, 10) + tw(vu, 10) + 4 <= (w) * 0.95 && (w) >= 34 ? vu : ''",
+     "color": "vc",
+     "anchor": "'middle'",
+     "max": "value_ok ? 400 : max(10, (h) * 0.5)"
+    }
+   ],
+   "else": [
+    {
+     "t": "sector",
+     "cx": "cx",
+     "cy": "cy",
+     "r": "rr",
+     "th": "th",
+     "a0": "a0",
+     "a1": "a0 + sweep",
+     "fill": "tc"
+    },
+    {
+     "t": "if",
+     "cond": "dia >= 40 && (c_track == 'auto' || (c_track == 'white' && label_pos == 'inside'))",
+     "children": [
+      {
+       "t": "sector",
+       "cx": "cx",
+       "cy": "cy",
+       "r": "rr",
+       "th": 1,
+       "a0": "a0",
+       "a1": "a0 + sweep",
+       "fill": "fg"
+      },
+      {
+       "t": "sector",
+       "cx": "cx",
+       "cy": "cy",
+       "r": "rr - th + 1",
+       "th": 1,
+       "a0": "a0",
+       "a1": "a0 + sweep",
+       "fill": "fg"
+      }
+     ]
+    },
+    {
+     "t": "if",
+     "cond": "frac > 0 && value_ok",
+     "children": [
+      {
+       "t": "sector",
+       "cx": "cx",
+       "cy": "cy",
+       "r": "rr",
+       "th": "th",
+       "a0": "a0",
+       "a1": "a0 + max(frac * sweep, 3)",
+       "fill": "mc"
+      }
+     ]
+    },
+    {
+     "t": "if",
+     "cond": "tone != 'off' && dia >= 64",
+     "children": [
+      {
+       "t": "for",
+       "children": [
+        {
+         "t": "let",
+         "vars": {
+          "ta": "a0 + sweep * pct(item, min, max)"
+         },
+         "children": [
+          {
+           "t": "if",
+           "cond": "item > min && item < max",
+           "children": [
+            {
+             "t": "trace",
+             "pts": "[cx + (rr - th) * sind(ta), cy - (rr - th) * cosd(ta), cx + (rr - 2.5) * sind(ta), cy - (rr - 2.5) * cosd(ta)]",
+             "color": "bg",
+             "sw": 4
+            },
+            {
+             "t": "trace",
+             "pts": "[cx + (rr - th - 3) * sind(ta), cy - (rr - th - 3) * cosd(ta), cx + (rr - 1) * sind(ta), cy - (rr - 1) * cosd(ta)]",
+             "color": "fg",
+             "sw": 1
+            }
+           ]
+          }
+         ]
+        }
+       ],
+       "in": "[warn, bad]"
+      }
+     ]
+    },
+    {
+     "t": "if",
+     "cond": "show_value && !mini && !ins && dia >= 30",
+     "children": [
+      {
+       "t": "bignum",
+       "x": "cx - ib / 2",
+       "y": "cy - ib * 0.3",
+       "w": "ib",
+       "h": "(ib * 0.6) - 2",
+       "text": "tw(value_t, 10) <= (ib) * 0.95 ? value_t : vs",
+       "unit": "tw(value_t, 10) + tw(vu, 10) + 4 <= (ib) * 0.95 && (ib) >= 34 ? vu : ''",
+       "color": "vc",
+       "anchor": "'middle'",
+       "max": "value_ok ? 400 : max(10, (ib * 0.6) * 0.5)"
+      }
+     ]
+    },
+    {
+     "t": "if",
+     "cond": "ins",
+     "children": [
+      {
+       "t": "if",
+       "cond": "show_value",
+       "children": [
+        {
+         "t": "bignum",
+         "x": "cx - ib / 2",
+         "y": "cy - ib * 0.36",
+         "w": "ib",
+         "h": "(ib * 0.48) - 2",
+         "text": "tw(value_t, 10) <= (ib) * 0.95 ? value_t : vs",
+         "unit": "tw(value_t, 10) + tw(vu, 10) + 4 <= (ib) * 0.95 && (ib) >= 34 ? vu : ''",
+         "color": "vc",
+         "anchor": "'middle'",
+         "max": "value_ok ? 400 : max(10, (ib * 0.48) * 0.5)"
+        }
+       ]
+      },
+      {
+       "t": "text",
+       "text": "lab",
+       "x": "cx",
+       "y": "show_value ? cy + ib * 0.28 : cy",
+       "size": "fs(clamp(ib * 0.2, 11, 48))",
+       "color": "lc",
+       "maxw": "ib * 0.92",
+       "anchor": "'middle'"
+      }
+     ]
+    },
+    {
+     "t": "if",
+     "cond": "mini && show_value && min(w, h) >= 20",
+     "children": [
+      {
+       "t": "bignum",
+       "x": "cx - ib / 2",
+       "y": "cy - ib * 0.35",
+       "w": "ib",
+       "h": "(ib * 0.7) - 2",
+       "text": "tw(value_t, 10) <= (ib) * 0.95 ? value_t : vs",
+       "color": "vc",
+       "anchor": "'middle'",
+       "max": "value_ok ? 400 : max(10, (ib * 0.7) * 0.5)"
+      }
+     ]
+    },
+    {
+     "t": "if",
+     "cond": "lh > 0",
+     "children": [
+      {
+       "t": "text",
+       "text": "lab",
+       "x": "w / 2",
+       "y": "top + dia + gp + lh / 2",
+       "size": "fs(lh * 0.66)",
+       "color": "lc",
+       "maxw": "w",
+       "anchor": "'middle'"
+      }
+     ]
+    },
+    {
+     "t": "if",
+     "cond": "side",
+     "children": [
+      {
+       "t": "para",
+       "text": "lab",
+       "x": "dia + g",
+       "y": "(h - nl * round(lf * 1.2)) / 2",
+       "w": "lw",
+       "size": "lf",
+       "lines": 3,
+       "color": "lc"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "feat": 7,
+ "variants": [
+  {
+   "id": "open",
+   "title": {
+    "cs": "Kruh otevřený dole",
+    "en": "Open ring"
+   },
+   "props": {
+    "form": "open"
+   }
+  }
+ ],
+ "colors": [
+  "c_main",
+  "c_value",
+  "c_label",
+  "c_track",
+  "c_ok",
+  "c_warn",
+  "c_bad",
+  "c_bg"
+ ]
+}

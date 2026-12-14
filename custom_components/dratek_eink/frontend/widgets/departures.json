@@ -1,0 +1,180 @@
+{
+ "id": "departures",
+ "group": "transport",
+ "icon": "tram",
+ "time": true,
+ "title": {
+  "cs": "Odjezdy",
+  "en": "Departures"
+ },
+ "desc": {
+  "cs": "Nejbližší odjezdy ze zastávky: linka, směr, za kolik minut. Zastávku vyberete podle jména nebo ID.",
+  "en": "Next departures from a stop: line, destination, minutes. Pick the stop by name or ID."
+ },
+ "min": [
+  140,
+  48
+ ],
+ "rec": [
+  296,
+  100
+ ],
+ "slots": {
+  "board": {
+   "type": "list",
+   "label": {
+    "cs": "Zastávka (ID)",
+    "en": "Stop (ID)"
+   },
+   "domains": [],
+   "sample": [
+    {
+     "line": "22",
+     "dest": "Nádraží Holešovice",
+     "min": 3,
+     "clock": "14:40",
+     "rt": true,
+     "kind": "tram"
+    },
+    {
+     "line": "136",
+     "dest": "Černý Most",
+     "min": 7,
+     "clock": "14:44",
+     "rt": true,
+     "kind": "bus"
+    },
+    {
+     "line": "9",
+     "dest": "Sídliště Řepy",
+     "min": 12,
+     "clock": "14:49",
+     "rt": true,
+     "kind": "tram"
+    },
+    {
+     "line": "A",
+     "dest": "Depo Hostivař",
+     "min": 14,
+     "clock": "14:51",
+     "rt": true,
+     "kind": "metro"
+    },
+    {
+     "line": "207",
+     "dest": "Letiště",
+     "min": 21,
+     "clock": "14:58",
+     "rt": true,
+     "kind": "bus"
+    }
+   ],
+   "unit": "",
+   "name": "Zastávka",
+   "source": "transit",
+   "limit_from": "count",
+   "input": "stop"
+  }
+ },
+ "props": {
+  "count": {
+   "type": "int",
+   "default": 4,
+   "section": "data",
+   "label": {
+    "cs": "Počet odjezdů",
+    "en": "Departures"
+   },
+   "min": 1,
+   "max": 8
+  }
+ },
+ "let": {
+  "n": "min(count, len(board), max(1, floor(h / 20)))",
+  "rh": "h / max(n, 1)",
+  "rf": "fs(clamp(rh * 0.5, 10, 72))",
+  "lw": "max(tw('000', rf) + p * 2, round(rh * 1.2))"
+ },
+ "draw": [
+  {
+   "t": "for",
+   "n": "n",
+   "children": [
+    {
+     "t": "let",
+     "vars": {
+      "it": "at(board, i)",
+      "kd": "get(it, 'kind')",
+      "ln": "get(it, 'line')",
+      "mn": "get(it, 'min')",
+      "bc": "kd == 'tram' ? hot : (kd == 'bus' && pal == 'color' ? info : fg)",
+      "mt": "mn == null ? get(it, 'clock') : (mn <= 0 ? (lang == 'en' ? 'now' : 'teď') : cat(mn, ' min'))",
+      "bh": "min(rh - 2, round(rf * 1.5))"
+     },
+     "children": [
+      {
+       "t": "rect",
+       "x": 0,
+       "y": "i * rh + (rh - bh) / 2",
+       "w": "lw",
+       "h": "bh",
+       "fill": "bc",
+       "rx": 3
+      },
+      {
+       "t": "text",
+       "text": "ln",
+       "x": "lw / 2",
+       "y": "i * rh + rh / 2",
+       "size": "rf",
+       "anchor": "'middle'",
+       "maxw": "lw - 4",
+       "color": "onc(bc)"
+      },
+      {
+       "t": "text",
+       "text": "get(it, 'dest')",
+       "x": "lw + p",
+       "y": "i * rh + rh / 2",
+       "size": "rf",
+       "maxw": "w - lw - p * 2 - tw(mt, rf)",
+       "color": "fg"
+      },
+      {
+       "t": "text",
+       "text": "mt",
+       "x": "w",
+       "y": "i * rh + rh / 2",
+       "size": "rf",
+       "anchor": "'end'",
+       "maxw": "w * 0.3",
+       "color": "mn != null && mn <= 1 ? tonet('hot') : ink"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "!board_ok",
+   "children": [
+    {
+     "t": "text",
+     "text": "lang == 'en' ? 'No departures' : 'Žádné odjezdy'",
+     "x": "w / 2",
+     "y": "h / 2",
+     "size": "fs(h * 0.18)",
+     "anchor": "'middle'",
+     "maxw": "w",
+     "color": "ink"
+    }
+   ]
+  }
+ ],
+ "cat": "lists",
+ "kw": {
+  "cs": "odjezdy doprava zastávka autobus tramvaj vlak",
+  "en": "departures transport stop bus tram train"
+ },
+ "feat": 0
+}

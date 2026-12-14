@@ -1,0 +1,564 @@
+{
+ "id": "multi_ring",
+ "group": "values",
+ "cat": "gauges",
+ "sub": "gauge",
+ "icon": "chart-donut",
+ "title": {
+  "cs": "Soustředné kruhy",
+  "en": "Concentric rings"
+ },
+ "desc": {
+  "cs": "Dvě až tři hodnoty v kruzích do sebe, s legendou.",
+  "en": "Two or three values on nested rings with a legend."
+ },
+ "kw": {
+  "cs": "kruhy soustředné více hodnot aktivita",
+  "en": "rings concentric multiple values activity"
+ },
+ "min": [
+  40,
+  40
+ ],
+ "rec": [
+  220,
+  120
+ ],
+ "slots": {
+  "v1": {
+   "type": "number",
+   "label": {
+    "cs": "1. hodnota",
+    "en": "Value 1"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "number"
+   ],
+   "sample": 76,
+   "unit": "%",
+   "name": "Procesor"
+  },
+  "v2": {
+   "type": "number",
+   "label": {
+    "cs": "2. hodnota (nepovinná)",
+    "en": "Value 2 (optional)"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "number"
+   ],
+   "sample": 52,
+   "unit": "%",
+   "name": "Paměť",
+   "optional": true
+  },
+  "v3": {
+   "type": "number",
+   "label": {
+    "cs": "3. hodnota (nepovinná)",
+    "en": "Value 3 (optional)"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "number"
+   ],
+   "sample": 31,
+   "unit": "%",
+   "name": "Disk",
+   "optional": true
+  }
+ },
+ "props": {
+  "show_legend": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit legendu",
+    "en": "Show legend"
+   }
+  },
+  "show_value": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Hodnota uprostřed",
+    "en": "Value in the centre"
+   }
+  },
+  "l1": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "1. popisek (prázdné = název entity)",
+    "en": "Label 1 (empty = entity name)"
+   }
+  },
+  "l2": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "2. popisek",
+    "en": "Label 2"
+   }
+  },
+  "l3": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "3. popisek",
+    "en": "Label 3"
+   }
+  },
+  "min": {
+   "type": "number",
+   "default": 0,
+   "section": "data",
+   "label": {
+    "cs": "Rozsah od",
+    "en": "Range from"
+   }
+  },
+  "max": {
+   "type": "number",
+   "default": 100,
+   "section": "data",
+   "label": {
+    "cs": "Rozsah do",
+    "en": "Range to"
+   }
+  },
+  "max2": {
+   "type": "onum",
+   "default": null,
+   "section": "data",
+   "label": {
+    "cs": "2. rozsah do (prázdné = společný)",
+    "en": "Range to 2 (empty = shared)"
+   }
+  },
+  "max3": {
+   "type": "onum",
+   "default": null,
+   "section": "data",
+   "label": {
+    "cs": "3. rozsah do",
+    "en": "Range to 3"
+   }
+  },
+  "c1": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva 1. kruhu",
+    "en": "Ring 1 colour"
+   }
+  },
+  "c2": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva 2. kruhu",
+    "en": "Ring 2 colour"
+   }
+  },
+  "c3": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva 3. kruhu",
+    "en": "Ring 3 colour"
+   }
+  },
+  "c_value": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva hodnoty",
+    "en": "Value colour"
+   }
+  },
+  "c_label": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva popisků",
+    "en": "Label colour"
+   }
+  }
+ },
+ "let": {
+  "lc": "ink(c_label, ink)",
+  "vu": "v1_ok ? v1_u : ''",
+  "vs": "abs(v1) >= 1000000 ? cat(nf(v1 / 1000000, 1), 'M') : (abs(v1) >= 10000 ? cat(nf(v1 / 1000, 0), 'k') : v1_t)",
+  "vtxt": "cat(v1_t, v1_ok && v1_u != '' ? ' ' : '', v1_ok ? v1_u : '')",
+  "n": "max(1, v1_has + v2_has + v3_has)",
+  "legend": "!show_legend || min(w, h) < 44 ? 'none' : (w >= h * 1.25 && w >= 150 ? 'side' : (h >= 130 && h >= w * 0.8 ? 'below' : 'none'))",
+  "rh": "legend == 'side' ? clamp(floor(h / (n + 0.4)), 13, 48) : clamp(round(h * 0.085), 14, 34)",
+  "lf": "fs(clamp(rh * 0.5, 10, 22))",
+  "dia": "floor(legend == 'side' ? min(h, w * 0.45) : min(w, h - (legend == 'below' ? n * rh + g : 0)))",
+  "rr": "dia / 2",
+  "gap": "max(1, round(dia * 0.025))",
+  "th": "clamp(floor((rr * 0.68 - gap * (n - 1)) / n), 3, 40)",
+  "cx": "legend == 'side' ? rr : floor(w / 2)",
+  "cy": "legend == 'below' ? floor((h - dia - n * rh - g) / 2) + rr : floor((h - dia) / 2) + rr",
+  "lx": "legend == 'side' ? dia + g + p : 0",
+  "ly0": "legend == 'side' ? floor((h - n * rh) / 2) : cy + rr + g",
+  "col1": "ink(c1, serie(0))",
+  "col2": "ink(c2, serie(1))",
+  "col3": "ink(c3, serie(2))",
+  "idx3": "v2_has ? 2 : 1",
+  "hole": "(rr - n * (th + gap)) * 2"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "v1_has",
+   "children": [
+    {
+     "t": "let",
+     "vars": {
+      "rk": "rr - (0) * (th + gap)",
+      "fk": "pct(v1, min, max1 == null ? max : max1)"
+     },
+     "children": [
+      {
+       "t": "if",
+       "cond": "rk - th >= 1",
+       "children": [
+        {
+         "t": "sector",
+         "cx": "cx",
+         "cy": "cy",
+         "r": "rk",
+         "th": 1,
+         "a0": 0,
+         "a1": 360,
+         "fill": "fg"
+        },
+        {
+         "t": "sector",
+         "cx": "cx",
+         "cy": "cy",
+         "r": "rk - th + 1",
+         "th": 1,
+         "a0": 0,
+         "a1": 360,
+         "fill": "fg"
+        },
+        {
+         "t": "if",
+         "cond": "v1_ok && fk > 0",
+         "children": [
+          {
+           "t": "sector",
+           "cx": "cx",
+           "cy": "cy",
+           "r": "rk",
+           "th": "th",
+           "a0": 0,
+           "a1": "max(fk * 360, 3)",
+           "fill": "col1"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "v2_has",
+   "children": [
+    {
+     "t": "let",
+     "vars": {
+      "rk": "rr - (1) * (th + gap)",
+      "fk": "pct(v2, min, max2 == null ? max : max2)"
+     },
+     "children": [
+      {
+       "t": "if",
+       "cond": "rk - th >= 1",
+       "children": [
+        {
+         "t": "sector",
+         "cx": "cx",
+         "cy": "cy",
+         "r": "rk",
+         "th": 1,
+         "a0": 0,
+         "a1": 360,
+         "fill": "fg"
+        },
+        {
+         "t": "sector",
+         "cx": "cx",
+         "cy": "cy",
+         "r": "rk - th + 1",
+         "th": 1,
+         "a0": 0,
+         "a1": 360,
+         "fill": "fg"
+        },
+        {
+         "t": "if",
+         "cond": "v2_ok && fk > 0",
+         "children": [
+          {
+           "t": "sector",
+           "cx": "cx",
+           "cy": "cy",
+           "r": "rk",
+           "th": "th",
+           "a0": 0,
+           "a1": "max(fk * 360, 3)",
+           "fill": "col2"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "v3_has",
+   "children": [
+    {
+     "t": "let",
+     "vars": {
+      "rk": "rr - (idx3) * (th + gap)",
+      "fk": "pct(v3, min, max3 == null ? max : max3)"
+     },
+     "children": [
+      {
+       "t": "if",
+       "cond": "rk - th >= 1",
+       "children": [
+        {
+         "t": "sector",
+         "cx": "cx",
+         "cy": "cy",
+         "r": "rk",
+         "th": 1,
+         "a0": 0,
+         "a1": 360,
+         "fill": "fg"
+        },
+        {
+         "t": "sector",
+         "cx": "cx",
+         "cy": "cy",
+         "r": "rk - th + 1",
+         "th": 1,
+         "a0": 0,
+         "a1": 360,
+         "fill": "fg"
+        },
+        {
+         "t": "if",
+         "cond": "v3_ok && fk > 0",
+         "children": [
+          {
+           "t": "sector",
+           "cx": "cx",
+           "cy": "cy",
+           "r": "rk",
+           "th": "th",
+           "a0": 0,
+           "a1": "max(fk * 360, 3)",
+           "fill": "col3"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "show_value && hole >= 24",
+   "children": [
+    {
+     "t": "bignum",
+     "x": "cx - hole * 0.42",
+     "y": "cy - hole * 0.25",
+     "w": "hole * 0.84",
+     "h": "(hole * 0.5) - 2",
+     "text": "tw(v1_t, 10) <= (hole * 0.84) * 0.95 ? v1_t : vs",
+     "unit": "tw(v1_t, 10) + tw(vu, 10) + 4 <= (hole * 0.84) * 0.95 && (hole * 0.84) >= 34 ? vu : ''",
+     "color": "ink(c_value, ink)",
+     "anchor": "'middle'",
+     "max": "v1_ok ? 400 : max(10, (hole * 0.5) * 0.5)"
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "legend != 'none' && v1_has",
+   "children": [
+    {
+     "t": "let",
+     "vars": {
+      "ly": "ly0 + (0) * rh",
+      "sz": "clamp(round(rh * 0.5), 6, 22)",
+      "val": "cat(v1_t, v1_ok && v1_u != '' ? ' ' : '', v1_ok ? v1_u : '')",
+      "nm": "l1 != '' ? l1 : v1_n"
+     },
+     "children": [
+      {
+       "t": "box",
+       "x": "lx",
+       "y": "ly + (rh - sz) / 2",
+       "w": "sz",
+       "h": "sz",
+       "fill": "col1",
+       "stroke": "fg",
+       "sw": 1
+      },
+      {
+       "t": "text",
+       "text": "nm",
+       "x": "lx + sz + p + 1",
+       "y": "ly + rh / 2",
+       "size": "lf",
+       "color": "lc",
+       "maxw": "w - lx - sz - p * 2 - 1 - tw(val, lf)"
+      },
+      {
+       "t": "text",
+       "text": "val",
+       "x": "w",
+       "y": "ly + rh / 2",
+       "size": "lf",
+       "color": "ink(c_value, ink)",
+       "maxw": "(w - lx - sz) * 0.6",
+       "anchor": "'end'"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "legend != 'none' && v2_has",
+   "children": [
+    {
+     "t": "let",
+     "vars": {
+      "ly": "ly0 + (1) * rh",
+      "sz": "clamp(round(rh * 0.5), 6, 22)",
+      "val": "cat(v2_t, v2_ok && v2_u != '' ? ' ' : '', v2_ok ? v2_u : '')",
+      "nm": "l2 != '' ? l2 : v2_n"
+     },
+     "children": [
+      {
+       "t": "box",
+       "x": "lx",
+       "y": "ly + (rh - sz) / 2",
+       "w": "sz",
+       "h": "sz",
+       "fill": "col2",
+       "stroke": "fg",
+       "sw": 1
+      },
+      {
+       "t": "text",
+       "text": "nm",
+       "x": "lx + sz + p + 1",
+       "y": "ly + rh / 2",
+       "size": "lf",
+       "color": "lc",
+       "maxw": "w - lx - sz - p * 2 - 1 - tw(val, lf)"
+      },
+      {
+       "t": "text",
+       "text": "val",
+       "x": "w",
+       "y": "ly + rh / 2",
+       "size": "lf",
+       "color": "ink(c_value, ink)",
+       "maxw": "(w - lx - sz) * 0.6",
+       "anchor": "'end'"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "legend != 'none' && v3_has",
+   "children": [
+    {
+     "t": "let",
+     "vars": {
+      "ly": "ly0 + (idx3) * rh",
+      "sz": "clamp(round(rh * 0.5), 6, 22)",
+      "val": "cat(v3_t, v3_ok && v3_u != '' ? ' ' : '', v3_ok ? v3_u : '')",
+      "nm": "l3 != '' ? l3 : v3_n"
+     },
+     "children": [
+      {
+       "t": "box",
+       "x": "lx",
+       "y": "ly + (rh - sz) / 2",
+       "w": "sz",
+       "h": "sz",
+       "fill": "col3",
+       "stroke": "fg",
+       "sw": 1
+      },
+      {
+       "t": "text",
+       "text": "nm",
+       "x": "lx + sz + p + 1",
+       "y": "ly + rh / 2",
+       "size": "lf",
+       "color": "lc",
+       "maxw": "w - lx - sz - p * 2 - 1 - tw(val, lf)"
+      },
+      {
+       "t": "text",
+       "text": "val",
+       "x": "w",
+       "y": "ly + rh / 2",
+       "size": "lf",
+       "color": "ink(c_value, ink)",
+       "maxw": "(w - lx - sz) * 0.6",
+       "anchor": "'end'"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "colors": [
+  "c1",
+  "c2",
+  "c3",
+  "c_value",
+  "c_label",
+  "c_bg"
+ ]
+}

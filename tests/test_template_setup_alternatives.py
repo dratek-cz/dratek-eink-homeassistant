@@ -20,12 +20,13 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 PANEL = ROOT / "custom_components" / "dratek_eink" / "frontend" / "panel"
 DEVICES = PANEL / "panel-devices.mixin.js"
-TEMPLATES = PANEL / "templates"
+TEMPLATES = PANEL / "templates-v2"
+SETTINGS = PANEL / "panel-template-settings.mixin.js"
 
 # Interchangeable sources for one requirement: any one of them satisfies it.
 GROUPED = {
     "weather": ("Zdroj předpovědi počasí", 3),
-    "calendar": ("Zdroj kalendáře", 3),
+    "agenda": ("Zdroj kalendáře", 3),
     "garden": ("Čidlo vlhkosti půdy", 2),
     "parcel": ("Sledování zásilky", 2),
     "security": ("Ústředna alarmu", 2),
@@ -45,24 +46,17 @@ class TemplateSetupAlternativesTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.source = DEVICES.read_text(encoding="utf-8")
 
-    def test_both_setup_surfaces_share_one_status_check(self) -> None:
-        # The guide and the older setup dialog each had their own copy of the
-        # entity-detection logic, so a fix to one silently missed the other.
+    def test_the_setup_guide_uses_the_shared_status_check(self) -> None:
+        # The older setup dialog is gone; the guide on the template settings
+        # page is the one surface, and it reads the shared grouping helper
+        # rather than keeping its own copy of the entity-detection logic.
         self.assertIn("_templateIntegrationGroups(recipe) {", self.source)
-        self.assertEqual(
-            2, self.source.count("this._templateIntegrationGroups(recipe)")
-        )
-        # Scoped to the two renderers: an identical normalize() also lives in
-        # _czSpotTemplateBindings, which has nothing to do with integrations.
-        for start, end in (
-            ("_renderDisplayTemplateSetupDialog() {", "  _templateVariableMeta"),
-            ("_renderTemplateSetupGuide(template) {", "    const steps ="),
-        ):
-            body = self.source[self.source.index(start) : ]
-            body = body[: body.index(end)] if end in body else body
-            with self.subTest(renderer=start):
-                self.assertNotIn("_hasEntityDomain", body)
-                self.assertNotIn("entityFriendlyNames", body)
+        settings = SETTINGS.read_text(encoding="utf-8")
+        self.assertEqual(1, settings.count("this._templateIntegrationGroups(recipe)"))
+        body = settings[settings.index("_renderTsetGuide(template) {"):]
+        body = body[: body.index("\n  },")]
+        self.assertNotIn("_hasEntityDomain", body)
+        self.assertNotIn("entityFriendlyNames", body)
 
     def test_any_one_option_satisfies_the_group(self) -> None:
         helper = self.source[self.source.index("_templateIntegrationGroups(recipe) {") :]
@@ -78,12 +72,15 @@ class TemplateSetupAlternativesTests(unittest.TestCase):
 
     def test_distinct_requirements_stay_separate(self) -> None:
         for template_id in NOT_GROUPED:
+            path = TEMPLATES / f"{template_id}.js"
+            if not path.exists():
+                # living and water were folded into other v2 templates.
+                continue
             with self.subTest(template=template_id):
-                source = (TEMPLATES / f"{template_id}.js").read_text(encoding="utf-8")
-                self.assertNotIn("oneOf:", source)
+                self.assertNotIn("oneOf:", path.read_text(encoding="utf-8"))
 
     def test_the_choice_is_spelled_out_where_it_applies(self) -> None:
-        self.assertIn("Stačí jedna z těchto možností:", self.source)
+        self.assertIn("Stačí jedna z těchto možností:", SETTINGS.read_text(encoding="utf-8"))
         i18n = (PANEL / "panel-i18n.mixin.js").read_text(encoding="utf-8")
         self.assertIn('"Stačí jedna z těchto možností:":', i18n)
 

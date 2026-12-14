@@ -215,6 +215,10 @@ class SchedulerDisplaysSensor(_BlockSensor):
     key = "displays"
     _attr_name = "Nastavené displeje"
     _attr_icon = "mdi:monitor-multiple"
+    # The per-display list carries next_scheduled timestamps that move on every
+    # interval, so recording it would write a new multi-kilobyte attribute blob
+    # to the recorder database for every display, all day. The live value stays.
+    _unrecorded_attributes = frozenset({"displeje"})
 
     def update(self) -> None:
         manager = self._manager()

@@ -16,6 +16,12 @@ COMPONENT = ROOT / "custom_components" / "dratek_eink"
 PACKAGE = "dratek_gateway_flash_test"
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _public_compat import restores_modules  # noqa: E402
+
+
+# Redesign port: the aiohttp stand-in is removed again after loading, the redesign tests need the real library.
+@restores_modules("aiohttp")
 def _load_gateway_module():
     package = types.ModuleType(PACKAGE)
     package.__path__ = [str(COMPONENT)]

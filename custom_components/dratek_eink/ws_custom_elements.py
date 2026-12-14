@@ -52,6 +52,10 @@ def _normalized_icon_image(value: Any) -> str:
         if len(raw) > 4 * 1024 * 1024:
             raise ValueError("Soubor ikony je příliš velký.")
         image = Image.open(io.BytesIO(raw))
+        # The header is enough to know the size; refuse a bitmap bomb before
+        # image.load() allocates it (a few KB of PNG can declare 100+ MP).
+        if image.width * image.height > 16 * 1024 * 1024:
+            raise ValueError("Obrázek ikony má příliš mnoho pixelů.")
         image.load()
         image.thumbnail((512, 512), Image.Resampling.LANCZOS)
         normalized = Image.new("RGBA", image.size, (255, 255, 255, 0))
@@ -61,7 +65,7 @@ def _normalized_icon_image(value: Any) -> str:
         result = output.getvalue()
         if len(result) > 1024 * 1024:
             raise ValueError("Zpracovaná ikona je příliš velká.")
-    except (ValueError, TypeError, OSError) as exc:
+    except (ValueError, TypeError, OSError, Image.DecompressionBombError) as exc:
         raise ValueError(f"Ikonu se nepodařilo načíst: {exc}") from exc
     return f"data:image/png;base64,{base64.b64encode(result).decode('ascii')}"
 

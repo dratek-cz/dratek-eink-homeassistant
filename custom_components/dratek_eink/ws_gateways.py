@@ -3,21 +3,21 @@
 from __future__ import annotations
 
 from typing import Any
-import base64
-import io
+import logging
 
-from PIL import Image
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
 import voluptuous as vol
 
 from .automation import get_entity_auto_update_manager
 from .const import GATEWAY_FIRMWARE_VERSION
+from .design_image import async_decode_design_image
+from .display_locks import async_reject_if_locked
 from .display_preview import async_save_display_preview
 from .gateway import (
     async_add_gateway,
     async_delete_gateway,
-    async_discover_gateways,
+    async_discover_gateways_ex,
     async_flash_gateway,
     async_get_gateway_ota_job,
     async_get_flash_job,
@@ -35,6 +35,7 @@ from .gateway import (
     gateway_send_endpoint,
 )
 from .queue import gateway_resource, get_transfer_queue
+from .virtual_displays import VIRTUAL_TRANSPORT_NAME, is_virtual_address
 from .ws_shared import (
     _activate_entity_automation,
     _clear_entity_automation_if_matches,
@@ -45,6 +46,8 @@ from .ws_shared import (
     _request_entity_automation_refresh,
     _save_gateway_preferences,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 
 @websocket_api.require_admin
@@ -73,7 +76,13 @@ async def websocket_add_gateway(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    gateway = await async_add_gateway(hass, msg["name"], msg["host"])
+    try:
+        gateway = await async_add_gateway(hass, msg["name"], msg["host"])
+    except ValueError as exc:
+        # An address the user typed that is not a host name or IP: say so
+        # instead of leaving Home Assistant to log a traceback as unknown_error.
+        connection.send_error(msg["id"], "invalid_host", str(exc))
+        return
     gateway = await async_refresh_gateway(hass, gateway["id"]) or gateway
     connection.send_result(msg["id"], {"gateway": gateway})
 
@@ -175,7 +184,16 @@ async def websocket_scan_gateway(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    result = await async_scan_gateway(hass, msg["gateway_id"], msg.get("seconds", 8))
+    try:
+        result = await async_scan_gateway(hass, msg["gateway_id"], msg.get("seconds", 8))
+    except Exception as exc:
+        _LOGGER.debug("Gateway scan failed", exc_info=True)
+        connection.send_error(
+            msg["id"],
+            "scan_failed",
+            f"Gateway scan failed ({type(exc).__name__}: {exc}). Check the gateway address and network.",
+        )
+        return
     if result is None:
         connection.send_error(msg["id"], "not_found", "Gateway was not found.")
         return
@@ -195,6 +213,7 @@ async def websocket_scan_gateway(
         vol.Optional("software_version"): int,
         vol.Optional("automation"): dict,
         vol.Optional("template_ids"): [str],
+        vol.Optional("override_lock", default=False): bool,
     }
 )
 @websocket_api.async_response
@@ -203,15 +222,18 @@ async def websocket_send_gateway_design(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
+    if await async_reject_if_locked(hass, connection, msg, msg["address"]):
+        return
     image_data = msg["image"]
     log_lines: list[str] = []
     try:
-        if "," in image_data:
-            image_data = image_data.split(",", 1)[1]
-        raw = base64.b64decode(image_data)
-        image = Image.open(io.BytesIO(raw)).convert("RGB")
+        image = await async_decode_design_image(hass, image_data)
         gateways = await async_load_gateways(hass)
         gateway = next((item for item in gateways if item.get("id") == msg["gateway_id"]), None)
+        virtual_send = is_virtual_address(msg["address"])
+        if gateway is None and virtual_send:
+            # Virtual test display: the "gateway" is a simulated one.
+            gateway = {"id": msg["gateway_id"], "name": VIRTUAL_TRANSPORT_NAME}
         if gateway is None:
             connection.send_result(
                 msg["id"],
@@ -271,7 +293,7 @@ async def websocket_send_gateway_design(
         result = await queue.async_submit(
             resource=gateway_resource({
                 "id": msg["gateway_id"],
-                "endpoint": gateway_send_endpoint(gateway),
+                "endpoint": "" if virtual_send else gateway_send_endpoint(gateway),
             }),
             transport_type="gateway",
             transport_name=str(gateway.get("name") or gateway.get("host") or "DRATEK eInk gateway"),
@@ -307,11 +329,20 @@ async def websocket_discover_gateways(
     msg: dict[str, Any],
 ) -> None:
     try:
-        discovered = await async_discover_gateways(hass, msg.get("seconds", 10))
+        result = await async_discover_gateways_ex(hass, msg.get("seconds", 10))
     except Exception as exc:
-        connection.send_result(msg["id"], {"ok": False, "error": str(exc), "discovered": []})
+        _LOGGER.debug("Gateway discovery failed", exc_info=True)
+        connection.send_result(
+            msg["id"],
+            {
+                "ok": False,
+                "error": f"Hledání gatewayí se nepodařilo ({type(exc).__name__}). Zadejte adresu ručně.",
+                "error_en": f"Gateway search failed ({type(exc).__name__}). Enter the address manually.",
+                "discovered": [],
+            },
+        )
         return
-    connection.send_result(msg["id"], {"ok": True, "discovered": discovered})
+    connection.send_result(msg["id"], result)
 
 
 @websocket_api.require_admin

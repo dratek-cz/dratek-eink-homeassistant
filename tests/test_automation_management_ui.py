@@ -10,18 +10,24 @@ FRONTEND = COMPONENT / "frontend"
 
 
 class AutomationManagementUiTests(unittest.TestCase):
-    def test_main_navigation_places_automations_fourth(self) -> None:
-        source = (FRONTEND / "panel" / "panel-render-ui.mixin.js").read_text(
+    def test_main_navigation_groups_automations_with_the_queue(self) -> None:
+        # The flat tab bar was replaced by sections with a sub-navigation:
+        # Displeje, Odesílání (Fronta + Automatické aktualizace), Připojení, Pokročilé.
+        source = (FRONTEND / "panel" / "panel-navigation.mixin.js").read_text(
             encoding="utf-8"
         )
+        sections = source[source.index("NAV_SECTIONS = ["):source.index("export const SUB_NAV")]
         positions = [
-            source.index('data-tab="devices"'),
-            source.index('data-tab="topology"'),
-            source.index('data-tab="queue"'),
-            source.index('data-tab="automations"'),
-            source.index('data-tab="gateways"'),
+            sections.index('id: "devices"'),
+            sections.index('id: "automation"'),
+            sections.index('id: "connection"'),
+            sections.index('id: "advanced"'),
         ]
         self.assertEqual(positions, sorted(positions))
+        self.assertIn('tabs: ["queue", "automations"]', sections)
+        sub = source[source.index("export const SUB_NAV"):]
+        self.assertLess(sub.index('tab: "queue"'), sub.index('tab: "automations"'))
+        self.assertLess(sub.index('tab: "automations"'), sub.index('tab: "gateways"'))
 
     def test_frontend_calls_list_update_pause_and_delete_commands(self) -> None:
         source = (FRONTEND / "panel" / "panel-automations.mixin.js").read_text(
@@ -56,21 +62,18 @@ class AutomationManagementUiTests(unittest.TestCase):
         frontend = (FRONTEND / "panel" / "panel-automations.mixin.js").read_text(
             encoding="utf-8"
         )
-        styles = (FRONTEND / "panel" / "panel-render-ui.mixin.js").read_text(
+        styles = (FRONTEND / "panel" / "panel-studio-theme.js").read_text(
             encoding="utf-8"
         )
-        self.assertIn('this._renderDevicePreview(device, "mini")', frontend)
-        self.assertIn('class="automation-card-overview"', frontend)
-        self.assertIn('class="automation-entity-details"', frontend)
-        self.assertIn("Aktualizované entity", frontend)
-        self.assertIn("data-automation-interval", frontend)
+        self.assertIn("this._renderDevicePreview(device", frontend)
+        self.assertIn('class="auto-thumb"', frontend)
+        self.assertIn("this._renderRefreshChips(automation, busy)", frontend)
+        self.assertIn('<details class="au-adv">', frontend)
+        self.assertIn("Napojené hodnoty", frontend)
         self.assertIn("data-automation-delete", frontend)
         self.assertIn("data-automation-enabled", frontend)
-        self.assertIn("Pozastavit automatické aktualizace", frontend)
-        self.assertIn("Zapnout automatické aktualizace", frontend)
-        self.assertIn(".automation-entity-details[open]", styles)
-        self.assertIn(".automation-power.is-on", styles)
-        self.assertIn(".automation-card.is-paused", styles)
+        self.assertIn(".auto-card.is-paused", styles)
+        self.assertIn(".auto-card .au-adv", styles)
 
 
 if __name__ == "__main__":

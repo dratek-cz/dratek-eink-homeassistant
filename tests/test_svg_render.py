@@ -881,19 +881,21 @@ class AsyncCameraBindingFetchTests(unittest.TestCase):
         self.assertIsNone(result)
 
     def test_meteoradar_renders_directly_with_all_selected_options(self) -> None:
+        # camera.meteoradar is drawn by the redesigned map renderer
+        # (meteoradar_render.py) with the options the template selected; the HA
+        # camera entity would discard them, so it must never be asked.
         async def camera_must_not_be_used(*_args, **_kwargs):
             raise AssertionError("camera.meteoradar would discard its render options")
 
         captured = {}
 
-        async def fake_render(_hass, **kwargs):
-            captured.update(kwargs)
-            return Image.new("RGB", (40, 20), render.BWR_RED)
+        async def fake_map(_hass, width, height, **kwargs):
+            captured.update(kwargs, width=width, height=height)
+            return "data:image/png;base64,AAAA"
 
         self._camera_module.async_get_image = camera_must_not_be_used
-        radar_module = sys.modules[f"{PACKAGE}.meteoradar"]
-        original = radar_module.async_render_meteoradar
-        radar_module.async_render_meteoradar = fake_render
+        original = render.async_render_meteoradar_map_data_url
+        render.async_render_meteoradar_map_data_url = fake_map
         try:
             result = self.asyncio.run(
                 render.async_render_camera_binding_data_url(
@@ -903,13 +905,13 @@ class AsyncCameraBindingFetchTests(unittest.TestCase):
                 )
             )
         finally:
-            radar_module.async_render_meteoradar = original
+            render.async_render_meteoradar_map_data_url = original
 
         self.assertIsNotNone(result)
         self.assertEqual("pl", captured["country"])
         self.assertTrue(captured["show_precipitation"])
-        self.assertFalse(captured["dotted_light"])
         self.assertTrue(captured["show_wind"])
+        self.assertEqual((20, 10), (captured["width"], captured["height"]))
 
 
 if __name__ == "__main__":

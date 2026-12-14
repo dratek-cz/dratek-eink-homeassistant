@@ -12,7 +12,7 @@ class NoCacheHandler(SimpleHTTPRequestHandler):
 if __name__ == "__main__":
     root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
     os.chdir(root)
-    port = 8940
+    port = int(os.environ.get("PORT", 8941))
     print(f"Serving HTTP from {root} on http://localhost:{port}/tests/dratek-eink-panel-harness.html", flush=True)
     httpd = ThreadingHTTPServer(("127.0.0.1", port), NoCacheHandler)
     try:

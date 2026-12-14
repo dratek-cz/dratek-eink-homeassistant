@@ -19,6 +19,7 @@ from .const import (
 from . import quicklz
 from .discovery import resolve_raw_type
 from .render import pack_bwr_image, pack_bwr_region, packing_description
+from .virtual_displays import async_simulate_transfer, is_virtual_address
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -129,6 +130,9 @@ class DratekTransfer:
         gateway-routed transfers never wait on this.
         """
         normalized_address = address.upper()
+        if is_virtual_address(normalized_address):
+            # Last line of defence: a virtual test display must never be connected.
+            raise RuntimeError("Virtual test displays cannot be connected over Bluetooth.")
         last_disconnect = _LAST_DISCONNECT_AT.get(normalized_address)
         if last_disconnect is not None:
             loop = asyncio.get_running_loop()
@@ -231,6 +235,16 @@ class DratekTransfer:
             return await self._hass.async_add_executor_job(pack_bwr_region, image)
         return await asyncio.to_thread(pack_bwr_region, image)
 
+    async def _simulate_virtual(
+        self, address: str, sdk_type: int, image: Image.Image, partial: bool = False
+    ) -> None:
+        """Virtual test display: pretend to write it (see virtual_displays.py)."""
+        result = await async_simulate_transfer(
+            address, sdk_type, image.size, self.log, partial=partial
+        )
+        if not result.get("ok"):
+            raise RuntimeError(result.get("error") or "Simulated transfer failed.")
+
     async def send_image(
         self,
         address: str,
@@ -240,6 +254,9 @@ class DratekTransfer:
         orientation: str | None = None,
         software_version: int | None = None,
     ) -> None:
+        if is_virtual_address(address):
+            await self._simulate_virtual(address, sdk_type, image)
+            return
         await self._send_with_retries(
             address,
             sdk_type,
@@ -263,6 +280,9 @@ class DratekTransfer:
         transform: str | None = None,
         software_version: int | None = None,
     ) -> None:
+        if is_virtual_address(address):
+            await self._simulate_virtual(address, sdk_type, image, partial=True)
+            return
         if int(sdk_type) not in PARTIAL_UPDATE_CONFIRMED_SDK_TYPES:
             self.log(
                 f"Partial update on SDK type {sdk_type} is unsupported by the vendor SDK, "

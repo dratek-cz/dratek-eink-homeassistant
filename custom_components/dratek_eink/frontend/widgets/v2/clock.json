@@ -1,0 +1,100 @@
+{
+ "id": "clock",
+ "group": "time",
+ "icon": "clock-outline",
+ "time": true,
+ "title": {
+  "cs": "Hodiny a datum",
+  "en": "Clock and date"
+ },
+ "desc": {
+  "cs": "Čas a datum, velké i malé. Mění se s intervalem obnovení displeje.",
+  "en": "Time and date, big or small. Updates with the display refresh interval."
+ },
+ "min": [
+  64,
+  32
+ ],
+ "rec": [
+  148,
+  64
+ ],
+ "slots": {},
+ "props": {
+  "date": {
+   "type": "select",
+   "default": "long",
+   "section": "look",
+   "label": {
+    "cs": "Datum",
+    "en": "Date"
+   },
+   "options": [
+    [
+     "none",
+     {
+      "cs": "Bez data",
+      "en": "No date"
+     }
+    ],
+    [
+     "short",
+     {
+      "cs": "Krátké",
+      "en": "Short"
+     }
+    ],
+    [
+     "long",
+     {
+      "cs": "Dlouhé",
+      "en": "Long"
+     }
+    ]
+   ]
+  }
+ },
+ "let": {
+  "tm": "cat(two(now_h), ':', two(now_mi))",
+  "dl": "date == 'none' ? '' : (date == 'short' ? cat(wd(now_wd), ' ', now_d, '. ', now_mo, '.') : (lang == 'en' ? cat(wd(now_wd, true), ', ', mon(now_mo, true), ' ', now_d) : cat(wd(now_wd, true), ' ', now_d, '. ', mon(now_mo, true))))",
+  "dh": "dl != '' && h >= 44 ? clamp(round(h * 0.2), 14, 80) : 0"
+ },
+ "draw": [
+  {
+   "t": "bignum",
+   "x": "p / 2",
+   "y": 0,
+   "w": "w - p",
+   "h": "h - dh - (dh > 0 ? p : 0)",
+   "anchor": "'middle'",
+   "text": "tm",
+   "color": "fg"
+  },
+  {
+   "t": "if",
+   "cond": "dh > 0",
+   "children": [
+    {
+     "t": "text",
+     "text": "dl",
+     "x": "w / 2",
+     "y": "h - dh / 2",
+     "size": "fs(dh * 0.72)",
+     "anchor": "'middle'",
+     "maxw": "w",
+     "color": "ink"
+    }
+   ]
+  }
+ ],
+ "cat": "weather_time",
+ "kw": {
+  "cs": "hodiny čas datum",
+  "en": "clock time date"
+ },
+ "feat": 3,
+ "colors": [
+  "c_text",
+  "c_bg"
+ ]
+}

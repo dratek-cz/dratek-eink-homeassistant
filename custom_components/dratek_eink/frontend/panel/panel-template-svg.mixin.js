@@ -16,13 +16,17 @@
 // are identical by construction.
 
 import qrcode from "../qrcode-generator.js";
-import { DISPLAY_TEMPLATES } from "./templates/index.js?v=release-1.0.1";
+import { quantizeExtendedPixel } from "./panel-palettes.js";
+import { DISPLAY_TEMPLATES, resolveTemplateId } from "./templates/index.js?v=thermostat-live-dial-1";
 import { TRANSIT_KIND_ICONS } from "./templates/shared.js?v=transit-two-line-1";
 
 const RED = "#e31b1b";
 const YELLOW = "#f4c400";
 const BLACK = "#000000";
-const FONT = "Arial, Helvetica, sans-serif";
+// Arimo first (metric-compatible with Arial, registered in _ensureDesignerFont from the bundled
+// file): without it a machine lacking Arial falls back to a wider face (DejaVu) and a price that
+// was measured with the Arial table - "149,90 Kč" - overruns the right edge of the tag.
+const FONT = "Arimo, Arial, Helvetica, sans-serif";
 // Ten native device pixels are the practical lower limit for Czech diacritics
 // and numerals on the supported e-ink panels. Preview scaling can make a 6–7 px
 // font look acceptable on a monitor even though it becomes only a few broken
@@ -40,16 +44,17 @@ const METEORADAR_CACHE_MS = 2 * 60 * 1000;
 // far sooner than a success is cached for, so the map appears on its own shortly
 // after the underlying cause clears instead of waiting out the full success TTL.
 const METEORADAR_RETRY_MS = 15 * 1000;
-// The map and its compact forecast sidebar are two
-// separate blocks placed side by side, not one image letterboxed across
-// both shapes - mirrors render.py's radar_sidebar_width exactly; both sides
-// must move together or the two blocks stop lining up edge to edge.
-const RADAR_SIDEBAR_MIN = 88;
-const RADAR_SIDEBAR_MAX = 200;
-const RADAR_SIDEBAR_FRACTION = 0.24;
-const RADAR_FOOTER_MIN = 88;
-const RADAR_FOOTER_MAX = 180;
-const RADAR_FOOTER_FRACTION = 0.28;
+// The Meteoradar template is two blocks - a headline column and a map of the
+// surroundings - placed side by side (landscape) or one above the other
+// (portrait). Their sizes, and the "tier" of proportions (margins, font sizes)
+// they are drawn with, mirror radar_layout() / TIERS in meteoradar_render.py
+// exactly; both sides must move together or the two blocks stop lining up.
+const RADAR_TIERS = {
+  0: { m: 8, cap: 11, cgap: 3 },
+  1: { m: 12, cap: 16, cgap: 6 },
+  2: { m: 16, cap: 20, cgap: 8 },
+  3: { m: 32, cap: 24, cgap: 16 },
+};
 // A safety net for the interactive preview only: if callWS never settles (a
 // dropped connection with no error/close event, for instance) the pending
 // flag it guards would otherwise never clear, permanently wedging the
@@ -391,6 +396,8 @@ export const templateSvgMixin = {
       // A sign names its glyph by hand in the template settings, so unlike
       // every other row here the name is not known until the user types it.
       if (row.sign?.icon && !WEATHER_ICON_TO_CONDITION.has(row.sign.icon)) names.add(row.sign.icon);
+      // Šablony "Nová kolekce" (templates-v2) uvádějí své ikony předem v v2.icons.
+      (row.v2?.icons || []).forEach((name) => name && !WEATHER_ICON_TO_CONDITION.has(name) && names.add(name));
       cells(row.footer);
       cells(row.list);
       cells(row.grid);
@@ -417,39 +424,53 @@ export const templateSvgMixin = {
     return (rows || []).some((row) => row?.radarMap);
   },
 
-  // The info sidebar's own width, given the full radarMap block's width -
-  // mirrors render.py's radar_sidebar_width exactly (see that function's own
-  // comment for why both sides must move together).
-  _radarSidebarWidth(totalWidth) {
-    const raw = Math.max(RADAR_SIDEBAR_MIN, Math.min(RADAR_SIDEBAR_MAX, Math.round(totalWidth * RADAR_SIDEBAR_FRACTION)));
-    return Math.min(raw, Math.max(1, totalWidth - 60));
+  // Meteoradar v3 draws ONE picture per slot; "country" (state / Europe) or
+  // "local" (surroundings of home with range rings) is a property of the row.
+  _radarModeOf(rows) {
+    const row = (rows || []).find((entry) => entry?.radarMap);
+    return row?.radarMode === "local" ? "local" : "country";
   },
 
+  // The ink palette the picture is drawn in: what the display can take, plus the
+  // colour previews. A black-and-white display gets the black-and-white ramp.
+  _radarPaletteKey() {
+    const raw = this._displayPaletteKey?.() || "bwr";
+    if (this._device?.()?.palette === "bw") return "bw";
+    return ["bw", "bwr", "bwry", "bwrgby", "bwrgbyo"].includes(raw) ? raw : "bwr";
+  },
+
+  // Proportion tier (0 compact .. 3 spacious) of a whole radar slot.
+  _radarTier(width, height) {
+    const portrait = width < height * 0.9;
+    const reference = portrait ? width : height;
+    if (reference < 176) return 0;
+    if (reference < 340) return 1;
+    if (reference < 440) return 2;
+    return 3;
+  },
+
+  // Sizes of the headline block ("forecast*") and the map block for a whole
+  // slot - mirrors meteoradar_render.radar_layout. Landscape: headline left,
+  // map right. Portrait: headline on top, map below.
+  // Test oracle: nothing in the panel calls it, but test_meteoradar_render.py checks it against
+  // meteoradar_render.radar_layout so the Python and JS layouts cannot drift apart.
+  // Sizes of the headline block ("forecast*") and the map block for a whole
+  // slot - mirrors meteoradar_render.radar_layout. Landscape: headline left,
+  // map right. Portrait: headline on top, map below.
   _radarBlockLayout(width, height) {
-    if (height > width) {
-      const raw = Math.max(RADAR_FOOTER_MIN, Math.min(RADAR_FOOTER_MAX, Math.round(height * RADAR_FOOTER_FRACTION)));
-      const minimumForecastH = Math.min(raw, Math.max(1, Math.round(height) - 60));
-      const mapH = Math.max(1, Math.min(
-        Math.round(height) - minimumForecastH,
-        Math.round(width * 1.05),
-      ));
-      const forecastH = Math.max(1, Math.round(height) - mapH);
-      return {
-        portrait: true,
-        mapW: Math.max(1, Math.round(width)),
-        mapH,
-        forecastW: Math.max(1, Math.round(width)),
-        forecastH,
-      };
+    const w = Math.max(1, Math.round(width));
+    const h = Math.max(1, Math.round(height));
+    const tier = this._radarTier(w, h);
+    const t = RADAR_TIERS[tier];
+    if (w < h * 0.9) {
+      const mapSide = w - 2 * t.m;
+      let mapH = Math.min(h - 120, mapSide + 2 * t.m + t.cap + t.cgap);
+      mapH = Math.max(mapH, Math.min(h - 1, 2 * t.m + t.cap + t.cgap + 40));
+      return { portrait: true, tier, mapW: w, mapH, forecastW: w, forecastH: Math.max(1, h - mapH) };
     }
-    const forecastW = this._radarSidebarWidth(width);
-    return {
-      portrait: false,
-      mapW: Math.max(1, Math.round(width) - forecastW),
-      mapH: Math.max(1, Math.round(height)),
-      forecastW,
-      forecastH: Math.max(1, Math.round(height)),
-    };
+    const inner = Math.round(w * (tier === 0 ? 0.345 : tier <= 2 ? 0.40 : 0.34));
+    const mapW = Math.max(1, Math.min(inner + 2 * t.m, Math.floor(w / 2), w - 80));
+    return { portrait: false, tier, mapW, mapH: h, forecastW: Math.max(1, w - mapW), forecastH: h };
   },
 
   // Fetches (or reuses a cached) rendered radar map and its info sidebar, each
@@ -466,15 +487,31 @@ export const templateSvgMixin = {
   // key a frame is stored under has to carry them alongside the geometry.
   // Everything that draws or waits on a radar frame derives its key here, so a
   // frame fetched for one display can never be matched by another's render.
-  _meteoradarRequestSpec(width, height) {
+  // Hustota šipek směru proudění: "low" | "normal" | "high"; chybějící / neznámá hodnota (starší projekty) = "normal".
+  _meteoradarFlowDensity(config = this._displayTemplateConfig) {
+    const value = String(config?.meteoradar_flow_density || "").toLowerCase();
+    return value === "low" || value === "high" ? value : "normal";
+  },
+
+  _meteoradarRequestSpec(width, height, mode = "country") {
+    mode = mode === "local" ? "local" : "country";
     const country = this._activeMeteoradarCountry();
-    const showPrecipitation = this._displayTemplateConfig?.meteoradar_show_precipitation !== false;
-    const showWind = this._displayTemplateConfig?.meteoradar_show_wind === true;
+    const rangeKm = [50, 100, 200].includes(Number(this._displayTemplateConfig?.meteoradar_range_km))
+      ? Number(this._displayTemplateConfig.meteoradar_range_km) : 100;
+    // Meteoradar v3 always shows the rain; the one switch is the arrows of the flow direction.
+    const showFlow = this._displayTemplateConfig?.meteoradar_show_flow !== false;
+    const flowDensity = this._meteoradarFlowDensity();
     const preserveYellow = this._displaySupportsYellow?.() === true;
-    const layout = this._radarBlockLayout(width, height);
-    const { mapW, mapH, forecastW, forecastH } = layout;
-    const key = `${layout.portrait ? "portrait" : "landscape"}_${mapW}x${mapH}_${forecastW}x${forecastH}_${country}_p${showPrecipitation}_w${showWind}_y${preserveYellow}`;
-    return { country, showPrecipitation, showWind, preserveYellow, layout, key };
+    // The ink palette and the text language are part of the picture, so they are
+    // part of its cache key as well.
+    const palette = this._radarPaletteKey();
+    const language = this._uiLanguage?.() === "en" ? "en" : "cs";
+    const w = Math.max(1, Math.round(width));
+    const h = Math.max(1, Math.round(height));
+    const layout = { portrait: w < h * 0.9, tier: this._radarTier(w, h), mapW: w, mapH: h, forecastW: 0, forecastH: 0 };
+    const where = mode === "local" ? `local_${rangeKm}` : `country_${country}`;
+    const key = `v4_${where}_${w}x${h}_f${showFlow}_${flowDensity}_${palette}_${language}`;
+    return { mode, country, rangeKm, showFlow, flowDensity, preserveYellow, palette, language, layout, key };
   },
 
   // One entry per key rather than one slot for the whole panel. A single slot
@@ -486,6 +523,65 @@ export const templateSvgMixin = {
   // returning to a display repaints from cache instead of refetching.
   _meteoradarCacheEntry(key) {
     return this._meteoradarImageCache instanceof Map ? this._meteoradarImageCache.get(key) || null : null;
+  },
+
+  // JEN ZOBRAZENÍ NA OBRAZOVCE (karta v galerii, náhled v nastavení šablony): snímek v rozlišení
+  // displeje (např. 296×128 s tečkováním) se při zmenšení „pixelated“ rozpadne na moaré a hrubé
+  // čtverečky. Zde se zmenší po půlkách přes canvas (průměr 2×2 = box filtr) na přesnou cílovou
+  // šířku × devicePixelRatio, takže se tečky slijí do měkkých odstínů. Výsledek je jen obrázek pro
+  // obrazovku a je v mezipaměti; odesílaný / auto-obnovovaný obraz se nemění (bere se vždy původní
+  // entry.dataUrl). Při zobrazení 1:1 (nebo zvětšení) vrací "" a volající nechá původní snímek.
+  // Dokud zmenšený obrázek není hotový, vrací "" (zatím se ukáže původní) a po dokončení překreslí.
+  _meteoradarSoftSrc(entry, width, height, cssWidth) {
+    const url = entry?.dataUrl;
+    if (!url || !(width > 0) || !(height > 0) || typeof document === "undefined") return "";
+    const dpr = Math.max(1, Math.min(3, Number(window.devicePixelRatio) || 1));
+    const target = Math.max(1, Math.round(cssWidth * dpr));
+    if (width <= target * 1.15) return "";
+    if (!(this._meteoradarSoftCache instanceof Map)) this._meteoradarSoftCache = new Map();
+    const key = `${entry.key || ""}|${entry.fetchedAt || 0}|${url.length}|${target}`;
+    const hit = this._meteoradarSoftCache.get(key);
+    if (hit) return hit.src || "";
+    const slot = { src: "" };
+    this._meteoradarSoftCache.set(key, slot);
+    if (this._meteoradarSoftCache.size > 24) this._meteoradarSoftCache.delete(this._meteoradarSoftCache.keys().next().value);
+    const image = new Image();
+    image.onload = () => {
+      try {
+        let source = image;
+        let sw = image.naturalWidth || width;
+        let sh = image.naturalHeight || height;
+        const tw = target;
+        const th = Math.max(1, Math.round(sh * tw / sw));
+        const step = (w2, h2) => {
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, w2);
+          canvas.height = Math.max(1, h2);
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#fff";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = "high";
+          ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+          return canvas;
+        };
+        while (sw / 2 >= tw * 1.0001) {
+          source = step(Math.ceil(sw / 2), Math.ceil(sh / 2));
+          sw = source.width;
+          sh = source.height;
+        }
+        slot.src = step(tw, th).toDataURL("image/png");
+        // Karty radaru v galerii se kreslí líně a pak drží; znovu je otevři, ať vezmou měkký obrázek.
+        let reopened = false;
+        this.shadowRoot?.querySelectorAll?.('[data-template-catalog-preview*="radar"]').forEach((node) => {
+          if (node.dataset.templatePreviewReady === "true") { node.dataset.templatePreviewReady = "false"; reopened = true; }
+        });
+        if (reopened) this._bindLazyTemplateCatalogPreviews?.();
+        this._scheduleTemplateIconRepaint?.();
+      } catch (_e) { /* zůstane původní snímek */ }
+    };
+    image.src = url;
+    return "";
   },
 
   _rememberMeteoradarFrame(key, entry) {
@@ -500,13 +596,13 @@ export const templateSvgMixin = {
   // True once a usable frame for exactly this display's settings and geometry
   // is in hand - the condition a catalog tile has to meet before its markup may
   // be memoised.
-  _meteoradarFrameReady(width, height) {
-    return !!this._meteoradarCacheEntry(this._meteoradarRequestSpec(width, height).key)?.dataUrl;
+  _meteoradarFrameReady(width, height, rows = null) {
+    return !!this._meteoradarCacheEntry(this._meteoradarRequestSpec(width, height, this._radarModeOf(rows)).key)?.dataUrl;
   },
 
-  async _ensureTemplateRadarImage(width, height) {
-    const { country, showPrecipitation, showWind, preserveYellow, layout, key } = this._meteoradarRequestSpec(width, height);
-    const { mapW, mapH, forecastW, forecastH } = layout;
+  async _ensureTemplateRadarImage(width, height, mode = "country") {
+    const { country, rangeKm, showFlow, flowDensity, preserveYellow, palette, language, layout, key } = this._meteoradarRequestSpec(width, height, mode);
+    const { mapW, mapH } = layout;
 
     const cached = this._meteoradarCacheEntry(key);
     const age = cached ? Date.now() - cached.fetchedAt : Infinity;
@@ -514,17 +610,37 @@ export const templateSvgMixin = {
     if (cached && age < ttl) return false;
     if (!this._hass?.callWS) return false;
     try {
-      const result = await this._hass.callWS({
+      const request = {
         type: "dratek_eink/render_meteoradar",
         width: mapW,
         height: mapH,
-        sidebar_width: forecastW,
-        sidebar_height: forecastH,
+        mode,
         country: country,
-        show_precipitation: showPrecipitation,
-        show_wind: showWind,
+        range_km: rangeKm,
+        show_flow: showFlow,
+        flow_density: flowDensity,
         preserve_yellow: preserveYellow,
-      });
+        palette,
+        language,
+        tier: layout.tier,
+      };
+      // After a panel update the page (F5) can be newer than the backend (needs an HA restart):
+      // an older backend rejects the newer optional keys. Drop the rejected key and retry, so the
+      // map still draws (with that option at its default) instead of showing an error.
+      let result;
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          result = await this._hass.callWS(request);
+          break;
+        } catch (callError) {
+          const text = String(callError?.message || callError?.error?.message || callError || "");
+          const rejected = /not a valid option|extra keys not allowed|extra keys/i.test(text)
+            ? ["flow_density", "show_flow", "range_km", "mode", "preserve_yellow", "tier"].find((key) => text.includes(key) && key in request)
+            : "";
+          if (!rejected || attempt >= 4) throw callError;
+          delete request[rejected];
+        }
+      }
       if (!result?.ok || !result?.image) {
         this._rememberMeteoradarFrame(key, { key, dataUrl: "", sidebarDataUrl: "", fetchedAt: Date.now(), error: "Server nevrátil obrázek." });
         return true;
@@ -544,7 +660,7 @@ export const templateSvgMixin = {
   // drawing the placeholder used during interactive editing.
   async _preloadTemplateRadarImage(rows, width, height) {
     if (!this._templateNeedsRadarImage(rows)) return;
-    await this._ensureTemplateRadarImage(width, height);
+    await this._ensureTemplateRadarImage(width, height, this._radarModeOf(rows));
   },
 
   // Non-blocking counterpart for the live on-screen preview, matching how
@@ -566,7 +682,7 @@ export const templateSvgMixin = {
       clearPending();
       this._scheduleTemplateIconRepaint();
     }, METEORADAR_REQUEST_TIMEOUT_MS);
-    this._ensureTemplateRadarImage(width, height)
+    this._ensureTemplateRadarImage(width, height, this._radarModeOf(rows))
       .then((changed) => {
         clearTimeout(watchdog);
         clearPending();
@@ -760,11 +876,21 @@ export const templateSvgMixin = {
   _scheduleTemplateIconRepaint() {
     if (this._templateIconRepaintPending) return;
     this._templateIconRepaintPending = true;
-    setTimeout(() => {
+    // Behind the next frame, not in front of it: icons usually arrive while the
+    // render that asked for them is still waiting to be painted, and a
+    // synchronous full re-render right then delayed that first paint by a whole
+    // render (about 50 ms on the display detail). The timeout is the fallback
+    // for a hidden tab, where animation frames do not run.
+    let done = false;
+    const run = () => {
+      if (done) return;
+      done = true;
       this._templateIconRepaintPending = false;
       this._render();
       this._paint();
-    }, 0);
+    };
+    window.requestAnimationFrame(() => setTimeout(run, 0));
+    setTimeout(run, 300);
   },
 
   // Every template draws from the same small set of mdi icons, so resolve the
@@ -802,7 +928,7 @@ export const templateSvgMixin = {
     const seen = new Set([template.id]);
     let base = template;
     while (base?.base_template_id) {
-      const id = base.base_template_id;
+      const id = resolveTemplateId(base.base_template_id);
       if (seen.has(id)) return template;
       seen.add(id);
       base = cards.find((item) => item.id === id);
@@ -813,8 +939,9 @@ export const templateSvgMixin = {
 
   _templateAdjustmentsForRender(template) {
     if (!template) return {};
-    if (String(this._selectedDisplayTemplateId || "") === String(template.id || "")) return this._templateElementAdjustments || {};
-    return template.element_adjustments || this._templateEditorStates?.[template.id]?.element_adjustments || {};
+    if (String(this._selectedDisplayTemplateId || "") === String(template.id || "")) return this._variantActiveAdjustments();
+    const state = this._templateEditorStates?.[template.id];
+    return this._variantAdjustmentsOf(template.element_adjustments || state?.element_adjustments || {}, state?.palette_variants ?? template.palette_variants);
   },
 
   _applyTemplateAdjustmentsToSvgMarkup(markup, template, slot = "primary") {
@@ -838,7 +965,7 @@ export const templateSvgMixin = {
           const original = element.getAttribute("transform") || "";
           element.setAttribute("transform", `${original} translate(${x} ${y}) translate(${cx} ${cy}) rotate(${rotation}) scale(${scale}) translate(${-cx} ${-cy})`.trim());
         }
-        const color = { black: "#111111", red: "#d71912", yellow: this._displaySupportsYellow?.() ? "#f4c400" : "#d71912", white: "#ffffff" }[adjustment.color];
+        const color = { black: "#111111", red: "#d71912", yellow: this._displaySupportsYellow?.() ? "#f4c400" : "#d71912", green: this._extendedPaletteKey?.() ? "#1a8f3c" : "#111111", blue: this._extendedPaletteKey?.() ? "#1c4fa0" : "#111111", white: "#ffffff" }[adjustment.color];
         if (color && element.isConnected) {
           [element, ...element.querySelectorAll("path,rect,circle,ellipse,line,polyline,polygon,text")].forEach((node) => {
             const fill = node.getAttribute("fill"), stroke = node.getAttribute("stroke");
@@ -929,7 +1056,10 @@ export const templateSvgMixin = {
   },
 
   _templateSvgThumbnail(template, width, height) {
-    const cacheKey = `${template?.id || "blank"}:${Math.round(width)}x${Math.round(height)}:${this._displayPaletteKey?.() || "bwr"}:${this._perDisplayTemplateFingerprint()}`;
+    // The logo also depends on things the general palette key does not tell apart
+    // (black-and-white panels, the variant last sent to this display).
+    const brand = template?.id === "dratek_logo" ? `:${this._brandLogoPaletteFor?.()}:${this._brandLogoStoredVariant?.(this._device?.())}` : "";
+    const cacheKey = `${template?.id || "blank"}:${Math.round(width)}x${Math.round(height)}:${this._displayPaletteKey?.() || "bwr"}:${this._perDisplayTemplateFingerprint()}${brand}`;
     this._templateThumbnailMarkupCache ||= new Map();
     const cached = this._templateThumbnailMarkupCache.get(cacheKey);
     if (cached) return cached;
@@ -950,14 +1080,11 @@ export const templateSvgMixin = {
       // the placeholder for the rest of the session - the map only ever
       // appeared if something else happened to evict the entry. Keep
       // re-rendering until the map is actually in hand.
-      && !(this._templateNeedsRadarImage(rows) && !this._meteoradarFrameReady(width, height))
-      // The brand logo falls into exactly the same trap: its bitmap is dithered
+      && !(this._templateNeedsRadarImage(rows) && !this._meteoradarFrameReady(width, height, rows))
+      // The brand logo falls into exactly the same trap: its bitmap is drawn
       // asynchronously, so the first pass draws a blank panel, and caching that
       // would freeze the catalog tile empty for the rest of the session.
-      // Asked at the height the block actually rasterises at, which is the panel
-      // minus its yellow bar - a mismatch here would call a bitmap missing that
-      // is sitting in the cache, and re-render the tile forever.
-      && !(rows.some((row) => row?.brandLogo) && !this._brandLogoDitherEntry?.(!!rows.find((row) => row?.brandLogo)?.brandLogo?.stacked, width, height - (this._brandLogoBandHeight?.(rows.find((row) => row?.brandLogo), height) || 0)))
+      && !(rows.some((row) => row?.brandLogo) && !this._brandLogoDitherEntry?.(!!rows.find((row) => row?.brandLogo)?.brandLogo?.stacked, width, height))
     ) {
       this._templateThumbnailMarkupCache.set(cacheKey, thumbnail);
       if (this._templateThumbnailMarkupCache.size > 96) this._templateThumbnailMarkupCache.delete(this._templateThumbnailMarkupCache.keys().next().value);
@@ -979,10 +1106,14 @@ export const templateSvgMixin = {
 
   _svgFitFontSize(value, size, maxWidth, bold, minSize = MIN_READABLE_FONT_SIZE) {
     const text = String(value ?? "");
-    const requested = Math.max(minSize, Number(size) || minSize);
+    // A narrow box (half of a 128 px portrait tag) is allowed to go two points
+    // below the usual ten-pixel floor before the text is ellipsised: "Teplota
+    // uv…" and "612 p…" lost words that an 8 px label would still have carried.
+    const floor = maxWidth && maxWidth <= 70 && minSize >= 10 ? 8 : minSize;
+    const requested = Math.max(floor, Number(size) || floor);
     if (!maxWidth || !text) return requested;
     const estimated = this._svgTextWidth(text, requested, bold);
-    return estimated > maxWidth ? Math.max(minSize, requested * (maxWidth / estimated)) : requested;
+    return estimated > maxWidth ? Math.max(floor, requested * (maxWidth / estimated)) : requested;
   },
 
   _svgReadableText(value, size, maxWidth, bold, minSize = MIN_READABLE_FONT_SIZE) {
@@ -1205,7 +1336,7 @@ export const templateSvgMixin = {
   _layoutTemplateSvg(rows, width, height, collector) {
     // Pixel-perfect full-panel blocks own their internal layout. Hand them the
     // display's exact rectangle: no page padding, footer band, or column split.
-    if (rows.length === 1 && (rows[0]?.dither || rows[0]?.customImage || rows[0]?.brandLogo || rows[0]?.radarMap || rows[0]?.sign) && rows[0]?.pixelPerfect) {
+    if (rows.length === 1 && (rows[0]?.dither || rows[0]?.customImage || rows[0]?.brandLogo || rows[0]?.radarMap || rows[0]?.sign || rows[0]?.v2) && rows[0]?.pixelPerfect) {
       const box = { x: 0, y: 0, w: width, h: height, fullX: 0, fullW: width };
       if (collector && rows[0].__rowIndex !== undefined) collector.push({ rowIndex: rows[0].__rowIndex, box });
       return this._renderTemplateBlock(rows[0], box);
@@ -1355,7 +1486,10 @@ export const templateSvgMixin = {
       // The 128 px landscape tags cannot afford a tall two-line footer. Keep
       // the mandatory red status bar, but render its supporting information on
       // one bold line so the graph/QR/dial above remains the visual priority.
-      if (footerRow.compact && !cell.icon) {
+      // A band under ~26 px (weather and the spot-price page on a 296x128 or
+      // 212x104 tag) cannot hold two lines either: the label and the value
+      // were drawn into the same 20 px and printed over each other.
+      if ((footerRow.compact || footerHeight < 26) && !cell.icon) {
         const compactText = [cell.label, cell.value].filter((part) => part != null && part !== "").join("  ·  ");
         parts.push(valueText(compactText, cx, top + footerHeight * 0.5, Math.max(10, footerHeight * 0.48), {
           color: "#ffffff", bold: false, minSize: 9, maxWidth: cellWidth * 0.92,
@@ -1411,6 +1545,7 @@ export const templateSvgMixin = {
     if (row.pricetag) return this._blockPriceTag(row, box);
     if (row.brandLogo) return this._blockBrandLogo(row, box);
     if (row.sign) return this._blockSign(row, box);
+    if (row.v2) return this._blockV2(row, box);
     if (row.text != null) return this._blockText(row, box);
     return "";
   },
@@ -1638,7 +1773,10 @@ export const templateSvgMixin = {
   _blockList(row, box) {
     const cells = row.list;
     const lineHeight = box.h / (cells.length || 1);
-    const fontSize = Math.max(row.compact ? 11 : 10, Math.min(lineHeight * 0.82, box.w * 0.16));
+    // `maxFont`: a template whose list is a supporting fact beside bigger
+    // headings (garden.js) caps the type instead of letting a tall row blow
+    // "Teplota" up to twice the size of the ZÁHON / PŮDA it sits under.
+    const fontSize = Math.max(row.compact ? 11 : 10, Math.min(lineHeight * 0.82, box.w * 0.16, Number(row.maxFont) || Infinity));
     const right = box.x + box.w;
     const parts = [];
     cells.forEach((cell, index) => {
@@ -1650,8 +1788,14 @@ export const templateSvgMixin = {
         textX = box.x + iconSize + Math.max(2, iconSize * 0.25);
       }
       if (cell.value != null && cell.label != null) {
-        parts.push(this._svgText(cell.label, textX, lineY, fontSize, { anchor: "start", bold: false, minSize: row.compact ? 8.5 : undefined, maxWidth: (right - textX) * 0.6 }));
-        parts.push(this._svgText(cell.value, right, lineY, fontSize, { anchor: "end", bold: !row.compact, color: this._templateInk(cell.color), maxWidth: (right - textX) * 0.44 }));
+        // The reading is fitted first and the label gets what it leaves. The two
+        // used to be allowed 60 % and 44 % of the row, which adds up to more
+        // than the row: "CELKEM" and "8 421,9 kWh" were drawn through each other.
+        const available = right - textX;
+        const valueFit = this._svgReadableText(cell.value, fontSize, available * 0.44, !row.compact, row.compact ? 8.5 : undefined);
+        const valueWidth = this._svgTextWidth(valueFit.text, valueFit.fontSize, !row.compact);
+        parts.push(this._svgText(cell.label, textX, lineY, fontSize, { anchor: "start", bold: false, minSize: row.compact ? 8.5 : undefined, maxWidth: Math.max(available * 0.3, available - valueWidth - Math.max(4, fontSize * 0.3)) }));
+        parts.push(this._svgText(cell.value, right, lineY, fontSize, { anchor: "end", bold: !row.compact, color: this._templateInk(cell.color), maxWidth: available * 0.44, minSize: row.compact ? 8.5 : undefined }));
       } else {
         parts.push(this._svgText(cell.label ?? cell.value, textX, lineY, fontSize, { anchor: "start", bold: !!cell.bold, minSize: row.compact ? 8.5 : undefined, color: this._templateInk(cell.color), maxWidth: right - textX }));
       }
@@ -1677,8 +1821,11 @@ export const templateSvgMixin = {
       + (stat.unit ? this._svgTextWidth(` ${stat.unit}`, size * unitRatio, false) : 0);
     let fontSize = Math.max(11, valueHeight * 0.82);
     // span() is linear in the font size, so one division lands exactly on the
-    // width instead of iterating towards it.
-    if (span(fontSize) > box.w) fontSize = Math.max(8.5, (fontSize * box.w) / span(fontSize));
+    // width instead of iterating towards it. 10 % is kept back because the width
+    // table is an estimate: a bold "L" is wider in the real font than in the
+    // table, and "212 L" fitted to the last pixel ran into the chart beside it.
+    const room = box.w * 0.9;
+    if (span(fontSize) > room) fontSize = Math.max(8.5, (fontSize * room) / span(fontSize));
     const unitSize = fontSize * unitRatio;
     const left = box.x + box.w / 2 - span(fontSize) / 2;
     const baseline = box.y + valueHeight * 0.54;
@@ -1692,7 +1839,13 @@ export const templateSvgMixin = {
     // builder free to shrink what it can and ellipsise the remainder. Opt-in,
     // because for a reading like a temperature the overflow cannot happen and
     // the exact left-edge placement is what lines the unit up beside it.
-    const clamped = !!stat.clamp && span(fontSize) > box.w;
+    // Any reading that still does not fit at the floor is clamped too (a
+    // calendar event title in birthdays.js ran off both edges of the tag): a
+    // value that is cut with an ellipsis beats one that is cut by the panel's
+    // edge. Its unit then travels inside the text, since there is no exact
+    // left edge to hang it on.
+    const clamped = span(fontSize) > room + 0.5;
+    if (clamped && stat.unit) val = `${val} ${String(stat.unit).trim()}`;
     parts.push(this._svgText(val, clamped ? box.x + box.w / 2 : left, baseline, fontSize, {
       anchor: clamped ? "middle" : "start", bold: true, color: this._templateInk(stat.color),
       // Down to the block's own floor rather than the builder's default 10:
@@ -1703,7 +1856,7 @@ export const templateSvgMixin = {
       // carries the real thing.
       ...(clamped ? { maxWidth: box.w, minSize: 8.5 } : {}),
     }));
-    if (stat.unit) {
+    if (stat.unit && !clamped) {
       parts.push(this._svgText(stat.unit, left + this._svgTextWidth(val, fontSize, true) + unitSize * 0.3, baseline + fontSize * 0.22, unitSize, {
         anchor: "start", color: this._templateInk(stat.unitColor),
       }));
@@ -2896,49 +3049,37 @@ if (dial.min != null) parts.push(this._svgText(dial.min, cx - outer, scaleY, sca
 
   // ------------------------------------------------------------- branding ---
 
-  // The DRÁTEK.CZ lockup, drawn as a dithered copy of the integration's own
-  // artwork (frontend/dratek-eink-logo.png and its wide sibling) rather than as
-  // native SVG.
+  // The DRÁTEK.CZ lockup, drawn from the integration's own artwork
+  // (frontend/dratek-eink-logo.png and its wide sibling) rather than as native
+  // SVG.
   //
   // This block used to redraw the mark from type and rectangles. That printed
   // sharply, but an approximation of a logo is the one thing a logo may not be:
   // the letterforms were Arial rather than the real face, and the Eink screen
   // was a pair of stroked rectangles standing in for the actual artwork.
-  // Dithering the real file through the same Floyd-Steinberg pass an imported
-  // photo takes keeps the true shapes, and turns the teal and the orange into
-  // texture instead of letting a flat threshold reduce both to solid black.
   //
-  // Everything here is the bitmap's placement only; the pixels are prepared by
-  // panel-brand-logo.mixin.js, which owns the palette and the cache. The
-  // request below is what starts that work - the same lazily-drawn arrangement
-  // _blockCustomImage uses, because this method is synchronous and the dither
-  // is not.
+  // Everything here is the bitmap's placement only; the pixels - the whole panel,
+  // including the yellow bar of colour displays, in the panel's inks and the
+  // chosen variant - come from panel-brand-logo.mixin.js, which owns the palette
+  // and the cache. The request below is what starts that work - the same
+  // lazily-drawn arrangement _blockCustomImage uses, because this method is
+  // synchronous and the drawing is not.
   _blockBrandLogo(row, box) {
     const stacked = !!row.brandLogo?.stacked;
     const width = Math.max(1, Math.round(box.fullW ?? box.w));
     const height = Math.max(1, Math.round(box.h));
-    // A solid yellow bar closes the panel on four-colour displays, in the place
-    // every other template puts its red footer. Drawn here rather than dithered
-    // into the artwork: it is one flat rectangle of a single ink, and sending
-    // it through the ordered pass could only make it worse. Zero on a
-    // three-colour panel, which has no yellow pigment - see _brandLogoBandHeight.
-    const band = this._brandLogoBandHeight?.(row, height) || 0;
-    const logoHeight = Math.max(1, height - band);
-    const bar = band > 0
-      ? `<rect x="0" y="${logoHeight}" width="${width}" height="${band}" fill="${YELLOW}"></rect>`
-      : "";
-    const bitmap = this._brandLogoDitherEntry?.(stacked, width, logoHeight);
+    const bitmap = this._brandLogoDitherEntry?.(stacked, width, height);
     if (!bitmap) {
-      this._requestBrandLogoDither?.(stacked, width, logoHeight);
+      this._requestBrandLogoDither?.(stacked, width, height);
       // Blank rather than a placeholder: this panel is about to show a logo,
       // and a flash of "loading" art reads as the wrong content, not as a
       // loading state.
-      return `<rect x="0" y="0" width="${width}" height="${logoHeight}" fill="#ffffff"></rect>${bar}`;
+      return `<rect x="0" y="0" width="${width}" height="${height}" fill="#ffffff"></rect>`;
     }
-    // Already dithered at exactly this pixel size, so nothing here may resample
+    // Already drawn at exactly this pixel size, so nothing here may resample
     // it - "none" makes the placement a straight 1:1 blit.
-    return `<image x="0" y="0" width="${width}" height="${logoHeight}" href="${this._escape(bitmap)}"`
-      + ` preserveAspectRatio="none" image-rendering="auto"></image>${bar}`;
+    return `<image x="0" y="0" width="${width}" height="${height}" href="${this._escape(bitmap)}"`
+      + ` preserveAspectRatio="none" image-rendering="auto"></image>`;
   },
 
   // Two raster blocks in an otherwise all-vector renderer: landscape slots
@@ -2962,30 +3103,15 @@ if (dial.min != null) parts.push(this._svgText(dial.min, cx - outer, scaleY, sca
     // geometry, so a frame belonging to a different display cannot be drawn
     // here. A miss draws the placeholder below and repaints when this
     // display's own fetch lands.
-    const spec = this._meteoradarRequestSpec(w, box.h);
+    const spec = this._meteoradarRequestSpec(w, box.h, row.radarMode);
     const cached = this._meteoradarCacheEntry(spec.key);
     const layout = spec.layout;
     if (cached?.dataUrl) {
-      if (layout.portrait) {
-        const forecastY = box.y + layout.mapH;
-        const map = `<image data-radar-part="map" x="${x.toFixed(2)}" y="${box.y.toFixed(2)}" width="${layout.mapW.toFixed(2)}" height="${layout.mapH.toFixed(2)}"`
-          + ` preserveAspectRatio="none" href="${cached.dataUrl}"></image>`;
-        const divider = this._svgHairline(x, forecastY, w, 2);
-        const forecast = cached.sidebarDataUrl
-          ? `<image data-radar-part="sidebar" x="${x.toFixed(2)}" y="${forecastY.toFixed(2)}" width="${layout.forecastW.toFixed(2)}" height="${layout.forecastH.toFixed(2)}"`
-            + ` preserveAspectRatio="none" href="${cached.sidebarDataUrl}"></image>`
-          : "";
-        return map + divider + forecast;
-      }
-      const mapX = x + layout.forecastW;
-      const forecast = cached.sidebarDataUrl
-        ? `<image data-radar-part="sidebar" x="${x.toFixed(2)}" y="${box.y.toFixed(2)}" width="${layout.forecastW.toFixed(2)}" height="${layout.forecastH.toFixed(2)}"`
-          + ` preserveAspectRatio="none" href="${cached.sidebarDataUrl}"></image>`
-        : "";
-      const divider = this._svgHairline(mapX, box.y, 2, box.h);
-      const map = `<image data-radar-part="map" x="${mapX.toFixed(2)}" y="${box.y.toFixed(2)}" width="${layout.mapW.toFixed(2)}" height="${layout.mapH.toFixed(2)}"`
-        + ` preserveAspectRatio="none" href="${cached.dataUrl}"></image>`;
-      return forecast + divider + map;
+      // One picture for the whole slot: map, message strip (landscape) or panel with
+      // timeline (portrait) are all drawn server-side.
+      return `<image data-radar-part="map" data-radar-mode="${spec.mode}" data-radar-range="${spec.rangeKm}"`
+        + ` x="${x.toFixed(2)}" y="${box.y.toFixed(2)}" width="${layout.mapW.toFixed(2)}" height="${layout.mapH.toFixed(2)}"`
+        + ` preserveAspectRatio="none" image-rendering="pixelated" href="${cached.dataUrl}"></image>`;
     }
     const label = cached?.error
       ? `Radarová mapa se nenačetla: ${cached.error}`
@@ -3255,7 +3381,18 @@ if (dial.min != null) parts.push(this._svgText(dial.min, cx - outer, scaleY, sca
       // (starting from that same source) as soon as it is ready.
       return active ? this._paletteImageSrc?.(active) : this._customImageDataUrl;
     };
-    const helpers = { v, series, ratio, day, conditionIcon, event, option, transit, shoppingList, thermostat, customImage, width, height };
+    // Whether a variable is bound to anything at all (an entity or a typed
+    // literal), so a design can show a dash instead of a made-up sample figure
+    // once a real reading sits beside it.
+    const bound = (index) => {
+      const variable = template?.variables?.[index];
+      if (!variable) return false;
+      const binding = String(this._templateBinding(template, this._templateVariableMeta(variable, index)) || "").trim();
+      return !!binding && !binding.startsWith("internal:");
+    };
+    // Zdroj údaje pro části šablony kreslené widgetem (entita, ručně napsaná hodnota, nebo null).
+    const source = (index) => this._templateWidgetSource?.(template, index) || null;
+    const helpers = { v, series, ratio, bound, day, conditionIcon, event, option, transit, shoppingList, thermostat, customImage, source, width, height };
     return Object.fromEntries(
       DISPLAY_TEMPLATES.map((entry) => [entry.catalog.id, () => entry.design(helpers)]),
     );
@@ -3273,7 +3410,7 @@ if (dial.min != null) parts.push(this._svgText(dial.min, cx - outer, scaleY, sca
     const themed = structuredClone(Array.isArray(rows) ? rows : []);
     // These five templates have their own deliberately tuned renderer and
     // palette. A global theme must never recolour or restructure them.
-    const protectedTemplates = new Set(["custom_image", "weather", "radar", "cz_spot_prices", "calendar"]);
+    const protectedTemplates = new Set(["custom_image", "weather", "radar", "radar_local", "cz_spot_prices", "calendar"]);
     if (protectedTemplates.has(String(templateId || ""))) return themed;
     // Yellow is for graphic detail only, and only where the detail has enough
     // area to read: gauge arcs, ring and dial fills, a datebox header, a QR
@@ -3417,6 +3554,11 @@ if (dial.min != null) parts.push(this._svgText(dial.min, cx - outer, scaleY, sca
     const rowBoxes = {};
     collector.forEach(({ rowIndex, box }) => { if (!(rowIndex in rowBoxes)) rowBoxes[rowIndex] = box; });
     const entries = {};
+    // Šablony v2 kreslí celou plochu jedním řádkem; jejich živé bloky (předpověď, graf,
+    // kalendář ...) hlásí vlastní obdélníky.
+    if (rows.length === 1 && rows[0]?.v2) {
+      return this._v2LiveBoxes(rows[0], width, height);
+    }
     rows.forEach((row) => {
       if (!row.group) return;
       const box = rowBoxes[row.__rowIndex];
@@ -3436,6 +3578,7 @@ if (dial.min != null) parts.push(this._svgText(dial.min, cx - outer, scaleY, sca
   // full-screen template up to a 2 × 3 dashboard of six templates.
   async _buildDisplayTemplateSvg(templates, width, height, layout = "single") {
     if (!templates.some(Boolean)) throw new Error("Není vybrána žádná šablona.");
+    await this._templateWidgetsPrepare?.(templates, width, height, layout);
 
     const slots = this._displayTemplateLayoutSlots?.(layout, width, height)
       || [{ x: 0, y: 0, w: width, h: height, index: 0 }];
@@ -3512,7 +3655,14 @@ if (dial.min != null) parts.push(this._svgText(dial.min, cx - outer, scaleY, sca
 
   // Rasterizes the SVG at exactly the panel's resolution and quantizes it to the
   // exact palette the target hardware can actually show.
-  _quantizeEinkPixel(red, green, blue) {
+  _quantizeEinkPixel(red, green, blue, extendedKey) {
+    // Náhled černobílé varianty: barevné pixely skončí jako černé nebo bílé (displej barvu nemá).
+    if (this._activePreviewPalette?.() === "bw") return ((red * 38 + green * 75 + blue * 15) >> 7) >= 161 ? [255, 255, 255] : [0, 0, 0];
+    // Šesti/sedmibarevné displeje (jen když je backend hlásí jako odesílatelné):
+    // rozšířené pravidlo z panel-palettes.js, shodné s quantize_to_palette v render.py.
+    // Ostatní displeje (BW/BWR/BWRY) jdou beze změny starou cestou níže.
+    const key = extendedKey === undefined ? this._extendedPaletteKey?.() : extendedKey;
+    if (key) return quantizeExtendedPixel(red, green, blue, key);
     // Bright pixels are white; among the dark ones, a bright red channel means
     // red. Antialiasing between a black glyph and a red area lands on dark warm
     // pixels such as rgb(150, 20, 15) - those stay black here, which is what
@@ -3524,6 +3674,12 @@ if (dial.min != null) parts.push(this._svgText(dial.min, cx - outer, scaleY, sca
     const yellow = red >= 161 && green >= 128 && blue < 96;
     if (yellow) return this._displaySupportsYellow?.() ? [244, 196, 0] : [220, 20, 12];
     const luminance = (red * 38 + green * 75 + blue * 15) >> 7;
+    // Small red type is antialiased into pale pinks - half a pixel of #e31b1b
+    // on white is about rgb(241, 141, 141), luminance 170 - which the plain
+    // brightness test below turned white, so a 9 px red label lost its edges and
+    // went ragged. A clearly red-dominant pixel that is not near-white stays red.
+    // Same rule in bwr_masks (render.py).
+    if (red >= 200 && red - Math.max(green, blue) >= 90 && luminance < 185) return [220, 20, 12];
     if (luminance >= 161) return [255, 255, 255];
     // BWR_RED in render.py.
     return red >= 161 ? [220, 20, 12] : [0, 0, 0];
@@ -3542,7 +3698,14 @@ if (dial.min != null) parts.push(this._svgText(dial.min, cx - outer, scaleY, sca
   // template with its dynamic values blanked out, for automation.py's
   // clean_background tier - can reuse it without re-running _buildDisplayTemplateSvg
   // (which would re-fetch the radar camera frame and other live data unnecessarily).
-  async _rasterizeSvgStringToPng(svg, width, height, paintOverlay = null) {
+  async _rasterizeSvgStringToPng(source, width, height, paintOverlay = null) {
+    // An SVG loaded as an image sees none of the page's fonts. Without the bundled
+    // Arimo inside it, a browser lacking Arial draws wider substitute glyphs than
+    // the layout was measured with - the unit then runs into the price.
+    const fontCss = (await this._widgetFontStyle?.()) || "";
+    const svg = fontCss && !/@font-face\s*\{[^}]*"Arimo"/.test(source)
+      ? source.replace(/<svg\b[^>]*>/, (open) => open + fontCss)
+      : source;
     const bitmap = new Image();
     await new Promise((resolve, reject) => {
       bitmap.onload = resolve;
@@ -3560,11 +3723,12 @@ if (dial.min != null) parts.push(this._svgText(dial.min, cx - outer, scaleY, sca
     if (paintOverlay) paintOverlay(context, width, height);
 
     const pixels = context.getImageData(0, 0, width, height);
+    const extendedKey = this._extendedPaletteKey?.() || "";
     for (let index = 0; index < pixels.data.length; index += 4) {
       const red = pixels.data[index];
       const green = pixels.data[index + 1];
       const blue = pixels.data[index + 2];
-      const color = this._quantizeEinkPixel(red, green, blue);
+      const color = this._quantizeEinkPixel(red, green, blue, extendedKey);
       pixels.data[index] = color[0];
       pixels.data[index + 1] = color[1];
       pixels.data[index + 2] = color[2];

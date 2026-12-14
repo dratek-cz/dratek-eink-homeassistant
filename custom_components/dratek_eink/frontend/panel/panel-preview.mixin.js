@@ -2,6 +2,7 @@ export const previewMixin = {
 
 
   _paint() {
+    this._syncModalFocus?.();
     if (this._paintedInCurrentTask) return;
     this._paintedInCurrentTask = true;
     queueMicrotask(() => {
@@ -10,16 +11,6 @@ export const previewMixin = {
     if (document.fonts && !this._designerFontReady) {
       this._ensureDesignerFont();
       return;
-    }
-    const canvas = this.shadowRoot.querySelector("#editor");
-    if (canvas) {
-      this._drawScene(canvas.getContext("2d", { willReadFrequently: true }), canvas.width, canvas.height, false);
-    }
-    const selectionCanvas = this.shadowRoot.querySelector("#editorSelection");
-    if (selectionCanvas) {
-      const selectionContext = selectionCanvas.getContext("2d", { willReadFrequently: true });
-      selectionContext.clearRect(0, 0, selectionCanvas.width, selectionCanvas.height);
-      this._drawSelection(selectionContext);
     }
     this._paintDevicePreviews();
     this._paintDisplayTemplateDitheredPreviews();
@@ -50,7 +41,7 @@ export const previewMixin = {
       this._ditheredPreviewPending[address] = key;
       const device = (this._result?.devices || []).find((item) => String(item.address || "").toUpperCase() === address.toUpperCase());
       if (!device) { delete this._ditheredPreviewPending[address]; return; }
-      this._renderCurrentDisplayTemplateImage(device).then((dataUrl) => {
+      this._renderCurrentDisplayTemplateImage(device, "", canvas.dataset.ditheredPalette || null).then((dataUrl) => {
         if (this._ditheredPreviewPending[address] !== key) return;
         const image = new Image();
         image.onload = () => {
@@ -68,33 +59,20 @@ export const previewMixin = {
   _paintDevicePreviews() {
     const canvases = this.shadowRoot.querySelectorAll("canvas[data-device-preview]");
     if (!canvases.length) return;
-    const previous = {
-      objects: this._objects,
-      variables: this._variables,
-      backgroundColor: this._backgroundColor,
-      invertColors: this._invertColors,
-    };
-    try {
-      canvases.forEach((canvas) => {
-        const address = String(canvas.dataset.devicePreview || "").toUpperCase();
-        const draft = this._deviceDrafts[address];
-        const ctx = canvas.getContext("2d", { willReadFrequently: true });
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = "high";
-        if (this._paintStoredDevicePreview(canvas, address, draft)) return;
-        // A physical-device preview must never silently substitute an unsent
-        // editor draft. Until the first successful write is recorded, the
-        // truthful state is an empty/unknown screen.
-        ctx.fillStyle = "#fff";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-      });
-    } finally {
-      this._objects = previous.objects;
-      this._variables = previous.variables;
-      this._backgroundColor = previous.backgroundColor;
-      this._invertColors = previous.invertColors;
-    }
+    canvases.forEach((canvas) => {
+      const address = String(canvas.dataset.devicePreview || "").toUpperCase();
+      const draft = this._deviceDrafts[address];
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      if (this._paintStoredDevicePreview(canvas, address, draft)) return;
+      // A physical-device preview must never silently substitute an unsent
+      // editor draft. Until the first successful write is recorded, the
+      // truthful state is an empty/unknown screen.
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    });
   },
 
   _paintStoredDevicePreview(canvas, address, draft) {
@@ -137,18 +115,5 @@ export const previewMixin = {
     };
     image.src = source;
     return true;
-  },
-
-  _drawScene(ctx, width, height, withSelection, excludedIds = null) {
-    if (!ctx || !width || !height || width <= 0 || height <= 0) return;
-    ctx.clearRect(0, 0, width, height);
-    ctx.fillStyle = this._color(this._backgroundColor);
-    ctx.fillRect(0, 0, width, height);
-    for (const object of this._objects) {
-      if (!excludedIds || !excludedIds.has(object.id)) this._drawObject(ctx, object);
-    }
-    if (this._invertColors) this._applyColorInversion(ctx, width, height);
-    this._applyEinkPreview(ctx, width, height);
-    if (withSelection) this._drawSelection(ctx);
   },
 };

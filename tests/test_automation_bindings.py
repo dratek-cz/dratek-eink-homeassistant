@@ -19,6 +19,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from websocket_sources import find_top_level_function
+from _public_compat import load_real_const  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,6 +41,10 @@ async def _async_gateway_route(_hass, gateway_id):
 
 async def _async_gateway_preferences(hass, *_args, **_kwargs):
     return dict(getattr(hass, "gateway_preferences", {}))
+
+
+async def _async_display_locked(hass, address):
+    return str(address).upper() in set(getattr(hass, "locked_addresses", ()))
 
 
 def _load_automation_module():
@@ -93,6 +98,12 @@ def _load_automation_module():
         "gateway_preferences": {
             "async_load_gateway_preferences": _async_gateway_preferences,
         },
+        # The display lock (display_locks.py) has its own tests; here a display
+        # is locked only when a test says so via hass.locked_addresses.
+        "display_locks": {
+            "async_is_display_locked": _async_display_locked,
+            "note_lock_skip": lambda *_args, **_kwargs: True,
+        },
         "queue": {
             "get_transfer_queue": lambda _hass: None,
             # The lock a gateway route serialises on: the endpoint the
@@ -117,6 +128,12 @@ def _load_automation_module():
         for key, value in attributes.items():
             setattr(module, key, value)
         sys.modules[module.__name__] = module
+
+    # Redesign port: automation.py now reaches virtual_displays, which needs the full const;
+    # the values the tests pin stay pinned on top of the real module.
+    sys.modules[f"{PACKAGE}.const"] = load_real_const(
+        f"{PACKAGE}.const", COMPONENT, **local_modules["const"]
+    )
 
     spec = importlib.util.spec_from_file_location(
         f"{PACKAGE}.automation", COMPONENT / "automation.py"
@@ -1082,6 +1099,7 @@ class AutomationBindingTests(unittest.TestCase):
             _hass, entity_id, width, height, country="cz",
             show_precipitation=True, dotted_light=True, show_wind=False,
             preserve_yellow=False,
+            **_more,  # Redesign port: the display palette rides along.
         ):
             captured["entity_id"] = entity_id
             captured["country"] = country
@@ -1245,6 +1263,7 @@ class AutomationBindingTests(unittest.TestCase):
         manager._configs = {
             address: {"enabled": True, "bindings": [], "sdk_type": 46}
         }
+        manager.hass = types.SimpleNamespace()  # read by the display-lock check
 
         async def never_returns(_address, _config):
             await asyncio.sleep(3600)
@@ -1404,7 +1423,8 @@ class AutomationBindingTests(unittest.TestCase):
         original_render = automation.render_automatic_refresh_image
         automation._async_calendar_entry = fake_calendar_entry
 
-        def fake_render(_base_image, _svg_template, _clean_background, _bindings, values):
+        # Redesign port: the renderer also gets the display palette and the local time.
+        def fake_render(_base_image, _svg_template, _clean_background, _bindings, values, *_extra, **_more):
             captured_values.update(values)
             return None
 
@@ -1460,7 +1480,8 @@ class AutomationBindingTests(unittest.TestCase):
         original_render = automation.render_automatic_refresh_image
         automation._async_calendar_entry = empty_calendar_entry
 
-        def fake_render(_base_image, _svg_template, _clean_background, _bindings, values):
+        # Redesign port: the renderer also gets the display palette and the local time.
+        def fake_render(_base_image, _svg_template, _clean_background, _bindings, values, *_extra, **_more):
             captured_values.update(values)
             return None
 
@@ -1583,8 +1604,8 @@ class AutomaticGatewayRoutingTests(unittest.IsolatedAsyncioTestCase):
         automation.async_scan_gateway = scan_gateway
         try:
             routes = await manager._async_gateway_routes("ff:ff:92:81:46:32")
-            route = await manager._async_best_gateway_route("ff:ff:92:81:46:32")
-            cached_route = await manager._async_best_gateway_route("FF:FF:92:81:46:32")
+            route = routes[0]
+            cached_route = (await manager._async_gateway_routes("FF:FF:92:81:46:32"))[0]
         finally:
             automation.async_load_gateways = original_load
             automation.async_scan_gateway = original_scan
@@ -1803,9 +1824,10 @@ class AutomaticGatewayRoutingTests(unittest.IsolatedAsyncioTestCase):
         async def best_route(_address):
             nonlocal route_scan_called
             route_scan_called = True
-            return {"id": "office", "name": "Gateway kancelář", "rssi": -35}
+            return [{"id": "office", "name": "Gateway kancelář", "rssi": -35}]
 
-        manager._async_best_gateway_route = best_route
+        manager._async_gateway_routes = best_route
+
         submitted = {}
 
         class _Queue:
@@ -1999,6 +2021,58 @@ class GraphicBindingResolutionTests(unittest.TestCase):
         hass = types.SimpleNamespace(services=types.SimpleNamespace(async_call=failing_call))
         self.assertEqual([], asyncio.run(automation._async_forecast_days(hass, "weather.home", 4)))
 
+    def test_async_forecast_days_skips_a_missing_weather_entity_without_a_call(self):
+        calls = []
+
+        async def recording_call(*args, **kwargs):
+            calls.append(args)
+            return {}
+
+        hass = types.SimpleNamespace(
+            services=types.SimpleNamespace(async_call=recording_call),
+            states=types.SimpleNamespace(get=lambda _entity_id: None),
+        )
+        for _ in range(2):
+            self.assertEqual(
+                [], asyncio.run(automation._async_forecast_days(hass, "weather.gone", 4))
+            )
+        self.assertEqual([], calls)
+
+    def test_calendar_helpers_skip_a_missing_entity_and_log_once(self):
+        calls = []
+
+        async def recording_call(*args, **kwargs):
+            calls.append(args)
+            return {}
+
+        hass = types.SimpleNamespace(
+            services=types.SimpleNamespace(async_call=recording_call),
+            states=types.SimpleNamespace(get=lambda _entity_id: None),
+        )
+        automation._MISSING_CALENDAR_LOGGED.discard("calendar.gone")
+        with self.assertLogs(automation._LOGGER, level="INFO") as logs:
+            for _ in range(3):
+                self.assertIsNone(asyncio.run(automation._async_calendar_events(hass, "calendar.gone")))
+                self.assertEqual({}, asyncio.run(automation._async_calendar_entry(hass, "calendar.gone", 0)))
+        self.assertEqual([], calls)
+        self.assertEqual(1, sum("calendar.gone" in line for line in logs.output))
+        self.assertFalse(any(record.startswith("WARNING") for record in logs.output))
+
+    def test_calendar_helpers_still_call_an_existing_entity(self):
+        calls = []
+
+        async def recording_call(domain, service, data, target=None, **_kwargs):
+            calls.append((domain, service))
+            return {"calendar.family": {"events": [{"start": "2026-08-24", "summary": "x"}]}}
+
+        hass = types.SimpleNamespace(
+            services=types.SimpleNamespace(async_call=recording_call),
+            states=types.SimpleNamespace(get=lambda _entity_id: object()),
+        )
+        events = asyncio.run(automation._async_calendar_events(hass, "calendar.family"))
+        self.assertEqual(1, len(events))
+        self.assertEqual([("calendar", "get_events")], calls)
+
     def test_async_calendar_entry_formats_a_timed_event(self):
         async def fake_call(domain, service, data, target=None, **_kwargs):
             self.assertEqual("calendar", domain)
@@ -2158,7 +2232,8 @@ class SystemAndClimateAutomaticValueTests(unittest.TestCase):
 
         self.assertEqual("46 %", automation.EntityAutoUpdateManager._state_value(state, humidity_binding))
         self.assertEqual("12,3 km/h", automation.EntityAutoUpdateManager._state_value(state, wind_binding))
-        self.assertEqual("1013,2 hPa", automation.EntityAutoUpdateManager._state_value(state, pressure_binding))
+        # Redesign port: thousands are separated by a non-breaking space, as in the panel.
+        self.assertEqual("1\u00a0013,2 hPa", automation.EntityAutoUpdateManager._state_value(state, pressure_binding))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,228 @@
+{
+ "id": "calendar_today",
+ "group": "lists",
+ "icon": "calendar-clock",
+ "title": {
+  "cs": "Kalendář",
+  "en": "Calendar"
+ },
+ "desc": {
+  "cs": "Nejbližší události z kalendáře: čas nebo den a název.",
+  "en": "Upcoming events from a calendar: time or day and title."
+ },
+ "min": [
+  120,
+  48
+ ],
+ "rec": [
+  200,
+  100
+ ],
+ "slots": {
+  "ev": {
+   "type": "list",
+   "label": {
+    "cs": "Kalendář",
+    "en": "Calendar"
+   },
+   "domains": [
+    "calendar"
+   ],
+   "sample": [
+    {
+     "days": 0,
+     "allday": false,
+     "d": 20,
+     "mo": 11,
+     "wd": 4,
+     "h": 16,
+     "mi": 0,
+     "title": "Porada v práci",
+     "loc": ""
+    },
+    {
+     "days": 0,
+     "allday": false,
+     "d": 20,
+     "mo": 11,
+     "wd": 4,
+     "h": 18,
+     "mi": 30,
+     "title": "Fotbal – děti",
+     "loc": ""
+    },
+    {
+     "days": 1,
+     "allday": true,
+     "d": 21,
+     "mo": 11,
+     "wd": 5,
+     "h": 0,
+     "mi": 0,
+     "title": "Svoz papíru",
+     "loc": ""
+    },
+    {
+     "days": 3,
+     "allday": false,
+     "d": 23,
+     "mo": 11,
+     "wd": 0,
+     "h": 9,
+     "mi": 0,
+     "title": "Zubař",
+     "loc": ""
+    },
+    {
+     "days": 5,
+     "allday": true,
+     "d": 25,
+     "mo": 11,
+     "wd": 2,
+     "h": 0,
+     "mi": 0,
+     "title": "Dovolená",
+     "loc": ""
+    }
+   ],
+   "unit": "",
+   "name": "Rodina",
+   "source": "calendar",
+   "limit_from": "count"
+  }
+ },
+ "props": {
+  "count": {
+   "type": "int",
+   "default": 4,
+   "section": "data",
+   "label": {
+    "cs": "Počet událostí",
+    "en": "Events"
+   },
+   "min": 1,
+   "max": 6
+  }
+ },
+ "let": {
+  "n": "min(count, len(ev), max(1, floor(h / 18)))",
+  "rh": "h / max(n, 1)",
+  "rf": "fs(clamp(rh * 0.5, 10, 72))",
+  "tcol": "max(tw('00:00', rf), tw(tx('tomorrow', lang == 'en' ? 'Tomorrow' : 'Zítra'), rf), tw('Po 23.', rf)) * 1.06 + g / 2"
+ },
+ "draw": [
+  {
+   "t": "for",
+   "n": "n",
+   "children": [
+    {
+     "t": "let",
+     "vars": {
+      "it": "at(ev, i)",
+      "dd": "get(it, 'days')",
+      "ad": "get(it, 'allday')",
+      "when": "dd == 0 ? (ad ? (tx('today', lang == 'en' ? 'Today' : 'Dnes')) : cat(two(get(it, 'h')), ':', two(get(it, 'mi')))) : (dd == 1 ? (tx('tomorrow', lang == 'en' ? 'Tomorrow' : 'Zítra')) : cat(wd(get(it, 'wd')), ' ', get(it, 'd'), '.'))"
+     },
+     "children": [
+      {
+       "t": "text",
+       "text": "when",
+       "x": 0,
+       "y": "i * rh + rh / 2",
+       "size": "rf",
+       "maxw": "tcol - 2",
+       "color": "dd == 0 ? tonet('hot') : ink"
+      },
+      {
+       "t": "text",
+       "text": "get(it, 'title')",
+       "x": "tcol",
+       "y": "i * rh + rh / 2",
+       "size": "rf",
+       "maxw": "w - tcol",
+       "color": "fg"
+      },
+      {
+       "t": "if",
+       "cond": "i < n - 1 && rh >= 20",
+       "children": [
+        {
+         "t": "rect",
+         "x": 0,
+         "y": "round((i + 1) * rh) - 1",
+         "w": "w",
+         "h": 1,
+         "shade": "'light'",
+         "color": "fg",
+         "paper": "none"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "!ev_ok",
+   "children": [
+    {
+     "t": "text",
+     "text": "tx('empty', lang == 'en' ? 'Nothing planned' : 'Nic v plánu')",
+     "x": "w / 2",
+     "y": "h / 2",
+     "size": "fs(h * 0.18)",
+     "anchor": "'middle'",
+     "maxw": "w",
+     "color": "ink"
+    }
+   ]
+  }
+ ],
+ "cat": "lists",
+ "kw": {
+  "cs": "kalendář události program",
+  "en": "calendar events agenda"
+ },
+ "feat": 8,
+ "texts": [
+  {
+   "key": "today",
+   "label": {
+    "cs": "Slovo „dnes“",
+    "en": "Word for today"
+   },
+   "def": {
+    "cs": "Dnes",
+    "en": "Today"
+   }
+  },
+  {
+   "key": "tomorrow",
+   "label": {
+    "cs": "Slovo „zítra“",
+    "en": "Word for tomorrow"
+   },
+   "def": {
+    "cs": "Zítra",
+    "en": "Tomorrow"
+   }
+  },
+  {
+   "key": "empty",
+   "label": {
+    "cs": "Text bez událostí",
+    "en": "Text without events"
+   },
+   "def": {
+    "cs": "Nic v plánu",
+    "en": "Nothing planned"
+   }
+  }
+ ],
+ "colors": [
+  "c_text",
+  "c_accent",
+  "c_bg"
+ ]
+}

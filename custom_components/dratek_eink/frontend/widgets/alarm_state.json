@@ -1,0 +1,129 @@
+{
+ "id": "alarm_state",
+ "group": "home",
+ "icon": "shield-home",
+ "title": {
+  "cs": "Stav alarmu",
+  "en": "Alarm state"
+ },
+ "desc": {
+  "cs": "Zabezpečení: vypnuto, doma, pryč, poplach – s výraznou barvou při poplachu.",
+  "en": "Security: disarmed, home, away, triggered – strongly coloured on alarm."
+ },
+ "min": [
+  72,
+  32
+ ],
+ "rec": [
+  148,
+  56
+ ],
+ "slots": {
+  "state": {
+   "type": "text",
+   "label": {
+    "cs": "Alarm",
+    "en": "Alarm"
+   },
+   "domains": [
+    "alarm_control_panel"
+   ],
+   "sample": "armed_home",
+   "unit": "",
+   "name": "Alarm"
+  }
+ },
+ "props": {
+  "label": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Popisek (prázdné = název entity)",
+    "en": "Label (empty = entity name)"
+   }
+  }
+ },
+ "let": {
+  "lab": "label != '' ? label : state_n",
+  "ai": "lookup(state, 'disarmed=lock-open-outline;armed_home=shield-home;armed_away=shield-lock-outline;armed_night=shield-lock-outline;armed_vacation=shield-lock-outline;armed_custom_bypass=shield-lock-outline;pending=alert-circle-outline;arming=alert-circle-outline;disarming=alert-circle-outline;triggered=shield-alert-outline', 'shield-home')",
+  "atxt": "!state_ok ? '–' : (lang == 'en' ? lookup(state, 'disarmed=Disarmed;armed_home=Home;armed_away=Away;armed_night=Night;armed_vacation=Vacation;armed_custom_bypass=Armed;pending=Pending;arming=Arming;disarming=Disarming;triggered=ALARM', state) : lookup(state, 'disarmed=Vypnuto;armed_home=Doma;armed_away=Pryč;armed_night=Noc;armed_vacation=Dovolená;armed_custom_bypass=Zajištěno;pending=Čeká;arming=Zapíná se;disarming=Vypíná se;triggered=POPLACH', state))",
+  "st": "state == 'triggered' ? 'bad' : (state == 'pending' || state == 'arming' ? 'warn' : (state == 'disarmed' ? 'none' : 'ok'))",
+  "ac": "st == 'none' ? ink : (st == 'ok' ? (pal == 'color' ? green : fg) : tone(st))",
+  "stack": "w < h * 0.85",
+  "showlab": "lab != '' && (stack ? h >= 70 : h >= 44)",
+  "lf": "fs(clamp(h * (stack ? 0.1 : 0.17), 10, 48))",
+  "sf": "fs(clamp(stack ? min(h * 0.14, w * 0.2) : h * 0.26, 12, 120))",
+  "ih": "szi <= 0 ? round(h * 0.7) : round((stack ? clamp(min(w * 0.5, h * 0.4), 16, 200) : clamp(h * 0.52, 16, 160)) / 4) * 4",
+  "showage": "szi >= 3 && null != null && h >= 80",
+  "tx": "stack ? 0 : ih + g",
+  "tw": "stack ? w : w - ih - g",
+  "an": "stack ? 'middle' : 'start'",
+  "ax": "stack ? w / 2 : tx",
+  "blk": "(showlab ? cap(lf) + p : 0) + cap(sf) + (showage ? p * 2 + cap(lf) : 0)",
+  "all": "stack ? ih + p * 2 + blk : blk",
+  "ty": "(h - all) / 2 + (stack ? ih + p * 2 : 0)"
+ },
+ "draw": [
+  {
+   "t": "icon",
+   "name": "ai",
+   "x": "stack ? (w - ih) / 2 : 0",
+   "y": "stack ? (h - all) / 2 : (h - ih) / 2",
+   "size": "ih",
+   "color": "ac"
+  },
+  {
+   "t": "if",
+   "cond": "showlab",
+   "children": [
+    {
+     "t": "text",
+     "text": "lab",
+     "x": "ax",
+     "y": "ty",
+     "size": "lf",
+     "v": "'top'",
+     "anchor": "an",
+     "maxw": "tw",
+     "color": "ink"
+    }
+   ]
+  },
+  {
+   "t": "text",
+   "text": "atxt",
+   "x": "ax",
+   "y": "showlab ? ty + cap(lf) + p : ty",
+   "size": "sf",
+   "v": "'top'",
+   "anchor": "an",
+   "maxw": "tw",
+   "color": "tonet(st)"
+  },
+  {
+   "t": "if",
+   "cond": "showage",
+   "children": [
+    {
+     "t": "text",
+     "text": "ago(null)",
+     "x": "ax",
+     "y": "(showlab ? ty + cap(lf) + p : ty) + cap(sf) + p * 2",
+     "size": "lf",
+     "v": "'top'",
+     "anchor": "an",
+     "maxw": "tw",
+     "color": "ink",
+     "bold": false
+    }
+   ]
+  }
+ ],
+ "cat": "home",
+ "kw": {
+  "cs": "alarm zabezpečení zamčeno poplach",
+  "en": "alarm security armed triggered"
+ },
+ "feat": 0
+}

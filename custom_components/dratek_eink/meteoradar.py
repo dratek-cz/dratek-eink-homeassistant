@@ -1412,9 +1412,9 @@ async def _read_bounded(response: object, limit: int) -> bytes | None:
 
 
 async def _async_fetch_json(hass: "HomeAssistant", url: str) -> object:
-    from homeassistant.helpers.aiohttp_client import async_get_clientsession
+    from .http_session import async_get_session
 
-    session = async_get_clientsession(hass)
+    session = async_get_session(hass)
     async with session.get(url, timeout=HTTP_TIMEOUT_SECONDS) as response:
         raw = await _read_bounded(response, MAX_INDEX_BYTES)
     if raw is None:
@@ -1478,9 +1478,9 @@ async def _async_current_wind_samples(
 
 
 async def _async_fetch_tile(hass: "HomeAssistant", url: str) -> Image.Image | None:
-    from homeassistant.helpers.aiohttp_client import async_get_clientsession
+    from .http_session import async_get_session
 
-    session = async_get_clientsession(hass)
+    session = async_get_session(hass)
     try:
         async with session.get(url, timeout=HTTP_TIMEOUT_SECONDS) as response:
             if response.status != 200:
@@ -1756,3 +1756,476 @@ async def async_render_meteoradar(
     scale = max_dimension / max(base.width, base.height)
     size = (max(1, round(base.width * scale)), max(1, round(base.height * scale)))
     return await hass.async_add_executor_job(base.resize, size, Image.Resampling.LANCZOS)
+
+
+# ---------------------------------------------------------------------------
+# Nowcast for the home position ("when and how hard will it rain")
+#
+# Feeds the redesigned Meteoradar template (meteoradar_render.py). The pure maths
+# lives in meteoradar_nowcast.py; this part only fetches, bounds and caches.
+#
+# Request budget per Home Assistant instance, however many displays ask:
+#   RainViewer index   1 per NOWCAST_INDEX_TTL_S (120 s), only while someone renders
+#   RainViewer tiles   1-4 per NEW radar frame (every ~10 min); the previous frame
+#                      is already cached, so steady state is 1-4 requests / 10 min
+#   Open-Meteo         1 per OPEN_METEO_TTL_S (600 s)
+# A failed source is remembered for NOWCAST_FAILURE_TTL_S (60 s) so an outage does
+# not turn every display refresh into another doomed request, and the last good
+# answer keeps being used (radar up to 30 min, Open-Meteo until its slots run out).
+# Memory: a handful of 201..255 px square 8-bit level images (< 70 kB each).
+# ---------------------------------------------------------------------------
+NOWCAST_TILE_ZOOM = 6
+NOWCAST_TILE_OPTIONS = "0_0"      # raw pixels (no smoothing), snow drawn in the rain scale
+NOWCAST_INDEX_TTL_S = 120
+NOWCAST_FAILURE_TTL_S = 60
+OPEN_METEO_TTL_S = 600
+OPEN_METEO_STALE_S = 60 * 60
+MAX_NOWCAST_FRAMES = 6            # RainViewer nowcast frames sampled (normally none exist)
+MAX_FIELD_CACHE = 4
+NOWCAST_RADAR_MAX_AGE_S = 30 * 60
+
+_nowcast_state: dict[str, object] = {
+    "index": None, "index_at": 0.0, "index_failed_at": None,
+    "fields": {},                # frame path -> {"ts", "field", "scale"}
+    "nowcast_levels": {},        # frame path -> (ts, level)
+    "om": None, "om_at": 0.0, "om_failed_at": None, "om_key": "",
+    "summary": None, "summary_key": "",
+}
+_nowcast_inflight: dict[str, "asyncio.Task[dict[str, object]]"] = {}
+
+
+def reset_nowcast_cache() -> None:
+    """Forget everything (tests, and a location change)."""
+    _nowcast_state.update({
+        "index": None, "index_at": 0.0, "index_failed_at": None, "fields": {},
+        "nowcast_levels": {}, "om": None, "om_at": 0.0, "om_failed_at": None, "om_key": "",
+        "summary": None, "summary_key": "",
+    })
+    _nowcast_inflight.clear()
+    _view_cache.clear()
+
+
+def open_meteo_nowcast_url(latitude: float, longitude: float) -> str:
+    return (
+        f"{OPEN_METEO_FORECAST_URL}?latitude={latitude:.4f}&longitude={longitude:.4f}"
+        "&minutely_15=precipitation,snowfall,weather_code"
+        "&current=wind_speed_10m,wind_direction_10m&wind_speed_unit=kmh"
+        "&forecast_minutely_15=10&past_minutely_15=1&timezone=UTC"
+    )
+
+
+def nowcast_tile_url(host: str, path: str, tile_x: int, tile_y: int) -> str:
+    return f"{host}{path}/{TILE_SIZE}/{NOWCAST_TILE_ZOOM}/{tile_x}/{tile_y}/{COLOR_SCHEME}/{NOWCAST_TILE_OPTIONS}.png"
+
+
+def nowcast_crop_geometry(latitude: float, longitude: float) -> dict[str, object]:
+    """Pixel window (native zoom-6 pixels) around home and the tiles covering it."""
+    from . import meteoradar_nowcast as nc
+
+    scale = nc.km_per_pixel(latitude, NOWCAST_TILE_ZOOM, TILE_SIZE)
+    half = min(260, int(math.ceil(nc.FIELD_RADIUS_KM / scale)) + 1)      # polar latitudes: cap the work, not the answer
+    hx, hy = mercator_pixel(latitude, longitude, NOWCAST_TILE_ZOOM, TILE_SIZE)
+    cx, cy = int(round(hx)), int(round(hy))
+    left, top = cx - half, cy - half
+    right, bottom = cx + half, cy + half
+    tiles_per_side = 2 ** NOWCAST_TILE_ZOOM
+    tx0, tx1 = left // TILE_SIZE, right // TILE_SIZE
+    ty0 = max(0, top // TILE_SIZE)
+    ty1 = min(tiles_per_side - 1, bottom // TILE_SIZE)
+    return {
+        "scale": scale, "half": half, "left": left, "top": top, "size": 2 * half + 1,
+        "tx": list(range(tx0, tx1 + 1)), "ty": list(range(ty0, ty1 + 1)),
+        "home_px": (cx, cy),
+    }
+
+
+def _crop_from_tiles(tiles: dict[tuple[int, int], Image.Image], geo: dict[str, object]) -> Image.Image:
+    """Stitch the fetched tiles and cut the home-centred square out of them."""
+    size = int(geo["size"])
+    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    tiles_per_side = 2 ** NOWCAST_TILE_ZOOM
+    for (tx, ty), tile in tiles.items():
+        # tx may be negative / beyond the world seam: the keys are the unwrapped
+        # numbers the geometry produced, the fetch wrapped them.
+        canvas.paste(tile, (tx * TILE_SIZE - int(geo["left"]), ty * TILE_SIZE - int(geo["top"])))
+    return canvas
+
+
+async def _async_nowcast_frame_field(
+    hass: "HomeAssistant", host: str, path: str, geo: dict[str, object],
+) -> Image.Image | None:
+    """Cleaned level field of one radar frame, or None when any tile is missing."""
+    from . import meteoradar_nowcast as nc
+
+    tiles_per_side = 2 ** NOWCAST_TILE_ZOOM
+    wanted = [(tx, ty) for tx in geo["tx"] for ty in geo["ty"]]
+    fetched = await asyncio.gather(*(
+        _async_fetch_tile(hass, nowcast_tile_url(host, path, tx % tiles_per_side, ty)) for tx, ty in wanted
+    ))
+    tiles = {key: image for key, image in zip(wanted, fetched) if image is not None}
+    if len(tiles) < len(wanted):
+        return None                     # a half-map would hide rain: treat as failure
+
+    def build() -> Image.Image:
+        crop = _crop_from_tiles(tiles, geo)
+        field = nc.clean_levels(nc.levels_from_rgba(crop))
+        try:
+            # Fine intensity (dBZ * 4) for the dithered map, kept only where the cleaned field has an echo.
+            intensity = nc.intensity_from_rgba(crop)
+            intensity.paste(0, mask=field.point(lambda v: 255 if v == 0 else 0))
+            field.info["intensity"] = intensity
+        except Exception:
+            pass
+        return field
+
+    return await hass.async_add_executor_job(build)
+
+
+async def _async_nowcast_radar(
+    hass: "HomeAssistant", latitude: float, longitude: float,
+) -> tuple[dict[str, object] | None, list[tuple[float, int]], Image.Image | None, float | None]:
+    """(summary, nowcast samples, latest field, scale km/px); summary None = no usable radar."""
+    from . import meteoradar_nowcast as nc
+
+    state = _nowcast_state
+    now = time.monotonic()
+    index = state["index"]
+    fresh_index = index is not None and now - float(state["index_at"]) < NOWCAST_INDEX_TTL_S
+    failed_recently = state["index_failed_at"] is not None and now - float(state["index_failed_at"]) < NOWCAST_FAILURE_TTL_S
+    if not fresh_index and not failed_recently:
+        try:
+            loaded = await _async_fetch_json(hass, RAINVIEWER_INDEX_URL)
+            if not isinstance(loaded, dict) or not isinstance(loaded.get("radar"), dict):
+                raise TypeError("RainViewer index has no radar section")
+            state["index"], state["index_at"], state["index_failed_at"] = loaded, now, None
+            index = loaded
+        except Exception:
+            state["index_failed_at"] = now
+    if not isinstance(index, dict):
+        return None, [], None, None
+
+    radar = index.get("radar") if isinstance(index.get("radar"), dict) else {}
+    past = [f for f in (radar.get("past") or []) if isinstance(f, dict)]
+    host_value = index.get("host")
+    geo = nowcast_crop_geometry(latitude, longitude)
+    scale = float(geo["scale"])
+    fields: dict[str, dict[str, object]] = state["fields"]  # type: ignore[assignment]
+
+    # The newest frame (and the one before it, for the motion estimate).
+    chosen: list[tuple[float, str, str]] = []
+    for frame in past[-2:]:
+        validated = _validated_tile_base(host_value, frame.get("path"))
+        try:
+            stamp = float(frame.get("time"))
+        except (TypeError, ValueError):
+            continue
+        if validated is not None:
+            chosen.append((stamp, validated[0], validated[1]))
+    for stamp, frame_host, path in chosen:
+        if path in fields:
+            continue
+        field = await _async_nowcast_frame_field(hass, frame_host, path, geo)
+        if field is not None:
+            fields[path] = {"ts": stamp, "field": field, "scale": scale}
+    while len(fields) > MAX_FIELD_CACHE:
+        oldest = min(fields, key=lambda k: float(fields[k]["ts"]))  # type: ignore[arg-type]
+        fields.pop(oldest)
+
+    available = sorted(
+        (
+            (float(entry["ts"]), path, entry["field"])  # type: ignore[arg-type]
+            for path, entry in fields.items()
+        ),
+        key=lambda item: item[0],
+    )
+    newest_summary = None
+    latest_field = None
+    if available:
+        stamp, path, field = available[-1]
+        previous = available[-2] if len(available) >= 2 and stamp - available[-2][0] <= 25 * 60 else None
+        cache_key = f"{path}|{previous[1] if previous else ''}|{latitude:.3f},{longitude:.3f}"
+        if state["summary"] is not None and state["summary_key"] == cache_key:
+            newest_summary = state["summary"]
+        else:
+            newest_summary = await hass.async_add_executor_job(
+                nc.summarize_field, field, stamp, scale,
+                previous[2] if previous else None, previous[0] if previous else None,
+            )
+            state["summary"], state["summary_key"] = newest_summary, cache_key
+        latest_field = field
+
+    # RainViewer's own nowcast frames, if the service publishes any again.
+    samples: list[tuple[float, int]] = []
+    nowcast_cache: dict[str, tuple[float, int]] = state["nowcast_levels"]  # type: ignore[assignment]
+    for frame in [f for f in (radar.get("nowcast") or []) if isinstance(f, dict)][:MAX_NOWCAST_FRAMES]:
+        validated = _validated_tile_base(host_value, frame.get("path"))
+        try:
+            stamp = float(frame.get("time"))
+        except (TypeError, ValueError):
+            continue
+        if validated is None:
+            continue
+        key = validated[1]
+        if key not in nowcast_cache:
+            single = {**geo, "tx": [geo["home_px"][0] // TILE_SIZE], "ty": [geo["home_px"][1] // TILE_SIZE]}  # type: ignore[index]
+            tile = await _async_fetch_tile(hass, nowcast_tile_url(validated[0], key, single["tx"][0] % (2 ** NOWCAST_TILE_ZOOM), single["ty"][0]))
+            if tile is None:
+                continue
+            px = (geo["home_px"][0] % TILE_SIZE, geo["home_px"][1] % TILE_SIZE)  # type: ignore[index]
+            level = 0
+            for oy in (-1, 0, 1):
+                for ox in (-1, 0, 1):
+                    x, y = px[0] + ox, px[1] + oy
+                    if 0 <= x < tile.width and 0 <= y < tile.height:
+                        r, g, b, a = tile.getpixel((x, y))
+                        level = max(level, nc.classify_pixel(r, g, b, a))
+            nowcast_cache[key] = (stamp, level)
+        samples.append(nowcast_cache[key])
+    while len(nowcast_cache) > 24:
+        nowcast_cache.pop(next(iter(nowcast_cache)))
+    return newest_summary, samples, latest_field, scale  # type: ignore[return-value]
+
+
+async def _async_nowcast_open_meteo(hass: "HomeAssistant", latitude: float, longitude: float) -> dict[str, object] | None:
+    from . import meteoradar_nowcast as nc
+
+    state = _nowcast_state
+    now = time.monotonic()
+    key = f"{latitude:.3f},{longitude:.3f}"
+    cached = state["om"] if state["om_key"] == key else None
+    if cached is not None and now - float(state["om_at"]) < OPEN_METEO_TTL_S:
+        return cached  # type: ignore[return-value]
+    failed_recently = state["om_failed_at"] is not None and now - float(state["om_failed_at"]) < NOWCAST_FAILURE_TTL_S
+    if failed_recently and state["om_key"] == key:
+        return cached  # type: ignore[return-value]
+    try:
+        parsed = nc.parse_open_meteo(await _async_fetch_json(hass, open_meteo_nowcast_url(latitude, longitude)))
+        if parsed is None:
+            raise ValueError("Open-Meteo answer has no usable minutely_15 data")
+        state["om"], state["om_at"], state["om_failed_at"], state["om_key"] = parsed, now, None, key
+        return parsed
+    except Exception:
+        state["om_failed_at"], state["om_key"] = now, key
+        if cached is not None and now - float(state["om_at"]) < OPEN_METEO_STALE_S:
+            return cached  # type: ignore[return-value]
+        return None
+
+
+def _weather_entity_condition(hass: "HomeAssistant") -> str:
+    """Condition of the first weather.* entity ("lightning", "snowy", ...), else ""."""
+    try:
+        for state in hass.states.async_all("weather"):
+            return str(state.state or "").lower()
+    except Exception:
+        pass
+    return ""
+
+
+async def _async_nowcast_inputs_uncached(hass: "HomeAssistant") -> dict[str, object]:
+    latitude, longitude = float(hass.config.latitude), float(hass.config.longitude)
+    radar_result, om = await asyncio.gather(
+        _async_nowcast_radar(hass, latitude, longitude),
+        _async_nowcast_open_meteo(hass, latitude, longitude),
+        return_exceptions=True,
+    )
+    if isinstance(radar_result, BaseException):
+        radar_result = (None, [], None, None)
+    if isinstance(om, BaseException):
+        om = None
+    summary, samples, field, scale = radar_result
+    return {
+        "radar": summary, "radar_samples": samples, "field": field, "scale_km": scale,
+        "open_meteo": om, "home": (latitude, longitude),
+    }
+
+
+async def async_get_nowcast(hass: "HomeAssistant", now: float | None = None) -> dict[str, object]:
+    """Inputs (cached per the budget above) plus the computed state. Never raises.
+
+    -> {"nowcast": compute_nowcast(...), "field": level Image | None, "scale_km", "home"}
+    """
+    from . import meteoradar_nowcast as nc
+
+    now = time.time() if now is None else now
+    try:
+        key = f"{float(hass.config.latitude):.3f},{float(hass.config.longitude):.3f}"
+        task = _nowcast_inflight.get(key)
+        if task is None:
+            task = asyncio.create_task(_async_nowcast_inputs_uncached(hass))
+            _nowcast_inflight[key] = task
+
+            def done(finished: "asyncio.Task[dict[str, object]]") -> None:
+                if _nowcast_inflight.get(key) is finished:
+                    _nowcast_inflight.pop(key, None)
+                if not finished.cancelled():
+                    finished.exception()
+
+            task.add_done_callback(done)
+        inputs = await asyncio.shield(task)
+    except Exception:
+        inputs = {"radar": None, "radar_samples": [], "field": None, "scale_km": None, "open_meteo": None, "home": None}
+    try:
+        computed = nc.compute_nowcast(
+            now, inputs["open_meteo"], inputs["radar"],  # type: ignore[arg-type]
+            ha_condition=_weather_entity_condition(hass),
+            radar_nowcast=inputs["radar_samples"],  # type: ignore[arg-type]
+            radar_max_age_s=NOWCAST_RADAR_MAX_AGE_S,
+        )
+    except Exception:
+        computed = {"state": "nodata", "radar_ok": False, "om_ok": False, "radar_time": None}
+    radar_fresh = bool(computed.get("radar_ok"))
+    return {
+        "nowcast": computed,
+        "field": inputs["field"] if radar_fresh else None,
+        "scale_km": inputs["scale_km"],
+        "home": inputs["home"],
+        "last_radar_time": (inputs["radar"] or {}).get("time") if isinstance(inputs["radar"], dict) else None,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Radar view for the full-map templates (any window, fine levels 0..5)
+# ---------------------------------------------------------------------------
+VIEW_MAX_TILES = 12            # request budget for one view
+VIEW_MAX_ZOOM = 7              # RainViewer 512 px tiles go no deeper
+VIEW_MIN_ZOOM = 2
+MAX_VIEW_CACHE = 12
+_view_cache: dict[str, dict[str, object]] = {}
+
+
+def radar_view_window(north: float, west: float, south: float, east: float) -> tuple[int, int, int, int, int] | None:
+    """(zoom, tile x0, y0, x1, y1) of the deepest zoom whose tiles fit the request budget."""
+    try:
+        for zoom in range(VIEW_MAX_ZOOM, VIEW_MIN_ZOOM - 1, -1):
+            x0, y0 = mercator_pixel(north, west, zoom, TILE_SIZE)
+            x1, y1 = mercator_pixel(south, east, zoom, TILE_SIZE)
+            tx0, ty0 = int(x0 // TILE_SIZE), int(y0 // TILE_SIZE)
+            tx1, ty1 = int(x1 // TILE_SIZE), int(y1 // TILE_SIZE)
+            count = (tx1 - tx0 + 1) * (ty1 - ty0 + 1)
+            if count <= VIEW_MAX_TILES:
+                return zoom, tx0, ty0, tx1, ty1
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return None
+
+
+async def _async_radar_index(hass: "HomeAssistant") -> dict[str, object] | None:
+    """RainViewer index, shared (and rate limited) with the nowcast."""
+    state = _nowcast_state
+    now = time.monotonic()
+    index = state["index"]
+    fresh = index is not None and now - float(state["index_at"]) < NOWCAST_INDEX_TTL_S
+    failed = state["index_failed_at"] is not None and now - float(state["index_failed_at"]) < NOWCAST_FAILURE_TTL_S
+    if not fresh and not failed:
+        try:
+            loaded = await _async_fetch_json(hass, RAINVIEWER_INDEX_URL)
+            if not isinstance(loaded, dict) or not isinstance(loaded.get("radar"), dict):
+                raise TypeError("RainViewer index has no radar section")
+            state["index"], state["index_at"], state["index_failed_at"] = loaded, now, None
+            index = loaded
+        except Exception:
+            state["index_failed_at"] = now
+    return index if isinstance(index, dict) else None
+
+
+async def _async_view_for_frame(
+    hass: "HomeAssistant", index: dict[str, object], frame: dict[str, object], window: tuple[int, int, int, int, int],
+) -> dict[str, object] | None:
+    """One RainViewer frame over a tile window as a fine-level raster (cached per frame and window)."""
+    from . import meteoradar_nowcast as nc
+
+    validated = _validated_tile_base(index.get("host"), frame.get("path"))
+    stamp = float(frame.get("time"))
+    if validated is None:
+        return None
+    host, path = validated
+    zoom, tx0, ty0, tx1, ty1 = window
+    key = f"{path}|{zoom}|{tx0}|{ty0}|{tx1}|{ty1}"
+    cached = _view_cache.get(key)
+    if cached is not None:
+        _view_cache[key] = _view_cache.pop(key)          # LRU order
+        return cached
+    side = 2 ** zoom
+    coords = [(tx, ty) for ty in range(ty0, ty1 + 1) for tx in range(tx0, tx1 + 1)]
+    urls = [
+        f"{host}{path}/{TILE_SIZE}/{zoom}/{tx % side}/{ty}/{COLOR_SCHEME}/{NOWCAST_TILE_OPTIONS}.png"
+        for tx, ty in coords if 0 <= ty < side
+    ]
+    coords = [(tx, ty) for tx, ty in coords if 0 <= ty < side]
+    tiles = await asyncio.gather(*(_async_fetch_tile(hass, url) for url in urls), return_exceptions=True)
+    if not tiles or any(not isinstance(tile, Image.Image) for tile in tiles):
+        return None
+
+    def build() -> tuple[Image.Image, Image.Image]:
+        sheet = Image.new("RGBA", ((tx1 - tx0 + 1) * TILE_SIZE, (ty1 - ty0 + 1) * TILE_SIZE), (0, 0, 0, 0))
+        for (tx, ty), tile in zip(coords, tiles):
+            sheet.paste(tile.convert("RGBA"), ((tx - tx0) * TILE_SIZE, (ty - ty0) * TILE_SIZE))
+        # "levels" (0..5) drive the flow / texts; "intensity" (dBZ * 4) is the fine raster the
+        # few-ink maps dither (meteoradar_dither.py).
+        return nc.levels_fine_from_rgba(sheet), nc.intensity_from_rgba(sheet)
+
+    levels, intensity = await hass.async_add_executor_job(build)
+    view = {"levels": levels, "intensity": intensity, "zoom": zoom, "left": tx0 * TILE_SIZE, "top": ty0 * TILE_SIZE, "time": stamp}
+    _view_cache[key] = view
+    while len(_view_cache) > MAX_VIEW_CACHE:
+        _view_cache.pop(next(iter(_view_cache)))
+    return view
+
+
+FLOW_GAP_S = 30 * 60           # how far back the older frame is taken (motion needs a visible shift)
+FLOW_MIN_GAP_S = 15 * 60
+
+
+async def async_get_radar_view(
+    hass: "HomeAssistant", bounds: tuple[float, float, float, float],
+) -> dict[str, object] | None:
+    """Newest radar frame over (north, west, south, east) as a fine-level raster.
+
+    -> {"levels": 'L' image (0..5), "zoom", "left", "top" (Mercator pixels of its corner), "time",
+        "flow": [(x, y, east km/h, north km/h)] | None}
+    ("flow" = local motion of the echoes, x/y in Mercator pixels of the same zoom, worked out once
+    per frame and window from this frame and one about half an hour older, and cached with it.)
+    None when there is no complete picture. Never raises.
+    """
+    from . import meteoradar_nowcast as nc
+
+    try:
+        window = radar_view_window(*bounds)
+        index = await _async_radar_index(hass)
+        if window is None or index is None:
+            return None
+        radar = index.get("radar") if isinstance(index.get("radar"), dict) else {}
+        past = [f for f in (radar.get("past") or []) if isinstance(f, dict)]
+        if not past:
+            return None
+        view = await _async_view_for_frame(hass, index, past[-1], window)
+        if view is None or "flow" in view:
+            return view
+        view["flow"] = None
+        try:
+            stamp = float(view["time"])
+            older = [f for f in past[:-1] if FLOW_MIN_GAP_S <= stamp - float(f.get("time", 0)) <= 2 * FLOW_GAP_S]
+            if older:
+                frame = min(older, key=lambda f: abs(stamp - float(f.get("time", 0)) - FLOW_GAP_S))
+                before = await _async_view_for_frame(hass, index, frame, window)
+                if before is not None and before["levels"].size == view["levels"].size:
+                    zoom = int(view["zoom"])
+                    lat = inverse_mercator_latitude(float(view["top"]) + view["levels"].height / 2.0, zoom)
+                    minutes = (stamp - float(before["time"])) / 60.0
+                    cells = await hass.async_add_executor_job(
+                        nc.flow_field, before["levels"], view["levels"], minutes, nc.km_per_pixel(lat, zoom, TILE_SIZE),
+                    )
+                    if cells:
+                        view["flow"] = [(float(view["left"]) + x, float(view["top"]) + y, e, n) for x, y, e, n in cells]
+        except Exception:
+            view["flow"] = None
+        return view
+    except Exception:
+        return None
+
+
+def inverse_mercator_latitude(pixel_y: float, zoom: int) -> float:
+    """Latitude of a Web Mercator pixel row (512 px tiles)."""
+    world = TILE_SIZE * (2 ** zoom)
+    n = math.pi - 2.0 * math.pi * pixel_y / world
+    return math.degrees(math.atan(math.sinh(n)))

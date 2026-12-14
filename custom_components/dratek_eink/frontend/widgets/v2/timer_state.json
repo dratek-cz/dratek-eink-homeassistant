@@ -1,0 +1,245 @@
+{
+ "id": "timer_state",
+ "group": "time",
+ "icon": "timer-outline",
+ "time": true,
+ "title": {
+  "cs": "Časovač",
+  "en": "Timer"
+ },
+ "desc": {
+  "cs": "Zbývající čas časovače Home Assistantu s ukazatelem průběhu (pračka, pečení, zalévání).",
+  "en": "Remaining time of a Home Assistant timer with a progress bar."
+ },
+ "min": [
+  96,
+  40
+ ],
+ "rec": [
+  148,
+  64
+ ],
+ "slots": {
+  "t": {
+   "type": "any",
+   "label": {
+    "cs": "Časovač",
+    "en": "Timer"
+   },
+   "domains": [
+    "timer"
+   ],
+   "sample": "active",
+   "unit": "",
+   "name": "Pečení"
+  },
+  "fin": {
+   "type": "any",
+   "label": {
+    "cs": "Konec",
+    "en": "Finish"
+   },
+   "domains": [
+    "sensor"
+   ],
+   "sample": "2026-11-20T15:07:00+01:00",
+   "unit": "",
+   "name": "",
+   "link": "t",
+   "attribute": "finishes_at"
+  },
+  "dur": {
+   "type": "any",
+   "label": {
+    "cs": "Délka",
+    "en": "Duration"
+   },
+   "domains": [
+    "sensor"
+   ],
+   "sample": "0:45:00",
+   "unit": "",
+   "name": "",
+   "link": "t",
+   "attribute": "duration"
+  },
+  "rem": {
+   "type": "any",
+   "label": {
+    "cs": "Zbývá (pozastaveno)",
+    "en": "Remaining (paused)"
+   },
+   "domains": [
+    "sensor"
+   ],
+   "sample": "0:12:00",
+   "unit": "",
+   "name": "",
+   "link": "t",
+   "attribute": "remaining"
+  }
+ },
+ "props": {
+  "label": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Popisek (prázdné = název entity)",
+    "en": "Label (empty = entity name)"
+   }
+  },
+  "icon": {
+   "type": "icon",
+   "default": "timer-outline",
+   "section": "look",
+   "label": {
+    "cs": "Ikona",
+    "en": "Icon"
+   }
+  },
+  "show_icon": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit ikonu",
+    "en": "Show icon"
+   }
+  },
+  "show_label": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit popisek",
+    "en": "Show label"
+   }
+  }
+ },
+ "let": {
+  "lab": "show_label ? (label != '' ? label : t_n) : ''",
+  "hh": "!show_label && (!show_icon || icon == 'none') ? 0 : (szi <= 0 ? 0 : (szi == 1 ? (h >= 44 ? 14 : 0) : clamp(round(h * 0.22), 16, 72)))",
+  "ico": "show_icon && icon != 'none' && szi >= 2 ? (hh >= 24 ? round(hh * 0.8 / 4) * 4 : 16) : 0",
+  "lx": "ico > 0 ? ico + p : 0",
+  "gap": "hh > 0 ? p : 0",
+  "now_m": "jd(now_y, now_mo, now_d) * 1440 + now_h * 60 + now_mi",
+  "left": "t_t == 'active' && fin_ok ? max(0, isomin(fin_t) - now_m) : (t_t == 'paused' ? dmin(rem_t) : null)",
+  "total": "dmin(dur_t)",
+  "frac": "left != null && total != null && total > 0 ? clamp(1 - left / total, 0, 1) : 0",
+  "num": "!t_ok ? '–' : (t_t == 'idle' ? (tx('idle', lang == 'en' ? 'Idle' : 'Nečinný')) : (left == null ? '–' : (t_t == 'active' && left <= 0 ? (tx('done', lang == 'en' ? 'Done' : 'Hotovo')) : (left >= 60 ? cat(floor(left / 60), ':', two(round(left % 60))) : round(left)))))",
+  "unit": "t_ok && left != null && left < 60 && !(t_t == 'active' && left <= 0) ? 'min' : (left != null && left >= 60 ? 'h' : '')",
+  "sub": "0",
+  "bar": "t_t == 'active' || t_t == 'paused' ? (szi >= 2 ? 5 : 3) : 0",
+  "st": "t_t == 'paused' ? 'warn' : (t_t == 'active' && left != null && left <= 5 ? 'bad' : 'none')",
+  "ic": "st == 'none' ? info : tone(st)",
+  "pw": "w"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "hh > 0",
+   "children": [
+    {
+     "t": "if",
+     "cond": "ico > 0",
+     "children": [
+      {
+       "t": "icon",
+       "name": "icon",
+       "x": 0,
+       "y": "(hh - ico) / 2",
+       "size": "ico",
+       "color": "ic"
+      }
+     ]
+    },
+    {
+     "t": "text",
+     "text": "lab",
+     "x": "lx",
+     "y": "hh / 2",
+     "size": "fs(hh * 0.62)",
+     "maxw": "w - lx",
+     "color": "ink"
+    }
+   ]
+  },
+  {
+   "t": "bignum",
+   "x": 0,
+   "y": "hh + gap",
+   "w": "w",
+   "h": "h - hh - gap - bar - (bar > 0 ? p : 0) - sub",
+   "anchor": "szi <= 1 ? 'middle' : 'start'",
+   "text": "num",
+   "unit": "unit",
+   "color": "tonet(st)"
+  },
+  {
+   "t": "if",
+   "cond": "bar > 0",
+   "children": [
+    {
+     "t": "rect",
+     "x": 0,
+     "y": "h - bar",
+     "w": "w",
+     "h": "bar",
+     "stroke": "fg",
+     "sw": 1
+    },
+    {
+     "t": "if",
+     "cond": "frac > 0",
+     "children": [
+      {
+       "t": "rect",
+       "x": 1,
+       "y": "h - bar + 1",
+       "w": "(w - 2) * frac",
+       "h": "bar - 2",
+       "fill": "st == 'none' ? (pal == 'color' ? info : hot) : tone(st)"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "cat": "weather_time",
+ "kw": {
+  "cs": "časovač minutovka pečení pračka",
+  "en": "timer kitchen timer baking washer"
+ },
+ "feat": 0,
+ "texts": [
+  {
+   "key": "idle",
+   "label": {
+    "cs": "Text, když časovač neběží",
+    "en": "Text when idle"
+   },
+   "def": {
+    "cs": "Nečinný",
+    "en": "Idle"
+   }
+  },
+  {
+   "key": "done",
+   "label": {
+    "cs": "Text po doběhnutí",
+    "en": "Text when done"
+   },
+   "def": {
+    "cs": "Hotovo",
+    "en": "Done"
+   }
+  }
+ ],
+ "colors": [
+  "c_text",
+  "c_accent",
+  "c_bad",
+  "c_bg"
+ ]
+}

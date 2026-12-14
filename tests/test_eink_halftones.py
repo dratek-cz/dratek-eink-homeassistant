@@ -35,6 +35,7 @@ COMPONENT = ROOT / "custom_components" / "dratek_eink"
 PANEL = COMPONENT / "frontend" / "panel"
 COMPONENTS = PANEL / "panel-template-components.mixin.js"
 DEVICES = PANEL / "panel-devices.mixin.js"
+ENGINE = COMPONENT / "frontend" / "widgets" / "engine.js"
 PACKAGE = "dratek_halftone_test"
 
 # The inks, and the two alphas the component renderer used to draw them at.
@@ -92,6 +93,7 @@ class HalftoneMarkupTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.components = COMPONENTS.read_text(encoding="utf-8")
         cls.devices = DEVICES.read_text(encoding="utf-8")
+        cls.engine = ENGINE.read_text(encoding="utf-8")
 
     def test_the_erased_tints_do_not_come_back(self) -> None:
         for alpha in ("0.18", "0.22"):
@@ -99,17 +101,23 @@ class HalftoneMarkupTests(unittest.TestCase):
                 self.assertNotIn(f'fill-opacity="{alpha}"', self.components)
 
     def test_the_screens_are_one_panel_pixel(self) -> None:
-        # userSpaceOnUse against a viewBox of one unit per device pixel is the
-        # whole reason a dot is a dot rather than a blur: a pattern measured in
-        # objectBoundingBox units would rescale with the element.
-        self.assertIn('patternUnits="userSpaceOnUse"', self.components)
-        self.assertIn('width="1" height="1"', self.components)
+        # Charts and gauges are drawn by the widget interpreter now, and its
+        # shadeFill() owns the screens. userSpaceOnUse against a viewBox of one
+        # unit per device pixel is the whole reason a dot is a dot rather than a
+        # blur: a pattern measured in objectBoundingBox units would rescale
+        # with the element.
+        self.assertIn("function shadeFill(out, level, color, paper) {", self.engine)
+        self.assertIn('patternUnits="userSpaceOnUse"', self.engine)
+        self.assertIn('width="1" height="1"', self.engine)
+        self.assertIn('shape-rendering="crispEdges"', self.engine)
 
     def test_each_screen_gets_its_own_pattern_id(self) -> None:
-        # Several components are inlined into one designer document, and two
+        # Several widgets are inlined into one designer document, and two
         # <pattern> elements sharing an id make one paint the other's colour.
-        self.assertIn("HALFTONE_SERIAL += 1", self.components)
-        self.assertIn("`dratek-halftone-${", self.components)
+        # The id is made of everything that decides the pattern (level, ink,
+        # paper), so equal ids are equal patterns and different ones never clash.
+        self.assertIn("const ident = `ws-${level}-${color.slice(1)}-${paper ? paper.slice(1) : \"none\"}`;", self.engine)
+        self.assertIn("if (!(ident in out.defs)) {", self.engine)
 
     def test_overlays_are_blitted_on_whole_pixels_without_smoothing(self) -> None:
         # Resampling a one-pixel screen turns it straight back into the grey it
@@ -149,7 +157,20 @@ class HalftoneRenderTests(unittest.TestCase):
           import {{ templateComponentsMixin }} from {json.dumps(COMPONENTS.as_uri())};
           import {{ templateSvgMixin }} from {json.dumps((PANEL / "panel-template-svg.mixin.js").as_uri())};
           import {{ devicesMixin }} from {json.dumps(DEVICES.as_uri())};
-          const panel = Object.assign({{}}, templateSvgMixin, devicesMixin, templateComponentsMixin, {{
+          import {{ widgetsMixin }} from {json.dumps((PANEL / "panel-widgets.mixin.js").as_uri())};
+          import {{ setWidgets }} from {json.dumps((PANEL.parent / "widgets" / "registry.js").as_uri() + "?v=w3")};
+          import fs from "node:fs";
+          // The registry normally fetches the widget specs over HTTP; hand it
+          // the same files from disk (same module URL as the panel's import).
+          const widgetDir = {json.dumps(str(PANEL.parent / "widgets"))};
+          const widgetSpecs = {{}};
+          for (const file of fs.readdirSync(widgetDir + "/v2")) {{
+            if (!file.endsWith(".json") || ["icons.json", "index.json"].includes(file)) continue;
+            const spec = JSON.parse(fs.readFileSync(widgetDir + "/v2/" + file, "utf8"));
+            widgetSpecs[spec.id] = spec;
+          }}
+          setWidgets(widgetSpecs, Object.keys(widgetSpecs), JSON.parse(fs.readFileSync(widgetDir + "/icons.json", "utf8")));
+          const panel = Object.assign({{}}, templateSvgMixin, devicesMixin, widgetsMixin, templateComponentsMixin, {{
             _escape: (value) => String(value ?? ""),
             _displaySupportsYellow: () => false,
             _requestTemplateIcons: () => {{}},
@@ -172,7 +193,7 @@ class HalftoneRenderTests(unittest.TestCase):
             296, 128,
         )
         self.assertIn("<pattern ", markup)
-        self.assertIn("dratek-halftone-", markup)
+        self.assertIn("id=\"ws-", markup)
         self.assertNotIn("fill-opacity=", markup)
 
     def test_the_gauge_track_is_a_screen(self) -> None:

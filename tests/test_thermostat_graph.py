@@ -26,7 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "custom_components" / "dratek_eink"
 PANEL = COMPONENT / "frontend" / "panel"
-TEMPLATE = PANEL / "templates" / "thermostat.js"
+TEMPLATE = PANEL / "templates-v2" / "thermostat.js"
 DEVICES = PANEL / "panel-devices.mixin.js"
 TEMPLATE_SVG = PANEL / "panel-template-svg.mixin.js"
 RENDER = COMPONENT / "render.py"
@@ -40,7 +40,7 @@ class AutomationDeclarationsReachTheBindingTests(unittest.TestCase):
         self.devices = DEVICES.read_text(encoding="utf-8")
 
     def test_the_declaration_is_looked_up_by_id_not_read_off_the_card(self) -> None:
-        self.assertIn("DISPLAY_TEMPLATES_BY_ID", self.devices.splitlines()[1])
+        self.assertIn("DISPLAY_TEMPLATES_BY_ID", "\n".join(self.devices.splitlines()[:12]))
         self.assertIn("_templateAutomationDeclarations(template) {", self.devices)
         self.assertIn(
             'return DISPLAY_TEMPLATES_BY_ID[id]?.automation || template?.automation || null;',
@@ -94,12 +94,12 @@ class LiveDialTests(unittest.TestCase):
 
     def test_the_backend_scales_it_the_same_way(self) -> None:
         automation = AUTOMATION.read_text(encoding="utf-8")
-        self.assertIn('def _ratio_percent(state: Any, divisor: float, source: str = "") -> float:', automation)
+        self.assertIn('def _ratio_percent(state: Any, divisor: float, source: str = "", full: float = 0.0) -> float:', automation)
         self.assertIn('if source == "thermostat":', automation)
         self.assertIn("(current - low) / (high - low) * 100.0", automation)
         # And the declaration travels with the binding, or the backend has no
         # way to know this gauge is not an ordinary numeric one.
-        self.assertIn('source: entry.source === "thermostat" ? "thermostat" : "",', self.devices)
+        self.assertIn('source: ["thermostat", "power"].includes(entry.source) ? entry.source : "",', self.devices)
         self.assertIn('str(meter.get("source") or "")', automation)
 
     def test_a_thermostat_dial_matches_by_hand(self) -> None:
@@ -138,8 +138,8 @@ class HistoryCurveTests(unittest.TestCase):
 
     def test_the_template_declares_a_history_chart(self) -> None:
         self.assertIn("history: { variableIndex: 0, hours: 12, points: 24 }", self.template)
-        self.assertIn('group: "chart"', self.template)
-        self.assertIn("spark: { values: curve", self.template)
+        self.assertIn('c.widgetBlock("chart"', self.template)
+        self.assertIn("spark: { values: d.curve", self.template)
 
     def test_the_panel_asks_the_recorder(self) -> None:
         self.assertIn('type: "history/history_during_period"', self.devices)
@@ -158,17 +158,17 @@ class HistoryCurveTests(unittest.TestCase):
         # An entity excluded from history says nothing; flattening the row to
         # an empty rectangle would be worse than leaving what was drawn.
         self.assertIn(
-            'str(binding.get("fallback") or "[]")\n                    if series is None',
+            'str(binding.get("fallback") or "[]")\n                        if series is None',
             self.automation,
         )
 
     def test_the_row_is_cleared_and_redrawn_rather_than_left_painted(self) -> None:
         self.assertIn(
-            '["text", "ratio", "series", "history", "forecast", "calendar", "transit", "todo"]',
+            '["text", "ratio", "series", "history", "forecast", "calendar", "transit", "todo", "widget", "weather_icon"]',
             self.devices,
         )
         self.assertIn(
-            'return binding.get("type") in ("series", "ratio", "history", "forecast", "calendar", "transit", "todo")',
+            '"series", "ratio", "history", "forecast", "calendar", "transit", "todo", "widget", "weather_icon",',
             RENDER.read_text(encoding="utf-8"),
         )
 

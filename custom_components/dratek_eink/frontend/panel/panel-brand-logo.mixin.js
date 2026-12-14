@@ -10,13 +10,16 @@
 // Deliberately its own mixin rather than a branch inside panel-devices so the
 // broadcast flow stays separate from ordinary per-display template editing.
 
-import { DISPLAY_TEMPLATES_BY_ID } from "./templates/index.js";
+import { DISPLAY_TEMPLATES_BY_ID } from "./templates/index.js?v=thermostat-live-dial-1";
+import { renderBrandArt, resolveBrandVariant } from "./panel-brand-art.js?v=brand-art-1";
 
 export const BRAND_LOGO_TEMPLATE_ID = "dratek_logo";
 // How many times a display in this broadcast may be put back at the end of the
 // queue after a failed write. Must not exceed MAX_RETRY_BUDGET in
 // ws_sending.py, which clamps it anyway.
 export const BRAND_LOGO_RETRY_BUDGET = 3;
+// Which variant each display was last sent, remembered in this browser only.
+const BRAND_LOGO_VARIANT_STORAGE_KEY = "dratek-eink-brand-variants";
 
 // The lockup is dithered at every panel size. There used to be a height below
 // which it was not: the module's screen printed as plain white inside its black
@@ -75,35 +78,134 @@ export const brandLogoMixin = {
     return { x: box.x, y, width: right - box.x, height: bottom - y };
   },
 
-  // The dither is per palette as well as per size: a three-colour panel and a
-  // four-colour one need different error diffusion over the same pixels, and
-  // handing a BWR panel the BWRY bitmap prints the yellow as a dirty grey.
-  _brandLogoDitherSpec(stacked, width, height, device = this._device?.()) {
-    const w = Math.max(1, Math.round(width));
-    const h = Math.max(1, Math.round(height));
-    const source = this._brandLogoAsset(stacked);
-    const paletteKey = this._displayPaletteKey?.(device) || "bwr";
-    return { source, w, h, paletteKey, cacheKey: `${source}:${w}x${h}:${paletteKey}:logo-solid-10` };
+  // --------------------------------------------------- palette and variant ---
+
+  // The palette the logo is drawn in for the render in progress: a colour
+  // preview wins, a black-and-white panel is black and white (the general
+  // _displayPaletteKey files it under "bwr"), everything else follows the panel.
+  _brandLogoPaletteFor(device = this._device?.()) {
+    const preview = this._activePreviewPalette?.();
+    if (preview) return preview;
+    if (String(device?.palette || "") === "bw") return "bw";
+    return this._displayPaletteKey?.(device) || "bwr";
   },
 
-  // The yellow band along the bottom edge, and how tall it is.
-  //
-  // Every other template in the catalog closes its page with a solid red
-  // footer. This one has no footer to write into - it is a single full-bleed
-  // block - so it takes the same bar as pure colour. Yellow rather than red
-  // because the wordmark above it is already red and black, and a red bar under
-  // red type reads as one shape.
-  //
-  // A three-colour panel has no yellow pigment, so it gets no band at all -
-  // not a red one, which would be a different design, and not a dithered
-  // pretend-yellow, which is the speckle this template exists to avoid.
-  _brandLogoBandHeight(row, height, device = this._device?.()) {
-    if (row?.brandLogo?.band !== "yellow") return 0;
-    if ((this._displayPaletteKey?.(device) || "bwr") !== "bwry") return 0;
-    // The same 0.16 of the panel the stacked layout gives a footer row, so the
-    // bar sits where every other template has already taught the eye to expect
-    // one.
-    return Math.max(4, Math.round(height * 0.16));
+  // The same question asked from outside any render (dialog, send geometry):
+  // a synchronous null-preview scope keeps another card's preview palette out.
+  _brandLogoDevicePalette(device) {
+    const scope = this._pushRenderingDevice?.(device?.address, null);
+    try {
+      return this._brandLogoPaletteFor(device);
+    } finally {
+      if (scope) this._popRenderingDevice(scope);
+    }
+  },
+
+  _brandLogoStoredVariants() {
+    if (!this._brandLogoVariants) {
+      try {
+        const stored = JSON.parse(window.localStorage.getItem(BRAND_LOGO_VARIANT_STORAGE_KEY) || "{}");
+        this._brandLogoVariants = stored && typeof stored === "object" ? stored : {};
+      } catch (_error) {
+        this._brandLogoVariants = {};
+      }
+    }
+    return this._brandLogoVariants;
+  },
+
+  // The variant last sent to this display ("color" when none was).
+  _brandLogoStoredVariant(device) {
+    return this._brandLogoStoredVariants()[String(device?.address || "").toUpperCase()] || "color";
+  },
+
+  _brandLogoStoreVariant(address, variant) {
+    const key = String(address || "").toUpperCase();
+    if (!key) return;
+    const all = this._brandLogoStoredVariants();
+    if (variant && variant !== "color") all[key] = variant; else delete all[key];
+    try {
+      window.localStorage.setItem(BRAND_LOGO_VARIANT_STORAGE_KEY, JSON.stringify(all));
+    } catch (_error) { /* Browser storage can be disabled. */ }
+  },
+
+  // ----------------------------------------------------------- the bitmap ---
+
+  // Everything that decides the pixels, and nothing else: preview, gallery tile
+  // and send ask with the same spec and therefore get the same image.
+  _brandLogoSpec(stacked, width, height, palette, variant) {
+    const w = Math.max(1, Math.round(width));
+    const h = Math.max(1, Math.round(height));
+    const resolved = resolveBrandVariant(palette, variant);
+    const source = this._brandLogoAsset(stacked);
+    return { source, w, h, palette, variant: resolved, cacheKey: `${source}:${w}x${h}:${palette}:${resolved}:brand-1` };
+  },
+
+  _brandLogoSpecForSize(width, height, palette, variant) {
+    // The template itself decides which lockup a panel of this size gets.
+    const stacked = !!DISPLAY_TEMPLATES_BY_ID[BRAND_LOGO_TEMPLATE_ID]?.design({ width, height })?.[0]?.brandLogo?.stacked;
+    return this._brandLogoSpec(stacked, width, height, palette, variant);
+  },
+
+  _brandLogoBitmap(spec) {
+    const cached = this._brandLogoDitherCache?.get(spec.cacheKey);
+    if (cached) return Promise.resolve(cached);
+    this._brandLogoDitherPending ||= new Map();
+    let pending = this._brandLogoDitherPending.get(spec.cacheKey);
+    if (!pending) {
+      // The three-colour colour variant stays on the original pass, pixel for pixel.
+      const render = spec.palette === "bwr" && spec.variant === "color"
+        ? this._renderBrandLogoBitmapAtSize(spec.source, spec.w, spec.h)
+        : this._renderBrandLogoVariantBitmap(spec);
+      pending = render
+        .then((dataUrl) => {
+          this._rememberBrandLogoDither(spec.cacheKey, dataUrl);
+          return dataUrl;
+        })
+        .finally(() => this._brandLogoDitherPending.delete(spec.cacheKey));
+      this._brandLogoDitherPending.set(spec.cacheKey, pending);
+    }
+    return pending;
+  },
+
+  _brandLogoSourcePixels(source) {
+    this._brandLogoSources ||= new Map();
+    if (!this._brandLogoSources.has(source)) {
+      const loading = new Promise((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => {
+          const canvas = document.createElement("canvas");
+          canvas.width = image.naturalWidth || image.width;
+          canvas.height = image.naturalHeight || image.height;
+          const context = canvas.getContext("2d", { willReadFrequently: true });
+          context.drawImage(image, 0, 0);
+          resolve(context.getImageData(0, 0, canvas.width, canvas.height));
+        };
+        image.onerror = () => reject(new Error("Obrázek se nepodařilo načíst."));
+        image.src = source;
+      });
+      // A failed load must be retried next time, not remembered.
+      loading.catch(() => this._brandLogoSources.delete(source));
+      this._brandLogoSources.set(source, loading);
+    }
+    return this._brandLogoSources.get(source);
+  },
+
+  async _renderBrandLogoVariantBitmap(spec) {
+    const source = await this._brandLogoSourcePixels(spec.source);
+    const pixels = renderBrandArt({
+      source,
+      crop: this._brandLogoWordmarkCrop(source.width, source.height),
+      width: spec.w,
+      height: spec.h,
+      palette: spec.palette,
+      variant: spec.variant,
+      moduleRect: (width, height) => this._brandLogoModuleRect(width, height, source.width, source.height),
+    });
+    const canvas = document.createElement("canvas");
+    canvas.width = spec.w;
+    canvas.height = spec.h;
+    canvas.getContext("2d").putImageData(new ImageData(pixels, spec.w, spec.h), 0, 0);
+    return canvas.toDataURL("image/png");
   },
 
   // One cell for every panel. 8x8 is the smallest matrix that can place a light
@@ -286,50 +388,53 @@ export const brandLogoMixin = {
     });
   },
 
+  _brandLogoCurrentSpec(stacked, width, height, device = this._device?.()) {
+    return this._brandLogoSpec(stacked, width, height, this._brandLogoPaletteFor(device), this._brandLogoStoredVariant(device));
+  },
+
   _brandLogoDitherEntry(stacked, width, height, device = this._device?.()) {
-    const spec = this._brandLogoDitherSpec(stacked, width, height, device);
+    const spec = this._brandLogoCurrentSpec(stacked, width, height, device);
     return this._brandLogoDitherCache?.get(spec.cacheKey) || "";
   },
 
   // Non-blocking, for the interactive preview: the block that needs it is
   // synchronous, so the first pass draws blank and repaints when this lands.
   _requestBrandLogoDither(stacked, width, height, device = this._device?.()) {
-    const spec = this._brandLogoDitherSpec(stacked, width, height, device);
-    this._brandLogoDitherCache ||= new Map();
-    if (this._brandLogoDitherCache.has(spec.cacheKey)) return;
-    this._brandLogoDitherPending ||= new Set();
-    if (this._brandLogoDitherPending.has(spec.cacheKey)) return;
-    this._brandLogoDitherPending.add(spec.cacheKey);
-    // "contain": a logo may be letterboxed but never cropped.
-    this._renderBrandLogoBitmapAtSize(spec.source, spec.w, spec.h)
-      .then((dataUrl) => {
-        this._rememberBrandLogoDither(spec.cacheKey, dataUrl);
+    const spec = this._brandLogoCurrentSpec(stacked, width, height, device);
+    if (this._brandLogoDitherCache?.has(spec.cacheKey) || this._brandLogoDitherPending?.has(spec.cacheKey)) return;
+    this._brandLogoBitmap(spec)
+      .then(() => {
         this._scheduleTemplateIconRepaint?.();
+        this._refreshBrandLogoPreviews();
       })
-      .catch(() => {})
-      .finally(() => this._brandLogoDitherPending.delete(spec.cacheKey));
+      .catch(() => {});
+  },
+
+  // A repaint alone does not reach the gallery tile: its markup is the same
+  // empty slot as before, so the render keeps the old node with its blank
+  // drawing. The slot is filled again in place.
+  _refreshBrandLogoPreviews() {
+    const nodes = this.shadowRoot?.querySelectorAll('[data-template-catalog-preview="dratek_logo"]') || [];
+    if (!nodes.length) return;
+    nodes.forEach((node) => { delete node.dataset.templatePreviewReady; });
+    this._bindLazyTemplateCatalogPreviews?.();
   },
 
   _rememberBrandLogoDither(cacheKey, dataUrl) {
     this._brandLogoDitherCache ||= new Map();
     this._brandLogoDitherCache.set(cacheKey, dataUrl);
-    if (this._brandLogoDitherCache.size > 8) {
+    // Room for a shelf of different panels, their variants and orientations.
+    if (this._brandLogoDitherCache.size > 64) {
       this._brandLogoDitherCache.delete(this._brandLogoDitherCache.keys().next().value);
     }
   },
 
-  // Blocking counterpart for the send path: a broadcast must never go out as a
-  // blank panel because the dither had not finished yet.
+  // Blocking counterpart for the template rasteriser: it must never produce a
+  // blank panel because the bitmap had not finished yet.
   async _preloadBrandLogoDither(rows, width, height, device = this._device?.()) {
     const row = (rows || []).find((entry) => entry?.brandLogo);
     if (!row) return;
-    // The band is drawn by the block, not by the dither, so the artwork is
-    // rasterised into what is left of the panel above it.
-    const logoHeight = Math.max(1, height - this._brandLogoBandHeight(row, height, device));
-    const spec = this._brandLogoDitherSpec(!!row.brandLogo.stacked, width, logoHeight, device);
-    if (this._brandLogoDitherCache?.has(spec.cacheKey)) return;
-    const dataUrl = await this._renderBrandLogoBitmapAtSize(spec.source, spec.w, spec.h);
-    this._rememberBrandLogoDither(spec.cacheKey, dataUrl);
+    await this._brandLogoBitmap(this._brandLogoCurrentSpec(!!row.brandLogo.stacked, width, height, device));
   },
 
   _brandLogoTemplateCard() {
@@ -370,7 +475,9 @@ export const brandLogoMixin = {
   // is left alone; send the logo to it from its own settings if wiping it is
   // genuinely what you meant.
   _brandLogoTargets() {
-    return this._brandLogoKnownDisplays().filter((device) => !this._brandLogoDisplayInUse(device));
+    // A bulk send never overwrites a locked display, so it is no target either.
+    return this._brandLogoKnownDisplays().filter((device) =>
+      !this._brandLogoDisplayInUse(device) && !this._isDisplayLocked?.(device));
   },
 
   // Orientation and transform are per display, taken from that display's own
@@ -387,40 +494,6 @@ export const brandLogoMixin = {
       height: portrait ? Math.max(base.width, base.height) : Math.min(base.width, base.height),
       transform: draft.display_transform || "rotate_cw",
     };
-  },
-
-  // Cancels this display's waiting transfers so the logo is not queued behind
-  // whatever was already lined up for it.
-  //
-  // Only "queued" jobs - the queue deliberately refuses to cancel one that is
-  // already "writing", because cutting a BLE transfer mid-block leaves the
-  // display's controller stuck in RECEIVE (see async_cancel_job in queue.py).
-  // Such a job finishes and is then overwritten by the logo, which is the right
-  // outcome anyway. A cancel that comes back refused is not a failure of the
-  // reset either way.
-  async _brandLogoCancelQueuedJobs(address) {
-    const target = String(address || "").toUpperCase();
-    let snapshot = null;
-    try {
-      snapshot = await this._hass.callWS({ type: "dratek_eink/queue/list" });
-    } catch (_error) {
-      return 0;
-    }
-    const pending = (snapshot?.jobs || []).filter((job) =>
-      String(job?.address || "").toUpperCase() === target
-      && String(job?.status || "") === "queued"
-    );
-    let cancelled = 0;
-    for (const job of pending) {
-      try {
-        const result = await this._hass.callWS({ type: "dratek_eink/queue/cancel", job_id: job.id });
-        if (result?.ok) cancelled += 1;
-      } catch (_error) {
-        // Already finished, already gone - either way there is nothing left to
-        // cancel and the send below is what actually matters.
-      }
-    }
-    return cancelled;
   },
 
   async _brandLogoCancelAllQueuedJobs(devices) {
@@ -461,20 +534,20 @@ export const brandLogoMixin = {
     }
   },
 
-  async _brandLogoRenderFor(device, template) {
+  // The image that goes to the display is the very bitmap the previews show: it
+  // is already at the panel's size and in the panel's inks, so it is not laid
+  // out or quantised a second time.
+  async _brandLogoRenderFor(device, variant = this._brandLogoStoredVariant(device)) {
     const { width, height } = this._brandLogoSendGeometry(device);
-    // Scopes every palette lookup inside the renderer to this display, so a
-    // three-colour panel is not drawn with the four-colour decisions of
-    // whichever display happens to be selected in the UI. A broadcast renders
-    // every display in turn, so these scopes overlap - see _pushRenderingDevice
-    // for why that rules out save-and-restore.
-    return this._withRenderingDevice(device?.address, () =>
-      this._rasterizeDisplayTemplateSvg([template], width, height, "single", null));
+    return this._brandLogoBitmap(this._brandLogoSpecForSize(width, height, this._brandLogoDevicePalette(device), variant));
   },
 
-  async _brandLogoSendTo(device, template) {
+  async _brandLogoSendTo(device, template, options = {}) {
     const { portrait, transform } = this._brandLogoSendGeometry(device);
-    const image = await this._brandLogoRenderFor(device, template);
+    // One requested variant for the whole selection; each display resolves it
+    // against its own palette (a black-and-white one always prints black and white).
+    const variant = options.variant || this._brandLogoStoredVariant(device);
+    const image = await this._brandLogoRenderFor(device, variant);
     const payload = {
       address: device.address,
       sdk_type: Number(device.sdk_type),
@@ -509,6 +582,12 @@ export const brandLogoMixin = {
       // by the time the rest of the shelf has been written, whatever was busy
       // is free. See TransferQueue._requeue_if_it_failed.
       retry_budget: BRAND_LOGO_RETRY_BUDGET,
+      // Set by the Drátek picker when the display is locked right afterwards:
+      // its automation then stays configured (dormant) instead of being cleared.
+      keep_automation: options.keepAutomation === true,
+      // Only for a locked display the user chose to overwrite in this one send: the
+      // backend lets this request (and its queue retries) through; the lock stays.
+      ...(options.overrideLock === true ? { override_lock: true } : {}),
       // No `automation` key at all, which is what makes the send itself clear
       // whatever automatic update the display had (see
       // _clear_previous_entity_automation in ws_sending.py). The explicit
@@ -519,6 +598,7 @@ export const brandLogoMixin = {
     // gateways and can fall back to another route when one fails.
     const result = await this._sendLocalDisplayDesignChunked(payload);
     if (result?.ok === false) throw new Error(result.error || "Odeslání se nezdařilo.");
+    this._brandLogoStoreVariant(device.address, variant);
     this._rememberBrandLogoPreview(device, image, portrait);
     return result;
   },
@@ -543,13 +623,15 @@ export const brandLogoMixin = {
       preview_height: height,
       preview_orientation: portrait ? "portrait" : "landscape",
       sent_template_ids: [BRAND_LOGO_TEMPLATE_ID],
+      // The logo is not an editor template: nothing to restore in the detail.
+      sent_template_config: null,
     };
   },
 
   _brandLogoConfirmationText(count, skipped = 0) {
     return `Odeslat logo Drátek na ${count} volných displejů?\n\n`
       + (skipped
-        ? `${skipped} displejů se přeskočí - už na nich něco je (jmenovky, cenovky a podobně). `
+        ? `${skipped} displejů se přeskočí - už na nich něco je (jmenovky, cenovky a podobně) nebo jsou zamčené. `
           + "Pokud chcete logo i na některý z nich, pošlete mu ho z jeho vlastního nastavení.\n\n"
         : "")
       + "U každého odeslaného displeje se nejdřív zruší automatická aktualizace a zruší se jeho čekající úlohy ve frontě. "
@@ -577,7 +659,7 @@ export const brandLogoMixin = {
   // queued, some displays refused, and the loop itself dying partway down the
   // list. The last one is the one that mattered and the one that was invisible.
   _brandLogoBroadcastOutcome(sent, total, failures, reachedEveryDisplay, skipped = 0) {
-    const untouched = skipped ? ` ${skipped} displejů bylo přeskočeno, protože už na nich něco je.` : "";
+    const untouched = skipped ? ` ${skipped} displejů bylo přeskočeno, protože už na nich něco je nebo jsou zamčené.` : "";
     if (!reachedEveryDisplay) {
       return {
         ok: false,
@@ -631,6 +713,10 @@ export const brandLogoMixin = {
   // one thing that matters here: submitting in list order means the queue is
   // written in list order.
   async _broadcastBrandLogoToAllDisplays() {
+    // One path only: the picker, with every selectable (unlocked, supported) display ticked.
+    // Displays that already carry content are NOT skipped any more; the confirmation says
+    // how many will be overwritten. The code below is the fallback if the picker is missing.
+    if (this._dkOpen) { this._dkOpen({ mode: "send", preselectAll: true }); return; }
     if (this._brandLogoBroadcasting || !this._hass) return;
     const template = this._brandLogoTemplateCard();
     if (!template) return;
@@ -663,12 +749,12 @@ export const brandLogoMixin = {
       // display answered" is a fault to chase, "every display is already doing
       // a job" is the safety net working.
       this._templateSendResult = skipped
-        ? { ok: false, message: `Žádný volný displej - na všech ${skipped} už něco je. Logo jim pošlete jednotlivě z jejich nastavení.` }
+        ? { ok: false, message: `Žádný volný displej - na všech ${skipped} už něco je nebo jsou zamčené. Logo jim pošlete jednotlivě z jejich nastavení.` }
         : { ok: false, message: "Není známý žádný displej, kam logo poslat." };
       this._render();
       return;
     }
-    if (!confirm(this._brandLogoConfirmationText(targets.length, skipped))) return;
+    if (!confirm(this._nativeText(this._brandLogoConfirmationText(targets.length, skipped)))) return;
 
     this._brandLogoBroadcasting = true;
     const failures = [];

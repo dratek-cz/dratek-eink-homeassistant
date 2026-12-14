@@ -31,19 +31,23 @@ class FrontendTriggerModeWiringTests(unittest.TestCase):
         self.storage = (PANEL / "panel-storage.mixin.js").read_text(encoding="utf-8")
 
     def test_settings_dialog_offers_the_three_modes(self) -> None:
-        # The picker moved out of the designer and onto each automation's own
-        # card in the Automations tab - see RefreshControlPlacementTests in
-        # test_panel_theme_and_layout.py for the full placement pin.
-        self.assertIn("_automationTriggerSelect(automation) {", self.automations)
+        # The picker lives on each automation's own card.
+        # (now three radio buttons - "Při změně hodnoty" / "Podle času" / "Obojí" -
+        # in the controls shared by the automation card and the display page)
+        self.assertIn("_renderAutomationControls(selected, busy) {", self.automations)
+        self.assertIn('data-automation-choice="trigger"', self.automations)
         for value in ('"both"', '"change_only"', '"interval_only"'):
             with self.subTest(value=value):
                 self.assertIn(value, self.automations)
         self.assertNotIn("_renderRefreshTriggerModeSelect", self.devices)
 
     def test_change_handler_persists_the_chosen_mode_into_the_draft(self) -> None:
-        self.assertIn("data-device-refresh-trigger-mode", self.inspector)
-        self.assertIn("draft.refresh_trigger_mode = mode;", self.inspector)
-        self.assertIn("this._scheduleDraftSave();", self.inspector)
+        # The choice is made on the automation's own card: it goes to the backend
+        # and into the open editor's fields and the stored draft (a draft keeps a
+        # copy that every draft save would otherwise push back over the choice).
+        self.assertIn('type: "dratek_eink/automations/update_trigger_mode"', self.automations)
+        self.assertIn("this._rememberAutomationRefreshSetting(address, { refresh_trigger_mode: value });", self.automations)
+        self.assertIn("if (mode) draft.refresh_trigger_mode = mode;", self.automations)
 
     def test_draft_round_trip_reads_and_writes_the_mode(self) -> None:
         self.assertIn("this._refreshTriggerMode = ", self.projects)
@@ -51,7 +55,10 @@ class FrontendTriggerModeWiringTests(unittest.TestCase):
         self.assertIn('refresh_trigger_mode: "both",', self.storage)
 
     def test_manual_send_carries_the_mode_into_the_automation_config(self) -> None:
-        self.assertIn("refresh_trigger_mode: [\"both\", \"change_only\", \"interval_only\"].includes(this._refreshTriggerMode)", self.devices)
+        self.assertIn("_automationRefreshSettings(bindings) {", self.devices)
+        self.assertIn('let mode = ["both", "change_only", "interval_only"].includes(this._refreshTriggerMode) ? this._refreshTriggerMode : "interval_only";', self.devices)
+        self.assertIn("return { refresh_interval_seconds: seconds, refresh_trigger_mode: mode };", self.devices)
+        self.assertIn("...this._automationRefreshSettings(bindings),", self.devices)
 
 
 _NODE_SCRIPT = """
@@ -86,9 +93,9 @@ class CardEditSurvivesDraftSaveTests(unittest.TestCase):
     def test_card_edit_updates_editor_fields_and_stored_draft(self) -> None:
         import json
 
+        # The mixin imports its sibling modules, so it is loaded in place.
+        module = PANEL / "panel-automations.mixin.js"
         with tempfile.TemporaryDirectory() as tmp:
-            module = Path(tmp) / "automations.mjs"
-            shutil.copyfile(PANEL / "panel-automations.mixin.js", module)
             script = Path(tmp) / "run.mjs"
             script.write_text(_NODE_SCRIPT % {"mixin": json.dumps(module.as_uri())}, encoding="utf-8")
             out = subprocess.run(
@@ -103,8 +110,8 @@ class CardEditSurvivesDraftSaveTests(unittest.TestCase):
     def test_handlers_and_draft_apply_use_the_backend_value(self) -> None:
         automations = (PANEL / "panel-automations.mixin.js").read_text(encoding="utf-8")
         projects = (PANEL / "panel-projects.mixin.js").read_text(encoding="utf-8")
-        self.assertIn("this._rememberAutomationRefreshSetting(address, { refresh_trigger_mode: select.value });", automations)
-        self.assertIn("this._rememberAutomationRefreshSetting(address, { refresh_interval_seconds: Number(select.value) });", automations)
+        self.assertIn("this._rememberAutomationRefreshSetting(address, { refresh_trigger_mode: value });", automations)
+        self.assertIn("this._rememberAutomationRefreshSetting(address, { refresh_interval_seconds: Number(value) });", automations)
         self.assertIn("this._adoptAutomationRefreshSettings();", automations)
         self.assertIn("this._adoptAutomationRefreshSettings?.();", projects)
 
@@ -120,7 +127,11 @@ class BackendTriggerModeWiringTests(unittest.TestCase):
         self.assertIn("async def async_set_refresh_trigger_mode(", self.automation)
 
     def test_tick_and_state_change_and_listener_all_check_the_mode(self) -> None:
-        self.assertIn('if self._refresh_trigger_mode(config) == "change_only":', self.automation)
+        # The tick and the listener go through the *effective* mode: the built-in
+        # weather has nothing to watch, so "change_only" is refreshed by time there.
+        self.assertIn("def _effective_refresh_trigger_mode(config", self.automation)
+        self.assertIn('if self._effective_refresh_trigger_mode(config) == "change_only":', self.automation)
+        self.assertIn('or self._effective_refresh_trigger_mode(config) == "change_only"', self.automation)
         self.assertIn('if self._refresh_trigger_mode(config) == "interval_only":', self.automation)
         self.assertIn('if self._refresh_trigger_mode(config) != "interval_only"', self.automation)
 

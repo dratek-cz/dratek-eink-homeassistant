@@ -2,6 +2,39 @@
 
 Všechny významné změny a historie verzí v projektu DRATEK eInk.
 
+## [1.1.0-beta.2] - 2026-12-14
+
+Předběžné vydání (pre-release). Nová hlavní řada 1.1 s přepracovaným panelem. HACS ji nabídne jen těm, kdo mají u tohoto repozitáře zapnuté beta verze. Po aktualizaci restartujte Home Assistant a v prohlížeči obnovte panel (Ctrl+F5). Data se nemigrují.
+
+### Přidáno
+
+- **Zámek displeje.** Zamčený displej se nepřepisuje ručně ani automaticky z jiných zdrojů. Obnova dat již zobrazené šablony běží dál. Odeslání na zamčený displej lze výslovně potvrdit.
+- **Nástroje pro vývojáře** (Pokročilé → Hromadné akce): odemknout nebo zamknout všechny displeje, vyčistit všechny displeje, odeslat šablonu Drátek na všechny včetně zamčených.
+- **Watchdog gateway.** Rozpozná zaseknutou gateway (prázdné skeny, nedostupné HTTP, série selhání BLE). Automatický a preventivní restart je ve výchozím stavu vypnutý, má limity restartů a volitelnou chytrou zásuvku.
+- **Nové widgety a barevné varianty** v designeru, jednodušší nastavení barev, pozic, ikon a textů, použité i v hotových šablonách (šablony v2).
+- **Meteoradar na displejích s málem barev** se kreslí jemným ditheringem místo hrubých skvrn. Náhledy v panelu jsou při zmenšení hladší, odesílaný obraz se tím nemění.
+- **Panel:** nová stránka Pokročilé v přehledné mřížce, karta „Právě na displeji“ s tlačítky Nastavit šablonu a Upravit rozložení šablony, barevné záložky displejů, ukazatel průběhu na horním okraji karty, upozornění na slabý signál se zpožděním (netrhá se při krátkých výpadcích), sjednocené zobrazení gateway na kartách.
+- Anglické překlady konfiguračního dialogu a panelu (`translations/en.json`).
+
+### Opraveno
+
+- Zdvojené „°C“ u šablon s automatickou aktualizací.
+- Počasí na malých displejích: zkracování data, času a větru, překrývání ikon na úzkém displeji. Odpad: přetékání hlavního údaje do zápatí.
+- Vyhledávání zastávek v Dopravě: řádky výsledků se překrývaly.
+- Příkazy sériového portu přijímaly libovolný port, nově platí stejná kontrola jako při flashování.
+- Gateway s neplatnou adresou vrací `invalid_host`, gateway s neúplnými daty už neshodí hledání tras ani sken.
+- Staré trasy displeje přes gateway se po výpadku skenu zahodí po 30 minutách.
+- Senzor „Dostupnost“ zůstával zapnutý po zmizení displeje; senzor „Nastavené displeje“ už nezatěžuje databázi recorderu.
+- Selhání jednoho kroku při ukončení integrace už nepřeskočí zbývající kroky; cache konceptů je omezena na 16 MB.
+- Příkaz `dratek_eink/features` vyžaduje oprávnění administrátora.
+- Panel: únik posluchačů událostí, zablokované rolování po odchodu z panelu, přehled „Gatewaye online: žádná“, řazení „Displej 10“ před „Displej 2“, chybějící anglické překlady.
+
+### Známá omezení
+
+- Typy displejů 78, 142, 270 a 302 se balí čtyřbarevně, ale panel je bere jako černobílé s červenou (obraz je správný, nelze zvolit žlutou).
+- Na nejmenších displejích (104×212, 212×104, 128×296, 250×128) jsou některé popisky zkrácené.
+- Změny jsou ověřeny v testovacím prostředí (1549 testů, mock panel), ne na všech typech reálných displejů.
+
 ## [1.0.5-beta.3] - 2026-10-21
 
 Předběžné vydání. Obsahem totožné s 1.0.5-beta.2 a navíc dočištění starých dat.

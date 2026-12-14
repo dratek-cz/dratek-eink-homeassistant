@@ -1,0 +1,134 @@
+{
+ "id": "countdown",
+ "group": "time",
+ "icon": "calendar-star",
+ "time": true,
+ "title": {
+  "cs": "Počítadlo dní",
+  "en": "Day countdown"
+ },
+ "desc": {
+  "cs": "Kolik dní zbývá do data (svoz odpadu, narozeniny, dovolená).",
+  "en": "Days left until a date (waste collection, birthday, holiday)."
+ },
+ "min": [
+  72,
+  32
+ ],
+ "rec": [
+  148,
+  64
+ ],
+ "slots": {},
+ "props": {
+  "label": {
+   "type": "text",
+   "default": "Do Vánoc",
+   "section": "data",
+   "label": {
+    "cs": "Popisek",
+    "en": "Label"
+   }
+  },
+  "date": {
+   "type": "date",
+   "default": "2026-12-24",
+   "section": "data",
+   "label": {
+    "cs": "Datum",
+    "en": "Date"
+   }
+  },
+  "icon": {
+   "type": "icon",
+   "default": "calendar-star",
+   "section": "look",
+   "label": {
+    "cs": "Ikona",
+    "en": "Icon"
+   }
+  },
+  "show_icon": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit ikonu",
+    "en": "Show icon"
+   }
+  },
+  "alert": {
+   "type": "int",
+   "default": 3,
+   "section": "data",
+   "label": {
+    "cs": "Zvýraznit, když zbývá dní",
+    "en": "Highlight when days left"
+   },
+   "min": 0,
+   "max": 30
+  }
+ },
+ "let": {
+  "lab": "label",
+  "days": "jd(dpart(date, 0), dpart(date, 1), dpart(date, 2)) - jd(now_y, now_mo, now_d)",
+  "hh": "szi <= 0 ? 0 : (szi == 1 ? (h >= 44 ? 14 : 0) : clamp(round(h * 0.22), 16, 72))",
+  "ico": "show_icon && szi >= 2 ? (hh >= 24 ? round(hh * 0.8 / 4) * 4 : 16) : 0",
+  "lx": "ico > 0 ? ico + p : 0",
+  "gap": "hh > 0 ? p : 0",
+  "sub": "0",
+  "bar": "0",
+  "num": "days < 0 ? '–' : (days == 0 ? (lang == 'en' ? 'Today' : 'Dnes') : str(days))",
+  "unit": "days <= 0 ? '' : (lang == 'en' ? (days == 1 ? 'day' : 'days') : (days == 1 ? 'den' : (days <= 4 ? 'dny' : 'dní')))",
+  "st": "days < 0 ? 'none' : (days <= alert ? 'bad' : 'none')",
+  "ic": "st == 'none' ? info : tone(st)"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "hh > 0",
+   "children": [
+    {
+     "t": "if",
+     "cond": "ico > 0",
+     "children": [
+      {
+       "t": "icon",
+       "name": "icon",
+       "x": 0,
+       "y": "(hh - ico) / 2",
+       "size": "ico",
+       "color": "ic"
+      }
+     ]
+    },
+    {
+     "t": "text",
+     "text": "lab",
+     "x": "lx",
+     "y": "hh / 2",
+     "size": "fs(hh * 0.62)",
+     "maxw": "w - lx",
+     "color": "ink"
+    }
+   ]
+  },
+  {
+   "t": "bignum",
+   "x": 0,
+   "y": "hh + gap",
+   "w": "w",
+   "h": "h - hh - gap - bar - (bar > 0 ? p : 0) - sub",
+   "anchor": "szi <= 1 ? 'middle' : 'start'",
+   "text": "num",
+   "unit": "unit",
+   "color": "tonet(st)"
+  }
+ ],
+ "cat": "weather_time",
+ "kw": {
+  "cs": "odpočet dny do svátky svoz odpadu dovolená",
+  "en": "countdown days until holiday waste collection"
+ },
+ "feat": 0
+}

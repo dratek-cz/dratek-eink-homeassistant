@@ -13,8 +13,16 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, PANEL_VERSION
+from .display_locks import (
+    LOCK_ERROR_CODE,
+    LOCK_ERROR_TEXT,
+    LOCK_OVERRIDE,
+    async_is_display_locked,
+)
 from .radio import async_radio_slot
 from .routing import route_preference_key, route_rssi
+from .transfer_progress import StepLogLevels, finish_progress, observe_log_line, start_progress
+from .virtual_displays import VIRTUAL_TRANSPORT_NAME, is_virtual_address
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -58,6 +66,10 @@ GATEWAY_BACKOFF_SECONDS = 180
 GATEWAY_BACKOFF_MAX_SECONDS = 1800
 LEGACY_COMPLETION_TIMEOUT_MARKER = "waiting for the display to confirm the completed refresh"
 # What both transports log when the controller acknowledges the whole image.
+INTERRUPTED_BY_RESTART_ERROR = (
+    "Transfer interrupted by a Home Assistant restart; the display may show a partly "
+    "written image. The complete image is sent again on the next write."
+)
 DISPLAY_RECEIPT_CONFIRMED_MARKER = "Display confirmed that the complete image was received."
 RETRYABLE_BLUETOOTH_ERROR_MARKERS = (
     "available connection slot",
@@ -213,6 +225,18 @@ class TransferQueue:
                 if not isinstance(stored_job, dict):
                     continue
                 job = dict(stored_job)
+                if job.get("status") in {"queued", "writing"}:
+                    # The task that was carrying this job died with the previous
+                    # process. Left as "writing" it looked like an unfinished
+                    # transfer for ever (and never as the half-sent image it
+                    # may really have been). It is a failure, said plainly; the
+                    # next refresh writes the complete image again.
+                    job["status"] = "failed"
+                    job["error"] = INTERRUPTED_BY_RESTART_ERROR
+                    job["finished_at"] = int(time.time())
+                    job["confirmed"] = False
+                    job["log"] = [*list(job.get("log") or []), INTERRUPTED_BY_RESTART_ERROR][-80:]
+                    repaired_history = True
                 if (
                     job.get("status") == "failed"
                     and LEGACY_COMPLETION_TIMEOUT_MARKER in str(job.get("error") or "").lower()
@@ -246,6 +270,34 @@ class TransferQueue:
     ) -> dict[str, Any]:
         await self._ensure_loaded()
         normalized_address = address.upper()
+        # Last line of defence for the display lock (display_locks.py): the
+        # websocket commands refuse earlier, this catches any other caller. The
+        # lock protects the display's content against *other* content; the
+        # automatic refresh of what is already on it ("entity_update") keeps
+        # running. A retry (attempt > 1) continues work that was accepted while
+        # the display was still open, and a send the user explicitly confirmed
+        # (override_lock) passes.
+        if (
+            attempt == 1
+            and operation != "entity_update"
+            and not LOCK_OVERRIDE.get()
+            and await async_is_display_locked(self.hass, normalized_address)
+        ):
+            return {
+                "ok": False,
+                "address": normalized_address,
+                "error": LOCK_ERROR_TEXT,
+                "error_code": LOCK_ERROR_CODE,
+                "log": [],
+            }
+        if is_virtual_address(normalized_address):
+            # Virtual test display (virtual_displays.py): the write is simulated,
+            # so it gets a private resource instead of the local radio slot or a
+            # real gateway's lock, and no route is ever chosen for it.
+            resource = f"virtual:{normalized_address}"
+            transport_type = "gateway"
+            transport_name = VIRTUAL_TRANSPORT_NAME
+            rebind = None
         job = {
             "id": uuid.uuid4().hex[:12],
             "resource": resource,
@@ -687,10 +739,21 @@ class TransferQueue:
         # only thing that can have gone wrong.
         gateway_side_failure = False
 
+        step_levels = StepLogLevels()
+
         def add_log(message: str) -> None:
+            # The job log (shown in the panel, exported as the protocol) always
+            # keeps every line. Only the level of the Home Assistant log line
+            # depends on what the line says: steps are INFO, per-block lines
+            # DEBUG, and only real problems stay WARNING/ERROR.
             job["log"].append(str(message))
             job["log"] = job["log"][-80:]
-            _LOGGER.warning("[%s] %s", job["address"], message)
+            # In-memory progress for the panel; no storage write per block.
+            try:
+                observe_log_line(job, message)
+            except Exception:  # observation must never disturb a transfer
+                _LOGGER.debug("Progress tracking skipped a log line", exc_info=True)
+            _LOGGER.log(step_levels.level(message), "[%s] %s", job["address"], message)
 
         skipped: dict[str, Any] | None = None
 
@@ -710,6 +773,7 @@ class TransferQueue:
                 if self._should_skip_automatic_update(job):
                     skipped = await self._skip_automatic_update(job)
                     return skipped
+                start_progress(job)
                 # A shelf-wide send puts every display on one gateway at once,
                 # and that gateway writes them one at a time. Saying so turns
                 # "nothing happened for ten minutes" into a queue position.
@@ -778,6 +842,17 @@ class TransferQueue:
             else:
                 job["status"] = "succeeded"
                 job["confirmed"] = self._display_confirmed_receipt(job)
+                finish_progress(job, True)
+                acked = (job.get("progress") or {}).get("blocks_acked")
+                if acked is not None and not job["confirmed"]:
+                    # finish_progress fills the bar to 100 % on success; this is
+                    # what was really observed, so an unconfirmed "success" that
+                    # saw only part of the blocks can be told from a clean one.
+                    add_log(
+                        f"Warning: the transfer was reported as finished but only {acked}/"
+                        f"{job['progress'].get('blocks_total')} blocks were observed and the "
+                        "display did not confirm the complete image."
+                    )
         except asyncio.CancelledError:
             # CancelledError derives from BaseException, not Exception, so it
             # used to sail straight past the handler below with the job still
@@ -1175,6 +1250,14 @@ class TransferQueue:
         await self._save_history()
         return result
 
+    def async_forget_failures(self, addresses: set[str], resources: set[str]) -> None:
+        """Drop the backoffs a gateway that was out of order has earned others."""
+        for address in addresses:
+            self._last_failure_at.pop(str(address).upper(), None)
+        for resource in resources:
+            self._gateway_failure_at.pop(resource, None)
+            self._gateway_failure_streak.pop(resource, None)
+
     def _prune(self) -> None:
         # A job that outlived its own timeout without finalising is counted with
         # the completed ones here, so it ages out of history instead of being
@@ -1245,6 +1328,16 @@ class TransferQueue:
         self._save_pending = task
         self._background_tasks.add(task)
         task.add_done_callback(self._background_tasks.discard)
+
+    async def async_flush(self) -> None:
+        """Write a coalesced history save that is still waiting (stop / unload).
+
+        The debounced task would otherwise be cancelled or abandoned with the
+        finished jobs of the last few seconds unwritten.
+        """
+        pending = self._save_pending
+        if self._loaded and pending is not None and not pending.done():
+            await self._save_history()
 
     async def _save_history(self) -> None:
         async with self._save_lock:

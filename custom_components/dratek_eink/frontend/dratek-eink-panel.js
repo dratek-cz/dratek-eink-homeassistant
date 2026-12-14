@@ -1,25 +1,49 @@
-import { brandLogoMixin } from "./panel/panel-brand-logo.mixin.js";
-import { storageMixin } from "./panel/panel-storage.mixin.js?v=per-display-isolation-1";
-import { queueMixin } from "./panel/panel-queue.mixin.js?v=waiting-for-display-1";
-import { automationsMixin } from "./panel/panel-automations.mixin.js?v=queued-write-cancel-1";
-import { gatewayMixin } from "./panel/panel-gateway.mixin.js?v=system-alerts-1";
-import { devicesMixin } from "./panel/panel-devices.mixin.js?v=radar-slot-geometry-1";
-import { projectsMixin } from "./panel/panel-projects.mixin.js?v=per-display-isolation-1";
+import { navigationMixin } from "./panel/panel-navigation.mixin.js?v=virtual-1";
+import { parityMixin } from "./panel/panel-parity.mixin.js?v=redesign-14";
+import { gatewayWizardMixin } from "./panel/panel-gateway-wizard.mixin.js?v=redesign-21";
+import { displayDetailMixin } from "./panel/panel-display-detail.mixin.js?v=virtual-1-tpl2-cp1-lk1";
+import { sendingMixin } from "./panel/panel-sending.mixin.js?v=redesign-22";
+import { wizardMixin } from "./panel/panel-wizard.mixin.js?v=redesign-11";
+import { brandLogoMixin } from "./panel/panel-brand-logo.mixin.js?v=base-lk1";
+import { overviewMixin } from "./panel/panel-overview.mixin.js?v=virtual-1-bz1-lk1";
+import { storageMixin } from "./panel/panel-storage.mixin.js?v=virtual-1";
+import { queueMixin } from "./panel/panel-queue.mixin.js?v=waiting-for-display-1-lk1";
+import { automationsMixin } from "./panel/panel-automations.mixin.js?v=redesign-22-lk1";
+import { mapMixin } from "./panel/panel-map.mixin.js?v=redesign-22";
+import { gatewayMixin } from "./panel/panel-gateway.mixin.js?v=redesign-22-wd2";
+import { devicesMixin } from "./panel/panel-devices.mixin.js?v=redesign-22-tpl2-cp1-bz1-mr1-w1-lk1-pv1-g1-tw1";
+import { projectsMixin } from "./panel/panel-projects.mixin.js?v=per-display-isolation-1-tpl2";
 import { canvasInteractionMixin } from "./panel/panel-canvas-interaction.mixin.js";
 import { historyMixin } from "./panel/panel-history.mixin.js?v=template-history-3";
 import { templatesMixin } from "./panel/panel-templates.mixin.js?v=radar-direct-dither-1";
 import { variablesMixin } from "./panel/panel-variables.mixin.js?v=readable-chart-type-2";
-import { previewMixin } from "./panel/panel-preview.mixin.js?v=device-preview-quality-1";
-import { renderUiMixin } from "./panel/panel-render-ui.mixin.js?v=gateway-replaces-bluetooth-1";
-import { i18nMixin } from "./panel/panel-i18n.mixin.js?v=per-display-isolation-1";
-import { inspectorMixin } from "./panel/panel-inspector.mixin.js?v=per-display-isolation-1";
+import { previewMixin } from "./panel/panel-preview.mixin.js?v=device-preview-quality-1-cp1";
+import { renderUiMixin } from "./panel/panel-render-ui.mixin.js?v=redesign-22-cp1-bz1-lk1-wd2";
+import { i18nMixin } from "./panel/panel-i18n.mixin.js?v=redesign-13";
+import { inspectorMixin } from "./panel/panel-inspector.mixin.js?v=redesign-21-cp1-mr1-lk1-pv1-wd1";
 import { drawBasicMixin } from "./panel/panel-draw-basic.mixin.js?v=templates-4c-1";
-import { drawChartsMixin } from "./panel/panel-draw-charts.mixin.js?v=readable-chart-type-3";
-import { templateSvgMixin } from "./panel/panel-template-svg.mixin.js?v=radar-cache-per-display-1";
-import { templateBlocksMixin } from "./panel/panel-template-blocks.mixin.js?v=template-blocks-2";
-import { templateComponentsMixin } from "./panel/panel-template-components.mixin.js?v=component-parts-2";
+import { templateSvgMixin } from "./panel/panel-template-svg.mixin.js?v=radar-cache-per-display-1-tpl2-mr1-tw1";
+import { widgetsMixin } from "./panel/panel-widgets.mixin.js?v=w3-pv1-tw1";
+import { editorVariantsMixin } from "./panel/panel-editor-variants.mixin.js?v=var-1";
+import { editorWidgetsMixin } from "./panel/panel-editor-widgets.mixin.js?v=w3";
+import { editorWidgetsPickerMixin } from "./panel/panel-editor-widgets-picker.mixin.js?v=w4";
+import { templateV2Mixin } from "./panel/panel-template-v2.mixin.js?v=v2-1-tpl2-cp1";
+import { templateBlocksMixin } from "./panel/panel-template-blocks.mixin.js?v=template-blocks-2-w3";
+import { templateComponentsMixin } from "./panel/panel-template-components.mixin.js?v=component-parts-2-w3";
+import { editorV3Mixin } from "./panel/panel-editor-v3.mixin.js?v=e3-3";
+import { editorV3CanvasMixin } from "./panel/panel-editor-v3-canvas.mixin.js?v=e3-2";
+import { editorV3PropsMixin } from "./panel/panel-editor-v3-props.mixin.js?v=e3-2";
+import { editorV3ViewsMixin } from "./panel/panel-editor-v3-views.mixin.js?v=e3-3";
+import { editorV3MultiMixin } from "./panel/panel-editor-v3-multi.mixin.js?v=e3-3";
+import { virtualMixin } from "./panel/panel-virtual.mixin.js?v=virtual-1";
+import { templateSettingsMixin } from "./panel/panel-template-settings.mixin.js?v=tset-1-mr1-pv1";
+import { weatherBuiltinMixin } from "./panel/panel-weather-builtin.mixin.js?v=pv1";
+import { displayLockMixin } from "./panel/panel-display-lock.mixin.js?v=lock-1";
+import { dratekSendMixin } from "./panel/panel-dratek-send.mixin.js?v=lock-1";
+import { devToolsMixin } from "./panel/panel-devtools.mixin.js?v=devtools-1";
+import { galleryMixin } from "./panel/panel-gallery.mixin.js?v=gal-1-lk1";
 
-import { DRATEK_EINK_VERSION, CURRENT_GATEWAY_FIRMWARES } from "./panel/panel-constants.js?v=1.0.1";
+import { DRATEK_EINK_VERSION, CURRENT_GATEWAY_FIRMWARES } from "./panel/panel-constants.js?v=1.1.0";
 
 class DratekEinkPanel extends HTMLElement {
   constructor() {
@@ -27,7 +51,6 @@ class DratekEinkPanel extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this._loading = false;
     this._scanInProgress = false;
-    this._sending = false;
     this._deviceCacheLoadedAt = 0;
     this._result = this._loadCachedScanResult();
     this._error = "";
@@ -39,10 +62,8 @@ class DratekEinkPanel extends HTMLElement {
     this._selectedDisplayTemplateSecondaryId = "";
     this._displayTemplateOrientation = "portrait";
     this._displayTemplateLargeLayout = "single";
-    this._displayRefreshSettingsOpen = false;
     this._displayTemplateBindings = {};
     this._displayTemplateConfig = {};
-    this._templateOrientationMenuOpen = false;
     this._templateEditorElements = [];
     this._templateEditorStates = {};
     this._userDisplayTemplates = [];
@@ -68,15 +89,13 @@ class DratekEinkPanel extends HTMLElement {
     this._templateRedoStack = [];
     this._templateHistoryLimit = 60;
     this._templatePropertyHistoryKey = "";
-    this._templateLibraryCategory = "all";
     this._templateElementAdjustments = {};
     this._selectedTemplatePart = "";
     this._templatePartDrag = null;
     this._templateSaveResult = null;
-    this._templateSettingsDialogOpen = false;
-    this._templateSettingsDialogMode = "settings";
-    this._templateSettingsDialogTemplateId = "";
     this._templateEditMenuId = "";
+    this._confirmDeleteTemplateId = "";
+    this._confirmDeleteWhere = "";
     this._selectedTemplateCanvasSlot = "";
     this._templateCanvasPlacements = {
       primary: { x: 9, y: 9 },
@@ -92,40 +111,25 @@ class DratekEinkPanel extends HTMLElement {
     };
     this._displayTemplatePreviewZoom = 1;
     this._displayTemplateViewportPan = { x: 0, y: 0 };
-    this._templateDesignerPan = { x: 0, y: 0 };
     this._templateDesignerViewport = "wide";
     this._templateCanvasDrag = null;
     this._displayTemplateAssignments = {};
     this._pendingDisplayTemplateConflict = null;
     this._templateSending = false;
     this._templateSendResult = null;
-    this._templateDesignerReturnView = "overview";
     this._editingDeviceAddress = "";
     this._deviceNameDraft = "";
     this._objects = [];
     this._deviceDrafts = this._loadCachedDeviceDrafts();
-    this._deviceDraftsLoading = false;
     this._selectedIds = [];
-    this._drag = null;
     this._nextId = 1;
     this._backgroundColor = "white";
-    this._zoom = 1;
     this._snap = true;
-    this._projects = [];
     // Legacy layered objects keep their embedded customLayers data so existing
     // display drafts remain renderable after removal of the HA element designer.
-    this._customElements = [];
-    this._embeddedLayerImageCache = new Map();
     this._selectedProjectId = "";
     this._projectName = "Novy navrh";
-    this._fileMenuOpen = false;
-    this._viewMenuOpen = false;
-    this._toolsMenuOpen = false;
-    this._layoutMenuOpen = false;
     this._invertColors = false;
-    this._variablesDialogOpen = false;
-    this._templateDialogOpen = false;
-    this._newProjectDialogOpen = false;
     this._variables = {};
     this._orientation = "landscape";
     this._displayTransform = "rotate_cw";
@@ -134,9 +138,9 @@ class DratekEinkPanel extends HTMLElement {
     this._language = this._loadUiPreference("language", "cs") === "en" ? "en" : "cs";
     this._deviceViewMode = this._loadUiPreference("device-view-mode", "auto");
     this._deviceSearchQuery = "";
-    this._displayCatalogOpen = false;
+    this._studioFilter = this._loadUiPreference("studio-device-filter", "all");
+    this._studioSort = this._loadUiPreference("studio-device-sort", "attention");
     this._topologyViewMode = this._loadUiPreference("topology-view-mode", "auto");
-    this._gatewayMapMode = this._loadUiPreference("gateway-map-mode", "list");
     // Off by default: drawing every gateway that merely hears a display buried
     // the one line that matters under a mesh of grey alternatives.
     this._gatewayMapShowAlternatives = this._loadUiPreference("gateway-map-show-alternatives", "0") === "1";
@@ -178,13 +182,8 @@ class DratekEinkPanel extends HTMLElement {
     this._loadingDraft = false;
     this._loadedDraftAddress = "";
     this._restoringDraft = false;
-    this._symbolPickerOpen = false;
-    this._symbolSearch = "";
-    this._symbolCategory = "all";
     this._undoStack = [];
-    this._redoStack = [];
     this._historyLimit = 60;
-    this._propertyEditActive = false;
     this._propertyEditTimer = null;
     this._designerFontReady = false;
     this._designerFontLoading = null;
@@ -255,6 +254,7 @@ class DratekEinkPanel extends HTMLElement {
       anchor.href = source;
       anchor.download = String(active?.name || this._customImageName || "dratek-eink.png").replace(/\.[^.]+$/, "") + "-eink.png";
       anchor.click();
+      if (this._templateEditMenuId) this._setTemplateEditMenu("", false);
       return;
     }
     if (!this._customImageDataUrl) {
@@ -267,11 +267,8 @@ class DratekEinkPanel extends HTMLElement {
     this._selectedDisplayTemplateSecondaryId = "";
     this._selectedTemplateCanvasSlot = "primary";
     this._displayTemplateLargeLayout = "single";
-    this._templateOrientationMenuOpen = false;
-    this._templateSettingsDialogOpen = false;
     this._templateEditMenuId = "";
     this._pendingDisplayTemplateConflict = null;
-    this._templateDesignerReturnView = "templates";
     this._displaySettingsView = "designer";
     this._render();
     this._paint();
@@ -282,6 +279,7 @@ class DratekEinkPanel extends HTMLElement {
   }
 
   connectedCallback() {
+    this._watchSystemTheme?.();
     // Keyboard shortcuts must also work after a pointer click on the canvas.
     // Such a click does not necessarily focus the custom element, so a listener
     // attached only to `this` never sees Delete/Backspace in that common case.
@@ -310,9 +308,7 @@ class DratekEinkPanel extends HTMLElement {
         if (menu) {
           event.preventDefault();
           event.stopImmediatePropagation();
-          this._templateEditMenuId = this._templateEditMenuId === "custom_image" ? "" : "custom_image";
-          this._render();
-          this._paint();
+          this._setTemplateEditMenu(this._templateEditMenuId === "custom_image" ? "" : "custom_image", event.detail === 0);
           return;
         }
         const choice = event.composedPath().find((node) => node?.dataset?.displayTemplateId === "custom_image" && node?.dataset?.displayTemplateEditChoice);
@@ -320,8 +316,9 @@ class DratekEinkPanel extends HTMLElement {
         if (!choice && !configure) return;
         event.preventDefault();
         event.stopImmediatePropagation();
-        this._templateEditMenuId = "";
-        this._openCustomImageStudioView(choice?.dataset?.displayTemplateEditChoice || "images");
+        const picked = choice?.dataset?.displayTemplateEditChoice || "images";
+        if (picked !== "download") this._templateEditMenuId = "";
+        this._openCustomImageStudioView(picked);
       };
       this.shadowRoot.addEventListener("click", this._customImageCardClickHandler, true);
     }
@@ -335,6 +332,9 @@ class DratekEinkPanel extends HTMLElement {
       window.addEventListener("location-changed", this._deepLinkLocationHandler);
     }
     this._captureDeepLinkAddress();
+    // disconnectedCallback removed the window listeners (gallery keys, editor keys, scroll lock). _render() skips
+    // _bind() when the markup is unchanged, so without this the kept DOM would come back without them.
+    this._lastRenderKey = "";
     this._render();
     this._paint();
     this._lastRenderedDeviceSignature = this._deviceStatusSignature?.(this._result) || "";
@@ -346,10 +346,22 @@ class DratekEinkPanel extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this._unwatchSystemTheme?.();
+    if (this._galKeyHandler) {
+      window.removeEventListener("keydown", this._galKeyHandler);
+      window.removeEventListener("resize", this._galResizeHandler);
+      this._galKeyHandler = null;
+      this._galResizeHandler = null;
+      this._galKeysBound = false;
+    }
     if (this._onWindowResize) {
       window.removeEventListener("resize", this._onWindowResize);
       this._onWindowResize = null;
       this._stickyOffsetBound = false;
+    }
+    if (this._esKeyHandler) {
+      window.removeEventListener("keydown", this._esKeyHandler, true);
+      this._esKeyHandler = null;
     }
     if (this._designerGlobalKeyHandler) {
       window.removeEventListener("keydown", this._designerGlobalKeyHandler, true);
@@ -369,6 +381,7 @@ class DratekEinkPanel extends HTMLElement {
       this._observedStickyHeader = null;
     }
     this._stopCountdownTicker?.();
+    this._toggleModalScrollLock?.(false);
     window.clearTimeout(this._propertyEditTimer);
     window.clearTimeout(this._templateEntityHistorySaveTimer);
     window.clearTimeout(this._flashPollTimer);
@@ -377,6 +390,18 @@ class DratekEinkPanel extends HTMLElement {
     window.clearTimeout(this._deviceStatusPollTimer);
     window.clearTimeout(this._gatewayStatusPollTimer);
     window.clearTimeout(this._customImageCyclePreviewTimer);
+    // Okenní posluchače a časovače editoru a dialogu odeslání nesmí přežít odchod z panelu.
+    this._e3Teardown?.();
+    if (this._sendDialogKeyHandler) { window.removeEventListener("keydown", this._sendDialogKeyHandler); this._sendDialogKeyHandler = null; }
+    if (this._dkWindowKey) { window.removeEventListener("keydown", this._dkWindowKey, true); this._dkWindowKey = null; }
+    for (const name of ["_sendDialogTimer", "_scanStatusTimer", "_wizardTimer", "_virtualNoteTimer", "_advancedNoteTimer", "_templateSendResultTimer", "_draftPrefetchTimer"]) {
+      window.clearTimeout(this[name]);
+      this[name] = null;
+    }
+    try { this._hostObserver?.disconnect(); } catch (_e) { /* ignore */ }
+    this._hostObserver = null;
+    try { this._templateCatalogPreviewObserver?.disconnect(); } catch (_e) { /* ignore */ }
+    this._templateCatalogPreviewObserver = null;
     if (this._gwmapPanMove) window.removeEventListener("mousemove", this._gwmapPanMove);
     if (this._gwmapPanEnd) window.removeEventListener("mouseup", this._gwmapPanEnd);
     // A draft save is debounced by 700 ms. Leaving the panel inside that window
@@ -389,6 +414,19 @@ class DratekEinkPanel extends HTMLElement {
   }
 
 
+  // Home Assistant sets this when its sidebar is hidden (phones, narrow windows): a custom
+  // panel then has to offer the button that opens it.
+  set narrow(value) {
+    const narrow = Boolean(value);
+    if (this._haNarrow === narrow) return;
+    this._haNarrow = narrow;
+    if (this.shadowRoot?.querySelector(".page")) { this._render?.(); this._paint?.(); }
+  }
+
+  get narrow() {
+    return Boolean(this._haNarrow);
+  }
+
   set hass(hass) {
     const templateLiveDataChanged = this._templateLiveDataChanged?.(this._hass, hass) || false;
     this._hass = hass;
@@ -399,10 +437,10 @@ class DratekEinkPanel extends HTMLElement {
     // "false" rather than toggled, so the prefers-color-scheme fallback (which
     // the standalone test harness relies on, having no hass to ask) can tell
     // "Home Assistant says light" apart from "nobody has said anything yet".
-    const darkMode = hass?.themes?.darkMode ? "true" : "false";
-    if (this.getAttribute("data-dratek-dark") !== darkMode) {
-      this.setAttribute("data-dratek-dark", darkMode);
-    }
+    // The user's own light/dark choice (top-bar button, Pokročilé > Vzhled a jazyk) wins
+    // over Home Assistant's; in automatic mode HA's state (or prefers-color-scheme) rules.
+    this._watchSystemTheme?.();
+    if (this._applyThemePreference() && this._rendered) this._syncThemeToggle?.();
     if (!this._rendered) {
       this._rendered = true;
       this._render();
@@ -410,6 +448,7 @@ class DratekEinkPanel extends HTMLElement {
       this._lastRenderedDeviceSignature = this._deviceStatusSignature?.(this._result) || "";
       this._loadQueue(false);
       this._loadAutomations?.(false);
+      this._loadDisplayLocks?.();
       this._scheduleDeviceStatusPoll(1000);
       this._scheduleGatewayStatusPoll?.(1500);
       this._loadUserDisplayTemplates?.();
@@ -445,6 +484,7 @@ Object.assign(
   queueMixin,
   automationsMixin,
   gatewayMixin,
+  mapMixin,
   devicesMixin,
   projectsMixin,
   canvasInteractionMixin,
@@ -456,11 +496,34 @@ Object.assign(
   renderUiMixin,
   inspectorMixin,
   drawBasicMixin,
-  drawChartsMixin,
   templateSvgMixin,
+  widgetsMixin,
+  editorVariantsMixin,
+  editorWidgetsMixin,
+  editorWidgetsPickerMixin,
+  templateV2Mixin,
   templateBlocksMixin,
   templateComponentsMixin,
-  brandLogoMixin
+  brandLogoMixin,
+  overviewMixin,
+  navigationMixin,
+  displayDetailMixin,
+  sendingMixin,
+  wizardMixin,
+  parityMixin,
+  gatewayWizardMixin,
+  editorV3Mixin,
+  editorV3CanvasMixin,
+  editorV3PropsMixin,
+  editorV3ViewsMixin,
+  editorV3MultiMixin,
+  virtualMixin,
+  templateSettingsMixin,
+  weatherBuiltinMixin,
+  galleryMixin,
+  displayLockMixin,
+  dratekSendMixin,
+  devToolsMixin
 );
 
 if (!customElements.get("dratek-eink-panel")) {

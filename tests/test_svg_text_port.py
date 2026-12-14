@@ -106,8 +106,10 @@ class TextLayoutPortTests(unittest.TestCase):
         self.assertAlmostEqual(fitted, size * (max_width / estimated))
 
     def test_font_never_drops_below_minimum(self) -> None:
-        fitted = svg_text.svg_fit_font_size("WWWWWWWWWW", 40, 1, False, min_size=10)
-        self.assertEqual(fitted, 10)
+        # A box wider than 70 keeps the requested floor; a narrow one may go two
+        # points lower (mirrors _svgFitFontSize).
+        self.assertEqual(svg_text.svg_fit_font_size("WWWWWWWWWW", 40, 71, False, min_size=10), 10)
+        self.assertEqual(svg_text.svg_fit_font_size("WWWWWWWWWW", 40, 1, False, min_size=10), 8)
 
     def test_overflowing_text_is_ellipsis_clipped(self) -> None:
         text, size = svg_text.svg_readable_text("PŘÍLIŠ DLOUHÝ NÁPIS", 12, 40, False)

@@ -1,0 +1,394 @@
+{
+ "id": "range_days",
+ "group": "charts",
+ "cat": "gauges",
+ "sub": "chart",
+ "icon": "chart-bar",
+ "title": {
+  "cs": "Denní minima a maxima",
+  "en": "Daily min and max"
+ },
+ "desc": {
+  "cs": "Rozpětí hodnot po dnech za týden nebo dva: nejnižší a nejvyšší teplota, vlhkost…",
+  "en": "Value range per day over one or two weeks: lowest and highest."
+ },
+ "kw": {
+  "cs": "rozpětí min max po dnech teplota týden",
+  "en": "range min max daily temperature week"
+ },
+ "min": [
+  90,
+  50
+ ],
+ "rec": [
+  300,
+  150
+ ],
+ "slots": {
+  "series": {
+   "type": "series",
+   "label": {
+    "cs": "Entita pro graf",
+    "en": "Entity to chart"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "climate",
+    "number"
+   ],
+   "sample": [
+    24.1,
+    26.3,
+    22.4,
+    19.2,
+    21.0,
+    25.4,
+    27.2
+   ],
+   "unit": "°C",
+   "name": "Venku",
+   "source": "history"
+  },
+  "low": {
+   "type": "series",
+   "label": {
+    "cs": "Denní minima (z hlavní entity)",
+    "en": "Daily lows"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "climate",
+    "number"
+   ],
+   "sample": [
+    13.8,
+    15.1,
+    12.0,
+    11.2,
+    9.8,
+    13.0,
+    16.4
+   ],
+   "unit": "°C",
+   "name": "Venku",
+   "source": "history",
+   "link": "series",
+   "optional": true
+  }
+ },
+ "props": {
+  "label": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Popisek (prázdné = název entity)",
+    "en": "Label (empty = entity name)"
+   }
+  },
+  "show_label": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit popisek",
+    "en": "Show label"
+   }
+  },
+  "days": {
+   "type": "select",
+   "default": "7",
+   "section": "data",
+   "label": {
+    "cs": "Počet dní",
+    "en": "Days"
+   },
+   "options": [
+    [
+     "7",
+     {
+      "cs": "7 dní",
+      "en": "7 days"
+     }
+    ],
+    [
+     "14",
+     {
+      "cs": "14 dní",
+      "en": "14 days"
+     }
+    ]
+   ]
+  },
+  "show_values": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Čísla u sloupců",
+    "en": "Numbers at the bars"
+   }
+  },
+  "show_x": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Názvy dnů",
+    "en": "Day names"
+   }
+  },
+  "ymin": {
+   "type": "onum",
+   "default": null,
+   "section": "data",
+   "label": {
+    "cs": "Osa od (prázdné = automaticky)",
+    "en": "Axis from (empty = auto)"
+   }
+  },
+  "ymax": {
+   "type": "onum",
+   "default": null,
+   "section": "data",
+   "label": {
+    "cs": "Osa do (prázdné = automaticky)",
+    "en": "Axis to (empty = auto)"
+   }
+  },
+  "c_main": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva ukazatele",
+    "en": "Indicator colour"
+   }
+  },
+  "c_value": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva hodnoty",
+    "en": "Value colour"
+   }
+  },
+  "c_label": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva popisků",
+    "en": "Label colour"
+   }
+  }
+ },
+ "let": {
+  "lab": "show_label ? (label != '' ? label : series_n) : ''",
+  "lc": "ink(c_label, ink)",
+  "n": "min(len(series), len(low), 14)",
+  "hl": "slice(series, len(series) - n)",
+  "ll": "slice(low, len(low) - n)",
+  "fsz": "fs(clamp(h * 0.075, 10, 18))",
+  "hh": "h >= 72 && lab != '' ? clamp(round(h * 0.14), 13, 34) : 0",
+  "xh": "show_x && h >= 56 && w / max(1, n) >= 14 ? cap(fsz) + p + 2 : 0",
+  "slotw": "w / max(1, n)",
+  "nums": "show_values && slotw >= tw('-88', fsz) + 2 && h - hh - xh >= cap(fsz) * 5",
+  "vm": "nums ? cap(fsz) + 5 : 1",
+  "py": "(hh > 0 ? hh + 2 : 0) + vm",
+  "ph": "h - py - xh - vm",
+  "lo0": "ymin != null ? ymin : amin(ll)",
+  "hi0": "ymax != null ? ymax : amax(hl)",
+  "lo": "hi0 - lo0 < 0.0001 ? lo0 - 1 : lo0",
+  "hi": "hi0 - lo0 < 0.0001 ? lo0 + 1 : hi0",
+  "bw": "clamp(floor(slotw * 0.46), 3, 30)",
+  "mc": "ink(c_main, fg)",
+  "tc2": "ink(c_main, pal == 'color' ? info : hot)",
+  "unit": "series_u != '' ? series_u : ''"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "hh > 0",
+   "children": [
+    {
+     "t": "text",
+     "text": "lab",
+     "x": 0,
+     "y": "hh / 2",
+     "size": "fs(hh * 0.68)",
+     "color": "lc",
+     "maxw": "w - tw(unit, fs(hh * 0.62)) - p"
+    },
+    {
+     "t": "if",
+     "cond": "unit != ''",
+     "children": [
+      {
+       "t": "text",
+       "text": "unit",
+       "x": "w",
+       "y": "hh / 2",
+       "size": "fs(hh * 0.62)",
+       "color": "lc",
+       "maxw": "w * 0.3",
+       "anchor": "'end'"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "n == 0",
+   "children": [
+    {
+     "t": "if",
+     "cond": "(h - hh) >= 10",
+     "children": [
+      {
+       "t": "text",
+       "text": "tw(tx('nodata', lang == 'en' ? 'No data' : 'Bez dat'), 10) < (w) ? (tx('nodata', lang == 'en' ? 'No data' : 'Bez dat')) : '–'",
+       "x": "(0) + (w) / 2",
+       "y": "(hh) + (h - hh) / 2",
+       "size": "fs(clamp((h - hh) * 0.22, 10, 28))",
+       "color": "lc",
+       "maxw": "w",
+       "anchor": "'middle'"
+      }
+     ]
+    }
+   ],
+   "else": [
+    {
+     "t": "for",
+     "children": [
+      {
+       "t": "let",
+       "vars": {
+        "mx": "floor(i * slotw + slotw / 2)",
+        "vh": "at(hl, i)",
+        "vl": "at(ll, i)",
+        "today": "i == n - 1 && !series_f"
+       },
+       "children": [
+        {
+         "t": "let",
+         "vars": {
+          "yh": "round(py + ph - (clamp(vh, lo, hi) - lo) / (hi - lo) * ph)",
+          "yl": "round(py + ph - (clamp(vl, lo, hi) - lo) / (hi - lo) * ph)"
+         },
+         "children": [
+          {
+           "t": "let",
+           "vars": {
+            "top": "min(yh, yl)",
+            "bh": "max(min(bw, ph), abs(yl - yh))"
+           },
+           "children": [
+            {
+             "t": "box",
+             "x": "mx - floor(bw / 2)",
+             "y": "min(top, py + ph - bh)",
+             "w": "bw",
+             "h": "bh",
+             "fill": "today ? tc2 : mc",
+             "r": "floor(bw / 2)"
+            },
+            {
+             "t": "if",
+             "cond": "nums",
+             "children": [
+              {
+               "t": "text",
+               "text": "nf(vh, 0)",
+               "x": "mx",
+               "y": "min(top, py + ph - bh) - cap(fsz) / 2 - 3",
+               "size": "fsz",
+               "color": "ink(c_value, today ? hott : ink)",
+               "maxw": "slotw",
+               "anchor": "'middle'"
+              },
+              {
+               "t": "text",
+               "text": "nf(vl, 0)",
+               "x": "mx",
+               "y": "min(top, py + ph - bh) + bh + cap(fsz) / 2 + 3",
+               "size": "fsz",
+               "color": "ink(c_value, today ? hott : ink)",
+               "maxw": "slotw",
+               "anchor": "'middle'",
+               "bold": false
+              }
+             ]
+            },
+            {
+             "t": "if",
+             "cond": "xh > 0 && !series_f && (slotw >= tw('Po', fsz) + 4 || (n - 1 - i) % 2 == 0) && mx >= tw(wd(now_wd - n + 1 + i), fsz) / 2",
+             "children": [
+              {
+               "t": "text",
+               "text": "wd(now_wd - n + 1 + i)",
+               "x": "mx",
+               "y": "h - cap(fsz) / 2 - 1",
+               "size": "fsz",
+               "color": "lc",
+               "maxw": "slotw * 2",
+               "anchor": "'middle'",
+               "bold": "today"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ],
+     "n": "n"
+    }
+   ]
+  }
+ ],
+ "time": true,
+ "texts": [
+  {
+   "key": "nodata",
+   "label": {
+    "cs": "Text bez dat",
+    "en": "Text without data"
+   },
+   "def": {
+    "cs": "Bez dat",
+    "en": "No data"
+   }
+  }
+ ],
+ "history": [
+  {
+   "slot": "series",
+   "hours_from": "days",
+   "hours_mult": 24,
+   "points_from": "days",
+   "agg": "max"
+  },
+  {
+   "slot": "low",
+   "from": "series",
+   "hours_from": "days",
+   "hours_mult": 24,
+   "points_from": "days",
+   "agg": "min"
+  }
+ ],
+ "colors": [
+  "c_main",
+  "c_value",
+  "c_label",
+  "c_bg"
+ ]
+}

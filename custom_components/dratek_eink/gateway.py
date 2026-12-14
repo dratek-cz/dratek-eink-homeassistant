@@ -20,13 +20,18 @@ from urllib.parse import quote
 
 from aiohttp import FormData
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from PIL import Image
 
 from . import quicklz
 from .const import DOMAIN
 from .discovery import resolve_raw_type
+from .http_session import (
+    async_get_session,
+    mark_mdns_available,
+    mark_mdns_unavailable,
+    mdns_available,
+)
 from .render import pack_bwr_image, pack_bwr_region, packing_description
 
 _LOGGER = logging.getLogger(__name__)
@@ -461,7 +466,7 @@ async def _async_probe_gateway_url(hass: HomeAssistant, base_url: str) -> dict[s
     to. The OTA update needs that: reading the chip family from one box and
     writing an application image into another is a gateway that no longer boots.
     """
-    session = async_get_clientsession(hass)
+    session = async_get_session(hass)
     url = f"{base_url}/api/status"
     # Bounded, unlike every other caller's wait. A status probe is the one
     # request whose answer decides whether the panel calls this gateway online,
@@ -543,8 +548,46 @@ async def _async_probe_gateway_url(hass: HomeAssistant, base_url: str) -> dict[s
     }
 
 
+def _last_known_ip_base_url(gateway: dict[str, Any]) -> str | None:
+    """Base URL of the last IP this gateway answered from, if the host is a name.
+
+    A stored ".local" (or any other) host name needs mDNS or DNS to resolve, and
+    either may be out of order on this machine. A successful status probe
+    records the gateway's own IP, so that IP is the next best way to reach it.
+    None when the host already is an IP or no IP is known yet.
+    """
+    host = _normalize_host(gateway.get("host", ""))
+    name, _, port = host.partition(":")
+    if not name or _looks_like_ip(name):
+        return None
+    status = gateway.get("status") if isinstance(gateway.get("status"), dict) else {}
+    ip = _normalize_host(str(status.get("ip") or ""))
+    if not _looks_like_ip(ip) or ip == "0.0.0.0":
+        return None
+    return f"http://{ip}:{port}" if port else f"http://{ip}"
+
+
 async def async_gateway_status(hass: HomeAssistant, gateway: dict[str, Any]) -> dict[str, Any]:
-    return await _async_probe_gateway_url(hass, _gateway_base_url(gateway))
+    result = await _async_probe_gateway_url(hass, _gateway_base_url(gateway))
+    if result.get("ok") or result.get("busy"):
+        return result
+    # The host name did not answer (typically: it cannot be resolved without
+    # mDNS). Try the last IP we saw it on - but only accept the answer if it is
+    # still the same gateway, since DHCP may have given that IP to another box.
+    fallback_url = _last_known_ip_base_url(gateway)
+    if fallback_url is None:
+        return result
+    second = await _async_probe_gateway_url(hass, fallback_url)
+    if not second.get("ok"):
+        return result
+    known_id = str(gateway.get("gateway_id") or "").strip()
+    if known_id and str(second.get("gateway_id") or "").strip() not in ("", known_id):
+        return result
+    _LOGGER.debug(
+        "Gateway %s answered on its last known address %s, not on %s.",
+        gateway.get("id"), fallback_url, gateway.get("host"),
+    )
+    return second
 
 
 def _remember_gateway_status(gateway: dict[str, Any], status: dict[str, Any]) -> bool:
@@ -746,6 +789,37 @@ async def async_refresh_all_gateways(hass: HomeAssistant) -> list[dict[str, Any]
         return await _async_merge_probe_results(hass, gateways)
 
 
+JOB_HISTORY_LIMIT = 20
+# An unfinished job that has not reported anything for this long lost its task
+# (it was cancelled or crashed) and no longer blocks a new one.
+JOB_STALE_SECONDS = 15 * 60
+_JOB_FINAL_STATES = frozenset({"done", "failed", "succeeded"})
+
+
+def _active_job(jobs: dict[str, dict[str, Any]], gateway_id: str) -> dict[str, Any] | None:
+    """The still-running job for this gateway, if any (stale ones do not count)."""
+    now = time.time()
+    for job in jobs.values():
+        if (
+            job.get("gateway_id") == gateway_id
+            and job.get("status") not in _JOB_FINAL_STATES
+            and now - float(job.get("updated_at") or 0) < JOB_STALE_SECONDS
+        ):
+            return job
+    return None
+
+
+def _prune_jobs(jobs: dict[str, dict[str, Any]], limit: int = JOB_HISTORY_LIMIT) -> None:
+    """Drop the oldest finished jobs so the in-memory history stays bounded."""
+    finished = [
+        (float(job.get("created_at") or 0), job_id)
+        for job_id, job in jobs.items()
+        if job.get("status") in _JOB_FINAL_STATES
+    ]
+    for _created, job_id in sorted(finished)[: max(0, len(finished) - limit)]:
+        jobs.pop(job_id, None)
+
+
 async def async_start_gateway_ota(
     hass: HomeAssistant,
     gateway_id: str,
@@ -757,6 +831,13 @@ async def async_start_gateway_ota(
         return None
 
     jobs = hass.data.setdefault(OTA_JOBS_KEY, {})
+    # Two firmware uploads to one gateway at once would corrupt the update
+    # partition; a second request (double click, second browser tab) joins the
+    # running job instead of starting another.
+    running = _active_job(jobs, gateway_id)
+    if running is not None:
+        return running
+    _prune_jobs(jobs)
     job_id = uuid.uuid4().hex
     job: dict[str, Any] = {
         "job_id": job_id,
@@ -892,7 +973,7 @@ async def async_start_gateway_ota(
             poll_gateway = dict(gateway)
             if status.get("ip"):
                 poll_gateway["host"] = status["ip"]
-            session = async_get_clientsession(hass)
+            session = async_get_session(hass)
             form = FormData()
             form.add_field(
                 "firmware",
@@ -968,22 +1049,96 @@ def async_get_gateway_ota_job(hass: HomeAssistant, job_id: str) -> dict[str, Any
     return hass.data.setdefault(OTA_JOBS_KEY, {}).get(job_id)
 
 
+class _GatewayBusy(Exception):
+    """The gateway answered HTTP 409: it is busy with another job."""
+
+
+def _report_scan(
+    hass: HomeAssistant,
+    gateway_id: str,
+    seconds: int,
+    payload: dict[str, Any],
+    elapsed: float,
+    devices: list[Any],
+) -> None:
+    """Tell the watchdog how a scan went (see gateway_watchdog.py)."""
+    observer = getattr(hass, "data", {}).get(DOMAIN, {}).get("gateway_scan_observer")
+    if not callable(observer):
+        return
+    declared = payload.get("device_count")
+    count = max(len(devices), declared if isinstance(declared, int) else 0)
+    addresses = [
+        str(item.get("address")) for item in devices
+        if isinstance(item, dict) and item.get("address")
+    ]
+    try:
+        observer(gateway_id, seconds, payload.get("scan_seconds"), elapsed, count, addresses)
+    except Exception:  # watching must never break a scan
+        _LOGGER.debug("Gateway scan observer failed", exc_info=True)
+
+
+def _report_transfer(
+    hass: HomeAssistant, gateway_id: str, address: str, ok: bool, error: str = "", log: Any = ()
+) -> None:
+    """Tell the watchdog how a transfer job on the gateway ended."""
+    observer = getattr(hass, "data", {}).get(DOMAIN, {}).get("gateway_transfer_observer")
+    if not callable(observer):
+        return
+    try:
+        observer(gateway_id, address, ok, error, list(log or ()))
+    except Exception:  # watching must never break a transfer
+        _LOGGER.debug("Gateway transfer observer failed", exc_info=True)
+
+
 async def async_scan_gateway(hass: HomeAssistant, gateway_id: str, seconds: int = 8) -> dict[str, Any] | None:
     gateways = await async_load_gateways(hass)
     gateway = next((item for item in gateways if item.get("id") == gateway_id), None)
     if not gateway:
         return None
 
-    session = async_get_clientsession(hass)
-    base_url = _gateway_base_url(gateway)
-    url = f"{base_url}/api/scan?seconds={max(1, min(30, int(seconds)))}"
+    session = async_get_session(hass)
+    seconds_n = max(1, min(30, int(seconds)))
+    base_urls = [_gateway_base_url(gateway)]
+    fallback_url = _last_known_ip_base_url(gateway)
+    if fallback_url:
+        base_urls.append(fallback_url)
     try:
-        async with _gateway_http_lock(hass, base_url), session.get(
-            url, timeout=max(DEFAULT_TIMEOUT, seconds + 5)
-        ) as response:
-            payload = await response.json(content_type=None)
-            if response.status >= 400:
-                raise RuntimeError(f"HTTP {response.status}")
+        for index, base_url in enumerate(base_urls):
+            url = f"{base_url}/api/scan?seconds={seconds_n}"
+            try:
+                async with _gateway_http_lock(hass, base_url):
+                    # Timed from the moment the gateway is ours, so waiting for
+                    # the lock is never mistaken for scanning.
+                    started = time.monotonic()
+                    async with session.get(
+                        url, timeout=max(DEFAULT_TIMEOUT, seconds_n + 5)
+                    ) as response:
+                        if response.status == 409:
+                            # The gateway is already scanning or transferring and
+                            # refuses a second job. That is "busy", not a broken
+                            # reply: the same box answers the same on its other
+                            # address, so do not try that one either.
+                            raise _GatewayBusy()
+                        payload = await response.json(content_type=None)
+                        if response.status >= 400:
+                            raise RuntimeError(f"HTTP {response.status}")
+                        if not isinstance(payload, dict):
+                            raise RuntimeError("Gateway scan did not answer with an object.")
+                    elapsed = time.monotonic() - started
+                break
+            except _GatewayBusy:
+                raise
+            except Exception:
+                if index == len(base_urls) - 1:
+                    raise
+    except _GatewayBusy:
+        _LOGGER.debug("[%s] Gateway is busy (HTTP 409); scan skipped this cycle.", gateway_id)
+        return {
+            "ok": False,
+            "busy": True,
+            "error": "Gateway is busy with another request.",
+            "devices": [],
+        }
     except Exception as exc:
         # Loudly, because this used to be the quietest possible failure: a
         # gateway whose reply could not be parsed reported no devices, and
@@ -1000,6 +1155,8 @@ async def async_scan_gateway(hass: HomeAssistant, gateway_id: str, seconds: int 
         return {"ok": False, "error": str(exc).strip() or type(exc).__name__, "devices": []}
 
     devices = payload.get("devices", [])
+    if not isinstance(devices, list):
+        devices = []
     declared = payload.get("device_count")
     if isinstance(declared, int) and declared > len(devices):
         _LOGGER.warning(
@@ -1007,11 +1164,13 @@ async def async_scan_gateway(hass: HomeAssistant, gateway_id: str, seconds: int 
             "was cut short. Update to firmware 0.1.74.",
             gateway_id, declared, len(devices),
         )
+    _report_scan(hass, gateway_id, seconds_n, payload, elapsed, devices)
     return {
         "ok": True,
         "gateway_id": gateway_id,
         "devices": devices,
         "raw": payload,
+        "elapsed_seconds": round(elapsed, 3),
     }
 
 
@@ -1104,6 +1263,13 @@ async def async_send_gateway_payload(
     log_callback: Any = None,
     partial: tuple[int, int, int, int] | None = None,
 ) -> dict[str, Any] | None:
+    from .virtual_displays import async_simulate_transfer, is_virtual_address
+
+    if is_virtual_address(address):
+        # Virtual test display: simulated, no gateway is contacted.
+        return await async_simulate_transfer(
+            address, sdk_type, image.size, log_callback, partial=bool(partial)
+        )
     gateways = await async_load_gateways(hass)
     gateway = next((item for item in gateways if item.get("id") == gateway_id), None)
     if not gateway:
@@ -1164,7 +1330,7 @@ async def async_send_gateway_payload(
                 "gateway_side": True,
             }
 
-        session = async_get_clientsession(hass)
+        session = async_get_session(hass)
         base_url = _gateway_send_base_url(gateway)
         request_id = uuid.uuid4().hex[:16]
         start_url = (
@@ -1297,6 +1463,7 @@ async def async_send_gateway_payload(
                 break
             if status == "failed":
                 error = final_data.get("error") or "ble_transfer_failed"
+                _report_transfer(hass, gateway_id, address, False, str(error), remote_log)
                 return {
                     "ok": False,
                     "error": error,
@@ -1314,6 +1481,10 @@ async def async_send_gateway_payload(
             add_log(
                 "Timed out waiting for the gateway transfer job "
                 f"at phase {phase}, block {last_block}/{total_blocks}."
+            )
+            _report_transfer(
+                hass, gateway_id, address, False, "gateway_transfer_timeout",
+                final_data.get("log"),
             )
             # The HTTP poll timing out does not cancel a synchronous GATT write
             # already running on the ESP32. Current firmware disconnects BLE
@@ -1362,21 +1533,94 @@ async def async_send_gateway_payload(
         return {"ok": False, "error": message, "log": log, "gateway_side": True}
 
     add_log("Gateway transfer finished.")
+    _report_transfer(hass, gateway_id, address, True)
     return {"ok": True, "gateway_id": gateway_id, "address": address, "log": log}
 
 
+class MdnsUnavailable(RuntimeError):
+    """Home Assistant's zeroconf cannot be used here (port 5353 taken, no multicast, ...)."""
+
+
+MDNS_NOTE_CS = (
+    "mDNS (zeroconf) v Home Assistantu není dostupný, proto jsem síť prohledal "
+    "přímo (sken místní podsítě)."
+)
+MDNS_NOTE_EN = (
+    "mDNS (zeroconf) is not available in Home Assistant, so the local subnet "
+    "was scanned directly instead."
+)
+
+
 async def async_discover_gateways(hass: HomeAssistant, seconds: int = 10) -> list[dict[str, Any]]:
+    """mDNS discovery as a plain list; never raises when zeroconf is unusable.
+
+    Used by the background monitor, which must not trigger a subnet scan: when
+    mDNS is down this quietly returns nothing (and is skipped for a while, so
+    zeroconf is not asked to open its socket again on every 30 s sweep).
+    """
+    if not mdns_available(hass):
+        return []
+    try:
+        found = await _async_discover_mdns(hass, seconds)
+    except MdnsUnavailable as exc:
+        mark_mdns_unavailable(hass, exc.__cause__ or exc)
+        return []
+    mark_mdns_available(hass)
+    return found
+
+
+async def async_discover_gateways_ex(hass: HomeAssistant, seconds: int = 10) -> dict[str, Any]:
+    """User-requested search: mDNS if it works, otherwise a subnet scan.
+
+    Returns {"ok", "method": "mdns" | "subnet", "note", "note_en", "discovered"}.
+    """
+    if mdns_available(hass):
+        try:
+            found = await _async_discover_mdns(hass, seconds)
+        except MdnsUnavailable as exc:
+            mark_mdns_unavailable(hass, exc.__cause__ or exc)
+        else:
+            mark_mdns_available(hass)
+            return {"ok": True, "method": "mdns", "note": "", "note_en": "", "discovered": found}
+
+    from .subnet_scan import async_scan_subnets
+
+    try:
+        found = await async_scan_subnets(hass)
+    except Exception as exc:
+        _LOGGER.debug("Subnet scan failed: %s: %s", type(exc).__name__, exc)
+        return {
+            "ok": False,
+            "method": "subnet",
+            "error": "Hledání gatewayí se nepodařilo: mDNS není dostupný a sken sítě selhal. "
+            "Zadejte adresu gatewaye ručně.",
+            "error_en": "Gateway search failed: mDNS is unavailable and the network scan failed. "
+            "Enter the gateway address manually.",
+            "note": MDNS_NOTE_CS,
+            "note_en": MDNS_NOTE_EN,
+            "discovered": [],
+        }
+    return {
+        "ok": True,
+        "method": "subnet",
+        "note": MDNS_NOTE_CS,
+        "note_en": MDNS_NOTE_EN,
+        "discovered": found,
+    }
+
+
+async def _async_discover_mdns(hass: HomeAssistant, seconds: int = 10) -> list[dict[str, Any]]:
     try:
         from homeassistant.components.zeroconf import async_get_instance
         from zeroconf import ServiceStateChange
         from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo
+
+        aiozc = await async_get_instance(hass)
+        zc = getattr(aiozc, "zeroconf", aiozc)
     except Exception as exc:
-        raise RuntimeError(f"zeroconf library is not available: {exc}") from exc
+        raise MdnsUnavailable(f"zeroconf is not available: {exc}") from exc
 
     found: dict[str, dict[str, Any]] = {}
-
-    aiozc = await async_get_instance(hass)
-    zc = getattr(aiozc, "zeroconf", aiozc)
     pending: set[asyncio.Task[None]] = set()
 
     async def resolve(service_type: str, name: str) -> None:
@@ -1419,11 +1663,14 @@ async def async_discover_gateways(hass: HomeAssistant, seconds: int = 10) -> lis
         pending.add(task)
         task.add_done_callback(resolver_finished)
 
-    browser = AsyncServiceBrowser(
-        zc,
-        DISCOVERY_SERVICE,
-        handlers=[on_service_state_change],
-    )
+    try:
+        browser = AsyncServiceBrowser(
+            zc,
+            DISCOVERY_SERVICE,
+            handlers=[on_service_state_change],
+        )
+    except Exception as exc:
+        raise MdnsUnavailable(f"zeroconf browser failed: {exc}") from exc
     try:
         await asyncio.sleep(max(1, min(15, seconds)))
     finally:
@@ -1437,6 +1684,10 @@ def _is_flashable_serial_device(device: str, vid: int | None = None, pid: int | 
     """Exclude built-in Linux UARTs which cannot be an attached USB ESP board."""
     normalized = str(device or "").strip().lower().replace("\\", "/")
     if not normalized:
+        return False
+    # "/dev/serial/by-id/../../sda" starts with an allowed prefix but names
+    # something else entirely.
+    if ".." in normalized.split("/"):
         return False
     if normalized.startswith("com") and normalized[3:].isdigit():
         return True
@@ -1455,6 +1706,25 @@ def _is_flashable_serial_device(device: str, vid: int | None = None, pid: int | 
 
 
 _PROTECTED_SERIAL_MARKERS = ("smlight", "slzb-06")
+
+
+def _serial_port_rejection(port: str) -> str | None:
+    """Why a caller-supplied serial port must not be opened, or None.
+
+    The flash path has always refused built-in UARTs and the SMLIGHT Zigbee
+    coordinator; the status and Wi-Fi commands opened whatever string the
+    websocket client sent, so they could talk to a Zigbee dongle or any other
+    device node. They now apply the same two checks.
+    """
+    protection = _serial_port_protection_reason_for_device(port)
+    if protection:
+        return protection
+    if not _is_flashable_serial_device(port):
+        return (
+            f"Port {port or '(none)'} is not a USB serial device. "
+            "Select /dev/ttyACM*, /dev/ttyUSB*, or a USB device path."
+        )
+    return None
 
 
 def _serial_port_protection_reason(port: Any) -> str | None:
@@ -1855,6 +2125,7 @@ async def async_start_flash_gateway(
     chip: str = "esp32",
 ) -> dict[str, Any]:
     jobs = hass.data.setdefault(FLASH_JOBS_KEY, {})
+    _prune_jobs(jobs)
     job_id = str(uuid.uuid4())
     job = {
         "job_id": job_id,
@@ -1888,6 +2159,9 @@ def _serial_gateway_command_sync(
 ) -> dict[str, Any]:
     log: list[str] = []
     result_payload: dict[str, Any] | None = None
+    rejection = _serial_port_rejection(port)
+    if rejection:
+        return {"ok": False, "error": rejection, "log": log}
     try:
         import serial
 
@@ -1942,6 +2216,9 @@ async def async_serial_gateway_wifi(
 @_exclusive_serial
 def _serial_wifi_sync(port: str, ssid: str, password: str, hostname: str) -> dict[str, Any]:
     log: list[str] = []
+    rejection = _serial_port_rejection(port)
+    if rejection:
+        return {"ok": False, "log": log, "error": rejection}
     try:
         ok = _provision_wifi_over_serial(port, ssid, password, hostname, log.append)
         return {"ok": ok, "log": log, "error": "" if ok else "ESP did not acknowledge Wi-Fi settings. Press RESET without BOOT and retry Wi-Fi only."}

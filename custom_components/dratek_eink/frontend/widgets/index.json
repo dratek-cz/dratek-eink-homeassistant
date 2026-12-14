@@ -1,0 +1,175 @@
+{
+ "widgets": [
+  "big_value",
+  "ring_gauge",
+  "clock",
+  "device_state",
+  "battery",
+  "bar_value",
+  "list_values",
+  "gauge_half",
+  "heading",
+  "text_value",
+  "countdown",
+  "device_health",
+  "energy_flow",
+  "thermo_hygro",
+  "alarm_state",
+  "chart",
+  "forecast",
+  "calendar_today",
+  "birthdays",
+  "departures",
+  "spot_price",
+  "qr_code",
+  "timer_state",
+  "openings",
+  "weather_now"
+ ],
+ "categories": [
+  {
+   "id": "values",
+   "title": {
+    "cs": "Hodnoty",
+    "en": "Values"
+   },
+   "icon": "numeric"
+  },
+  {
+   "id": "gauges",
+   "title": {
+    "cs": "Ukazatele",
+    "en": "Gauges"
+   },
+   "icon": "gauge"
+  },
+  {
+   "id": "weather_time",
+   "title": {
+    "cs": "Počasí a čas",
+    "en": "Weather and time"
+   },
+   "icon": "weather-partly-cloudy"
+  },
+  {
+   "id": "energy",
+   "title": {
+    "cs": "Energie",
+    "en": "Energy"
+   },
+   "icon": "flash"
+  },
+  {
+   "id": "home",
+   "title": {
+    "cs": "Dům a bezpečnost",
+    "en": "Home and security"
+   },
+   "icon": "home-outline"
+  },
+  {
+   "id": "lists",
+   "title": {
+    "cs": "Doprava a seznamy",
+    "en": "Transport and lists"
+   },
+   "icon": "format-list-bulleted"
+  },
+  {
+   "id": "health",
+   "title": {
+    "cs": "Zdraví zařízení",
+    "en": "Device health"
+   },
+   "icon": "battery"
+  },
+  {
+   "id": "charts",
+   "title": {
+    "cs": "Grafy",
+    "en": "Charts"
+   },
+   "icon": "chart-line"
+  },
+  {
+   "id": "deco",
+   "title": {
+    "cs": "Text a dekorace",
+    "en": "Text and decoration"
+   },
+   "icon": "format-title"
+  }
+ ],
+ "groups": [
+  {
+   "id": "values",
+   "title": {
+    "cs": "Hodnoty",
+    "en": "Values"
+   }
+  },
+  {
+   "id": "weather",
+   "title": {
+    "cs": "Počasí",
+    "en": "Weather"
+   }
+  },
+  {
+   "id": "time",
+   "title": {
+    "cs": "Čas a datum",
+    "en": "Time and date"
+   }
+  },
+  {
+   "id": "energy",
+   "title": {
+    "cs": "Energie",
+    "en": "Energy"
+   }
+  },
+  {
+   "id": "home",
+   "title": {
+    "cs": "Dům a bezpečnost",
+    "en": "Home and security"
+   }
+  },
+  {
+   "id": "transport",
+   "title": {
+    "cs": "Doprava",
+    "en": "Transport"
+   }
+  },
+  {
+   "id": "health",
+   "title": {
+    "cs": "Zdraví zařízení",
+    "en": "Device health"
+   }
+  },
+  {
+   "id": "charts",
+   "title": {
+    "cs": "Grafy",
+    "en": "Charts"
+   }
+  },
+  {
+   "id": "lists",
+   "title": {
+    "cs": "Seznamy",
+    "en": "Lists"
+   }
+  },
+  {
+   "id": "deco",
+   "title": {
+    "cs": "Text a dekorace",
+    "en": "Text and decoration"
+   }
+  }
+ ]
+}

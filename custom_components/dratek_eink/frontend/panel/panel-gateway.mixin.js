@@ -1,4 +1,5 @@
-import { CURRENT_GATEWAY_FIRMWARES } from "./panel-constants.js";
+import { batteryChip, signalChip, batteryState, signalState, batteryIcon, signalIcon } from "./panel-status-icons.js?v=redesign-22";
+import { CURRENT_GATEWAY_FIRMWARES } from "./panel-constants.js?v=1.1.0";
 
 // Desky, na které umíme nahrát gateway firmware. Klíč `chip` musí sedět
 // s FLASH_PROFILES v gateway.py, jinak backend flash odmítne.
@@ -59,6 +60,136 @@ const BOARD_PREVIEWS = {
   </svg>`,
 };
 
+// Pojistka proti zaseknuté gatewayi (gateway_watchdog.py). Klíčem je česká věta,
+// stejně jako v panel-i18n-lock.js; `{name}` se doplní po překladu.
+const WATCHDOG_EN = {
+  "Zaseknutá": "Seized up",
+  "Restartuje se": "Restarting",
+  "Gateway se zasekla.": "The gateway has seized up.",
+  "Po síti odpovídá, ale hledání přes Bluetooth skončí hned a nenajde nic.": "It answers on the network, but its Bluetooth scan ends at once and finds nothing.",
+  "Integrace ji restartuje sama.": "The integration restarts it by itself.",
+  "Automatický restart je vypnutý. Klikněte na Restartovat.": "Automatic restart is off. Click Restart.",
+  "Automatický restart: zapnutý": "Automatic restart: on",
+  "Automatický restart: vypnutý": "Automatic restart: off",
+  "Gateway se zřejmě zasekla.": "The gateway seems to have seized up.",
+  "Už {minutes} minut se přes ni nepodařil žádný zápis na displeje.": "No write to a display has succeeded through it for {minutes} minutes.",
+  "Zápisy na displeje přes ni selhávají.": "Writes to displays through it are failing.",
+  "Ani po restartu se na displeje nedaří zapsat. Automaticky už se restartovat nebude. Zkontrolujte displeje a vytáhněte gateway na 10 sekund ze zásuvky.": "Writing still fails after the restart. It will not be restarted automatically again. Check the displays and unplug the gateway for 10 seconds.",
+  "Restart nepomohl. Vytáhněte ji na 10 sekund ze zásuvky a zapojte zpět. Automaticky už se restartovat nebude, dokud nezačne fungovat.": "The restart did not help. Unplug it for 10 seconds and plug it back in. It will not be restarted automatically again until it works.",
+  "Podezřelá": "Suspect",
+  "Podezření na zaseknutí.": "It may have seized up.",
+  "Zápis na displej se už {minutes} minut nedaří. Zkontrolujte jeho baterii a vzdálenost. Pokud je v pořádku, klikněte na Restartovat.": "Writing to a display has been failing for {minutes} minutes. Check its battery and distance. If it is fine, click Restart.",
+  "Neslyší přes Bluetooth vůbec nic. Pokud jsou displeje v dosahu, klikněte na Restartovat.": "It hears nothing at all over Bluetooth. If the displays are in range, click Restart.",
+  "Gateway byla restartována.": "The gateway was restarted.",
+  "Že to pomohlo, potvrdí až první úspěšný zápis na displej.": "Only the first successful write to a display will confirm that it helped.",
+  "Preventivní restart": "Preventive restart",
+  "Vypnuto": "Off",
+  "Po {days} dnech běhu": "After {days} days of uptime",
+  "Mezi 2. a 5. hodinou ranní, když se nic neodesílá. Počítá se do limitu automatických restartů a funguje i bez automatického restartu po zaseknutí.": "Between 2 and 5 a.m., when nothing is being sent. It counts towards the automatic restart limit and works even without restart on seizing up.",
+  "zápisy na displeje selhávaly": "writes to displays were failing",
+  "preventivní": "preventive",
+  "čeká se na první zápis": "waiting for the first write",
+  "neověřeno": "not verified",
+  "zápisy na displeje dál selhávají": "writes to displays still fail",
+  "neplatný počet dní": "invalid number of days",
+  "Limit automatických restartů je vyčerpaný. Vytáhněte ji na 10 sekund ze zásuvky.": "The automatic restart limit is used up. Unplug it for 10 seconds.",
+  "Bezpečný restart na dálku teď není možný. Vytáhněte ji na 10 sekund ze zásuvky.": "A safe remote restart is not possible right now. Unplug it for 10 seconds.",
+  "Gateway se restartuje.": "The gateway is restarting.",
+  "Zabere to asi minutu, pak se ověří, že hledání zase funguje.": "It takes about a minute, then the scan is checked again.",
+  "Zásuvka zůstala vypnutá.": "The switch stayed off.",
+  "Zapněte ručně {entity}. Integrace to zkouší dál.": "Turn {entity} on by hand. The integration keeps trying.",
+  "Restart a pojistka proti zaseknutí": "Restart and stall protection",
+  "Restartovat": "Restart",
+  "Restartovat gateway {name}": "Restart gateway {name}",
+  "Restartovat gateway {name}? Asi minutu nepůjde posílat na displeje.": "Restart gateway {name}? Sending to displays will not work for about a minute.",
+  "Restartovat automaticky, když se zasekne": "Restart automatically when it seizes up",
+  "Nejvýš 1× za 6 hodin a 3× za den. Když restart nepomůže, neopakuje se. Nikdy během odesílání ani aktualizace.": "At most once in 6 hours and 3 times a day. A restart that did not help is not repeated. Never during a transfer or an update.",
+  "Restart po síti je ověřený jen pro firmware 0.1.76. U této verze pomůže jen zásuvka.": "Restarting over the network is verified for firmware 0.1.76 only. With this version only a smart plug helps.",
+  "Zásuvka pro tvrdý restart (volitelné)": "Smart plug for a hard restart (optional)",
+  "Žádná": "None",
+  "Vyberte jen zásuvku, ve které je pouze tato gateway. Když restart po síti nejde nebo nepomůže, integrace ji na 10 sekund vypne a zapne. Vypnutou zásuvku sama nezapíná.": "Pick only a switch that powers this gateway and nothing else. When a network restart is impossible or does not help, the integration turns it off for 10 seconds and on again. It never turns on a switch that you switched off.",
+  "Zásuvka teď není zapnutá, takže ji integrace nepoužije.": "The switch is not on right now, so the integration will not use it.",
+  "Používat zásuvku {entity} pro restart gatewaye {name}? Integrace ji při zaseknutí vypne na 10 sekund. Nesmí na ní být nic jiného.": "Use {entity} to restart gateway {name}? The integration will switch it off for 10 seconds when the gateway seizes up. Nothing else may be powered by it.",
+  "Poslední restart": "Last restart",
+  "Zatím žádný.": "None yet.",
+  "automaticky": "automatic",
+  "ručně": "manual",
+  "zaseknutý Bluetooth sken": "stalled Bluetooth scan",
+  "gateway neodpovídala": "gateway did not answer",
+  "po síti": "over the network",
+  "zásuvkou": "by smart plug",
+  "po síti a pak zásuvkou": "over the network, then by smart plug",
+  "pomohl": "it helped",
+  "nepomohl": "it did not help",
+  "probíhá": "in progress",
+  "přerušen": "interrupted",
+  "Další automatický restart nejdřív {time}.": "Next automatic restart no earlier than {time}.",
+  "Restart neproběhl: {reason}": "No restart: {reason}",
+  "Nastavení se neuložilo: {reason}": "The setting was not saved: {reason}",
+  "restart už probíhá": "a restart is already running",
+  "počkejte minutu od posledního restartu": "wait a minute after the last restart",
+  "probíhá aktualizace firmwaru": "a firmware update is running",
+  "probíhá odesílání na displej": "a transfer to a display is running",
+  "gateway je právě zaneprázdněná": "the gateway is busy right now",
+  "tato verze firmwaru nemá ověřený restart po síti": "this firmware has no verified network restart",
+  "gateway neodpovídá a nemá vybranou zapnutou zásuvku": "the gateway does not answer and has no switched-on smart plug selected",
+  "gateway neodpovídá": "the gateway does not answer",
+  "gateway nebyla nalezena": "the gateway was not found",
+  "vyberte entitu typu switch": "pick a switch entity",
+  "tato entita v Home Assistantu neexistuje": "this entity does not exist in Home Assistant",
+  "zásuvku už používá jiná gateway": "another gateway already uses this switch",
+  "gateway nevrátila úplné síťové nastavení, proto se nic neposlalo": "the gateway did not return its complete network settings, so nothing was sent",
+  "na adrese odpovídá jiné zařízení": "a different device answers on this address",
+  "gateway má málo paměti": "the gateway is low on memory",
+  "gateway restart odmítla": "the gateway rejected the restart",
+  "gateway se po restartu neozvala": "the gateway did not come back after the restart",
+  "gateway se nerestartovala": "the gateway did not restart",
+  "po restartu hlásí jiné síťové nastavení, zkontrolujte ji": "it reports different network settings after the restart, check it",
+  "hledání po restartu dál nefunguje": "the scan still does not work after the restart",
+  "po restartu se nepodařilo ověřit hledání": "the scan could not be checked after the restart",
+  "zásuvka není dostupná nebo je vypnutá": "the switch is unavailable or off",
+  "zásuvku se nepodařilo ovládnout": "the switch could not be controlled",
+  "zásuvka gateway nenapájí": "this switch does not power the gateway",
+  "počkejte na restart Home Assistantu": "wait for Home Assistant to be restarted",
+  "chyba {code}": "error {code}",
+};
+
+const WATCHDOG_ERRORS = {
+  already_running: "restart už probíhá",
+  too_soon: "počkejte minutu od posledního restartu",
+  ota_running: "probíhá aktualizace firmwaru",
+  transfer_running: "probíhá odesílání na displej",
+  gateway_busy: "gateway je právě zaneprázdněná",
+  scan_unavailable: "gateway je právě zaneprázdněná",
+  unverified_firmware: "tato verze firmwaru nemá ověřený restart po síti",
+  unreachable_no_plug: "gateway neodpovídá a nemá vybranou zapnutou zásuvku",
+  unreachable: "gateway neodpovídá",
+  not_found: "gateway nebyla nalezena",
+  invalid_entity: "vyberte entitu typu switch",
+  unknown_entity: "tato entita v Home Assistantu neexistuje",
+  entity_in_use: "zásuvku už používá jiná gateway",
+  config_incomplete: "gateway nevrátila úplné síťové nastavení, proto se nic neposlalo",
+  config_mismatch: "gateway nevrátila úplné síťové nastavení, proto se nic neposlalo",
+  config_unreadable: "gateway nevrátila úplné síťové nastavení, proto se nic neposlalo",
+  config_unstable: "gateway nevrátila úplné síťové nastavení, proto se nic neposlalo",
+  status_invalid: "gateway neodpovídá",
+  identity_mismatch: "na adrese odpovídá jiné zařízení",
+  low_memory: "gateway má málo paměti",
+  post_rejected: "gateway restart odmítla",
+  not_back: "gateway se po restartu neozvala",
+  not_restarted: "gateway se nerestartovala",
+  config_changed: "po restartu hlásí jiné síťové nastavení, zkontrolujte ji",
+  scan_still_fast: "hledání po restartu dál nefunguje",
+  verify_failed: "po restartu se nepodařilo ověřit hledání",
+  plug_unavailable: "zásuvka není dostupná nebo je vypnutá",
+  plug_not_restored: "zásuvku se nepodařilo ovládnout",
+  plug_switch_off_failed: "zásuvku se nepodařilo ovládnout",
+  plug_no_effect: "zásuvka gateway nenapájí",
+  unknown_command: "počkejte na restart Home Assistantu",
+  writes_still_fail: "zápisy na displeje dál selhávají",
+  invalid_days: "neplatný počet dní",
+};
+
 export const gatewayMixin = {
 
   _scheduleGatewayStatusPoll(delay = 15000) {
@@ -67,14 +198,197 @@ export const gatewayMixin = {
     this._gatewayStatusPollTimer = window.setTimeout(async () => {
       this._gatewayStatusPollTimer = null;
       if (!this._gatewayBusy) await this._loadGatewaysInBackground();
-      this._scheduleGatewayStatusPoll();
+      // A running restart is followed more closely.
+      this._scheduleGatewayStatusPoll(this._gwdRestarting() ? 4000 : 15000);
     }, delay);
+  },
+
+  _gwdText(cs, vars) {
+    let text = this._language === "en" ? (WATCHDOG_EN[cs] ?? cs) : cs;
+    if (vars) text = text.replace(/\{(\w+)\}/g, (match, key) => (key in vars ? String(vars[key]) : match));
+    return text;
+  },
+
+  _gwdReason(code) {
+    const known = WATCHDOG_ERRORS[code];
+    return known ? this._gwdText(known) : this._gwdText("chyba {code}", { code: code || "?" });
+  },
+
+  _gwdRestarting() {
+    return Object.values(this._gwd || {}).some((item) => item.state === "restarting");
+  },
+
+  _gwdTime(seconds) {
+    if (!seconds) return "";
+    return new Date(seconds * 1000).toLocaleString(this._language === "en" ? "en-GB" : "cs-CZ", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" });
+  },
+
+  // Returns true when something visible changed. A backend that does not know the
+  // command yet (Home Assistant not restarted) leaves the section hidden.
+  async _loadGatewayWatchdog() {
+    if (!this._hass) return false;
+    let next = null;
+    try {
+      next = (await this._hass.callWS({ type: "dratek_eink/gateways/watchdog_status" }))?.gateways || null;
+    } catch (err) {
+      if (err?.code !== "unknown_command") return false;
+    }
+    const stable = (value) => JSON.stringify(value, (key, item) => (["fast_scans", "failed_transfers", "failed_displays"].includes(key) ? undefined : item));
+    const changed = stable(this._gwd || null) !== stable(next);
+    this._gwd = next;
+    return changed;
+  },
+
+  async _gwdRestart(gatewayId) {
+    const gateway = this._gateways.find((item) => item.id === gatewayId);
+    if (!this._hass || !gateway || this._gwdPending) return;
+    if (!confirm(this._gwdText("Restartovat gateway {name}? Asi minutu nepůjde posílat na displeje.", { name: gateway.name }))) return;
+    this._gwdPending = gatewayId;
+    this._gwdErrors = { ...(this._gwdErrors || {}), [gatewayId]: "" };
+    this._render();
+    this._paint();
+    try {
+      const result = await this._hass.callWS({ type: "dratek_eink/gateways/restart", gateway_id: gatewayId });
+      this._gwd = result.gateways || this._gwd;
+    } catch (err) {
+      this._gwdErrors[gatewayId] = this._gwdText("Restart neproběhl: {reason}", { reason: this._gwdReason(err?.code) });
+    } finally {
+      this._gwdPending = "";
+      this._render();
+      this._paint();
+      this._scheduleGatewayStatusPoll(3000);
+    }
+  },
+
+  async _gwdSave(gatewayId, change) {
+    if (!this._hass || !gatewayId) return;
+    this._gwdErrors = { ...(this._gwdErrors || {}), [gatewayId]: "" };
+    try {
+      const result = await this._hass.callWS({ type: "dratek_eink/gateways/watchdog_settings", gateway_id: gatewayId, ...change });
+      this._gwd = result.gateways || this._gwd;
+    } catch (err) {
+      this._gwdErrors[gatewayId] = this._gwdText("Nastavení se neuložilo: {reason}", { reason: this._gwdReason(err?.code) });
+    }
+    this._render();
+    this._paint();
+  },
+
+  _bindGatewayWatchdog() {
+    this.shadowRoot.querySelectorAll("[data-gwd-restart]").forEach((button) => button.addEventListener("click", () => this._gwdRestart(button.dataset.gwdRestart)));
+    this.shadowRoot.querySelectorAll("[data-gwd-auto]").forEach((input) => input.addEventListener("change", () => this._gwdSave(input.dataset.gwdAuto, { auto: input.checked })));
+    this.shadowRoot.querySelectorAll("[data-gwd-preventive]").forEach((select) => select.addEventListener("change", () => this._gwdSave(select.dataset.gwdPreventive, { preventive_days: Number(select.value) })));
+    this.shadowRoot.querySelectorAll("[data-gwd-plug]").forEach((select) => select.addEventListener("change", () => {
+      const gatewayId = select.dataset.gwdPlug;
+      const entity = select.value;
+      const gateway = this._gateways.find((item) => item.id === gatewayId);
+      if (entity && !confirm(this._gwdText("Používat zásuvku {entity} pro restart gatewaye {name}? Integrace ji při zaseknutí vypne na 10 sekund. Nesmí na ní být nic jiného.", { entity, name: gateway?.name || "" }))) {
+        select.value = this._gwd?.[gatewayId]?.plug_entity || "";
+        return;
+      }
+      this._gwdSave(gatewayId, { plug_entity: entity });
+    }));
+  },
+
+  _renderGatewayWatchdogNote(watch) {
+    if (!watch) return "";
+    const note = (tone, icon, title, text) => `<p class="gateway-note ${tone}" role="status"><ha-icon icon="${icon}"></ha-icon><span><b>${this._escape(title)}</b> ${this._escape(text)}</span></p>`;
+    const plug = watch.plug_pending
+      ? note("is-bad", "mdi:power-plug-off-outline", this._gwdText("Zásuvka zůstala vypnutá."), this._gwdText("Zapněte ručně {entity}. Integrace to zkouší dál.", { entity: watch.plug_pending }))
+      : "";
+    if (watch.state === "restarting") {
+      return note("is-warn", "mdi:restart", this._gwdText("Gateway se restartuje."), this._gwdText("Zabere to asi minutu, pak se ověří, že hledání zase funguje."));
+    }
+    const failing = watch.cause === "transfers";
+    const minutes = watch.failing_since ? Math.max(0, Math.floor((Date.now() / 1000 - watch.failing_since) / 60)) : 0;
+    const failedAdvice = failing
+      ? "Ani po restartu se na displeje nedaří zapsat. Automaticky už se restartovat nebude. Zkontrolujte displeje a vytáhněte gateway na 10 sekund ze zásuvky."
+      : "Restart nepomohl. Vytáhněte ji na 10 sekund ze zásuvky a zapojte zpět. Automaticky už se restartovat nebude, dokud nezačne fungovat.";
+    const failed = watch.latched || watch.notice === "failed" || watch.notice === "failed_writes";
+    const advice = failed ? failedAdvice
+      : !watch.auto ? "Automatický restart je vypnutý. Klikněte na Restartovat."
+      : watch.notice === "refused" ? "Bezpečný restart na dálku teď není možný. Vytáhněte ji na 10 sekund ze zásuvky."
+      : watch.limit_reached ? "Limit automatických restartů je vyčerpaný. Vytáhněte ji na 10 sekund ze zásuvky."
+      : "Integrace ji restartuje sama.";
+    if (watch.state === "stuck") {
+      const what = !failing ? this._gwdText("Po síti odpovídá, ale hledání přes Bluetooth skončí hned a nenajde nic.")
+        : minutes ? this._gwdText("Už {minutes} minut se přes ni nepodařil žádný zápis na displeje.", { minutes })
+        : this._gwdText("Zápisy na displeje přes ni selhávají.");
+      return note(failed ? "is-bad" : "is-warn", "mdi:alert-outline", this._gwdText(failing ? "Gateway se zřejmě zasekla." : "Gateway se zasekla."), `${what} ${this._gwdText(advice)}`) + plug;
+    }
+    if (watch.state === "suspected") {
+      const text = watch.suspicion === "silent"
+        ? this._gwdText("Neslyší přes Bluetooth vůbec nic. Pokud jsou displeje v dosahu, klikněte na Restartovat.")
+        : this._gwdText("Zápis na displej se už {minutes} minut nedaří. Zkontrolujte jeho baterii a vzdálenost. Pokud je v pořádku, klikněte na Restartovat.", { minutes });
+      return note("is-warn", "mdi:help-circle-outline", this._gwdText("Podezření na zaseknutí."), text) + plug;
+    }
+    if (watch.state === "waiting") {
+      return note("", "mdi:progress-check", this._gwdText("Gateway byla restartována."), this._gwdText("Že to pomohlo, potvrdí až první úspěšný zápis na displej.")) + plug;
+    }
+    if (watch.state === "dead" && failed) {
+      return note("is-bad", "mdi:alert-outline", this._gwdText("Restart nepomohl. Vytáhněte ji na 10 sekund ze zásuvky a zapojte zpět. Automaticky už se restartovat nebude, dokud nezačne fungovat."), "") + plug;
+    }
+    return plug;
+  },
+
+  _renderGatewayWatchdog(gateway, watch) {
+    if (!watch) return "";
+    const id = this._escape(gateway.id);
+    const restarting = watch.state === "restarting" || this._gwdPending === gateway.id;
+    const switches = Object.entries(this._hass?.states || {})
+      .filter(([entity]) => entity.startsWith("switch."))
+      .map(([entity, state]) => [entity, String(state?.attributes?.friendly_name || entity)])
+      .sort((a, b) => a[1].localeCompare(b[1], "cs"));
+    if (watch.plug_entity && !switches.some(([entity]) => entity === watch.plug_entity)) switches.push([watch.plug_entity, watch.plug_entity]);
+    const options = [`<option value="">${this._escape(this._gwdText("Žádná"))}</option>`, ...switches.map(([entity, name]) => `<option value="${this._escape(entity)}" ${entity === watch.plug_entity ? "selected" : ""}>${this._escape(name === entity ? entity : `${name} (${entity})`)}</option>`)].join("");
+    const last = watch.last_restart;
+    const reasons = { stuck: "zaseknutý Bluetooth sken", dead: "gateway neodpovídala", transfers: "zápisy na displeje selhávaly", preventive: "preventivní" };
+    const methods = { soft: "po síti", plug: "zásuvkou", "soft+plug": "po síti a pak zásuvkou" };
+    const results = { recovered: "pomohl", failed: "nepomohl", running: "probíhá", interrupted: "přerušen", waiting: "čeká se na první zápis", unconfirmed: "neověřeno" };
+    const preventive = Array.isArray(watch.preventive_choices)
+      ? `<div class="field gwd-field"><label for="gwd-prev-${id}">${this._escape(this._gwdText("Preventivní restart"))}</label><select id="gwd-prev-${id}" data-gwd-preventive="${id}" aria-describedby="gwd-prev-help-${id}" ${watch.soft_restart_supported ? "" : "disabled"}>${watch.preventive_choices.map((days) => `<option value="${Number(days)}" ${Number(days) === Number(watch.preventive_days) ? "selected" : ""}>${this._escape(days ? this._gwdText("Po {days} dnech běhu", { days }) : this._gwdText("Vypnuto"))}</option>`).join("")}</select></div>
+        <p class="gwd-help" id="gwd-prev-help-${id}">${this._escape(this._gwdText("Mezi 2. a 5. hodinou ranní, když se nic neodesílá. Počítá se do limitu automatických restartů a funguje i bez automatického restartu po zaseknutí."))}</p>`
+      : "";
+    const lastText = last
+      ? [
+        this._gwdTime(last.at),
+        this._gwdText(last.manual ? "ručně" : "automaticky"),
+        reasons[last.reason] ? this._gwdText(reasons[last.reason]) : "",
+        methods[last.method] ? this._gwdText(methods[last.method]) : "",
+        results[last.result] ? this._gwdText(results[last.result]) : "",
+        last.result === "failed" && WATCHDOG_ERRORS[last.detail] ? this._gwdReason(last.detail) : "",
+      ].filter(Boolean).join(" · ")
+      : this._gwdText("Zatím žádný.");
+    const refusal = watch.last_refusal && (!last || watch.last_refusal.at > last.at)
+      ? this._gwdText("Restart neproběhl: {reason}", { reason: this._gwdReason(watch.last_refusal.code) })
+      : "";
+    const error = this._gwdErrors?.[gateway.id] || refusal;
+    const restartLabel = this._escape(this._gwdText("Restartovat gateway {name}", { name: gateway.name }));
+    // The state of the automatic restart is readable without opening anything.
+    const autoChip = `<span class="studio-chip ${watch.auto ? "is-ok" : "is-neutral"}"><ha-icon icon="mdi:${watch.auto ? "shield-check-outline" : "shield-off-outline"}"></ha-icon>${this._escape(this._gwdText(watch.auto ? "Automatický restart: zapnutý" : "Automatický restart: vypnutý"))}</span>`;
+    const urged = ["stuck", "suspected"].includes(watch.state);
+    return `<div class="gwd-actions"><button type="button" id="gwd-restart-${id}" class="studio-btn ${urged ? "is-primary-soft" : ""}" data-gwd-restart="${id}" aria-label="${restartLabel}" ${restarting || this._gatewayBusy ? "disabled" : ""}><ha-icon icon="mdi:restart"></ha-icon>${this._escape(this._gwdText(restarting ? "Restartuje se" : "Restartovat"))}</button>${autoChip}</div>
+      ${error ? `<p class="gateway-note is-bad" role="alert"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span>${this._escape(error)}</span></p>` : ""}
+      <details class="gateway-diagnostics gwd" id="gwd-${id}"><summary><ha-icon icon="mdi:shield-refresh-outline"></ha-icon>${this._escape(this._gwdText("Restart a pojistka proti zaseknutí"))}<ha-icon class="gateway-diagnostics-caret" icon="mdi:chevron-down"></ha-icon></summary><div class="gwd-body">
+        <label class="gwd-check"><input type="checkbox" id="gwd-auto-${id}" data-gwd-auto="${id}" aria-describedby="gwd-auto-help-${id}" ${watch.auto ? "checked" : ""}><span>${this._escape(this._gwdText("Restartovat automaticky, když se zasekne"))}</span></label>
+        <p class="gwd-help" id="gwd-auto-help-${id}">${this._escape(this._gwdText("Nejvýš 1× za 6 hodin a 3× za den. Když restart nepomůže, neopakuje se. Nikdy během odesílání ani aktualizace."))}</p>
+        ${watch.firmware_known && !watch.soft_restart_supported ? `<p class="gwd-help is-warn">${this._escape(this._gwdText("Restart po síti je ověřený jen pro firmware 0.1.76. U této verze pomůže jen zásuvka."))}</p>` : ""}
+        <div class="field gwd-field"><label for="gwd-plug-${id}">${this._escape(this._gwdText("Zásuvka pro tvrdý restart (volitelné)"))}</label><select id="gwd-plug-${id}" data-gwd-plug="${id}" aria-describedby="gwd-plug-help-${id}">${options}</select></div>
+        <p class="gwd-help" id="gwd-plug-help-${id}">${this._escape(this._gwdText("Vyberte jen zásuvku, ve které je pouze tato gateway. Když restart po síti nejde nebo nepomůže, integrace ji na 10 sekund vypne a zapne. Vypnutou zásuvku sama nezapíná."))}</p>
+        ${watch.plug_entity && watch.plug_state !== "on" ? `<p class="gwd-help is-warn">${this._escape(this._gwdText("Zásuvka teď není zapnutá, takže ji integrace nepoužije."))}</p>` : ""}
+        ${preventive}
+        <p class="gwd-last"><b>${this._escape(this._gwdText("Poslední restart"))}:</b> ${this._escape(lastText)}</p>
+        ${watch.limit_reached && watch.next_auto_at ? `<p class="gwd-help">${this._escape(this._gwdText("Další automatický restart nejdřív {time}.", { time: this._gwdTime(watch.next_auto_at) }))}</p>` : ""}
+      </div></details>`;
   },
 
   async _loadGatewaysInBackground() {
     if (!this._hass || this._gatewayBusy) return;
+    const loadSeq = (this._gatewayLoadSeq = (this._gatewayLoadSeq || 0) + 1);
     try {
       const result = await this._hass.callWS({ type: "dratek_eink/gateways/list" });
+      const watchdogChanged = await this._loadGatewayWatchdog();
+      // A foreground load (refresh, add, delete…) started meanwhile: its answer is newer.
+      if (loadSeq !== this._gatewayLoadSeq || this._gatewayBusy) return;
       const gateways = result.gateways || [];
       const stable = (value) => JSON.stringify(value, (key, item) =>
         /^(?:last_seen|last_check|checked_at|updated_at|timestamp)$/.test(key) ? undefined : item
@@ -85,6 +399,9 @@ export const gatewayMixin = {
         .filter((firmware) => firmware && !CURRENT_GATEWAY_FIRMWARES.has(firmware))
         .sort().join("|");
       const after = stable(gateways);
+      // The overview summary ("Gatewaye online") only depends on which gateways exist and which answer.
+      const gwBrief = (list) => list.map((item) => `${item?.id}:${item?.status?.ok === true ? 1 : 0}`).join("|");
+      const overviewChanged = gwBrief(this._gateways || []) !== gwBrief(gateways) && this._activeTab === "devices" && !this._selectedDeviceAddress;
       this._gateways = gateways;
       const afterFirmwareAlert = gateways
         .map((gateway) => String(gateway?.status?.firmware || "").trim())
@@ -92,8 +409,14 @@ export const gatewayMixin = {
         .sort().join("|");
       const visible = ["gateways", "topology"].includes(this._activeTab);
       const alertChanged = beforeFirmwareAlert !== afterFirmwareAlert;
-      if ((visible && before !== after) || alertChanged || this._pendingGatewayBackgroundRender) {
-        if (this._backgroundUiCanRender?.() !== false) {
+      if ((visible && (before !== after || watchdogChanged)) || alertChanged || overviewChanged || this._pendingGatewayBackgroundRender) {
+        // An opened section (kept open across renders) must not freeze the
+        // progress of a restart; only a field being edited or a dialog does.
+        const root = this.shadowRoot;
+        const watchdogCanRender = watchdogChanged
+          && !root?.activeElement?.matches?.("input:not([type=checkbox]), textarea, select")
+          && !root?.querySelector?.(".modal-backdrop,[role='dialog'],[role='alertdialog']");
+        if (watchdogCanRender || this._backgroundUiCanRender?.() !== false) {
           this._pendingGatewayBackgroundRender = false;
           this._render();
           this._paint();
@@ -158,11 +481,15 @@ export const gatewayMixin = {
   async _loadGateways(refresh = false) {
     if (!this._hass) return;
     this._gatewayBusy = true;
+    const loadSeq = (this._gatewayLoadSeq = (this._gatewayLoadSeq || 0) + 1);
     this._render();
     try {
       const result = await this._hass.callWS({ type: refresh ? "dratek_eink/gateways/refresh" : "dratek_eink/gateways/list" });
-      this._gateways = result.gateways || [];
-      this._gatewayResult = null;
+      if (loadSeq === this._gatewayLoadSeq) {
+        this._gateways = result.gateways || [];
+        this._gatewayResult = null;
+      }
+      await this._loadGatewayWatchdog();
     } catch (err) {
       this._gatewayResult = { ok: false, error: this._message(err) };
     } finally {
@@ -184,7 +511,10 @@ export const gatewayMixin = {
         host: this._gatewayForm.host,
       });
       await this._loadGateways(false);
-      this._gatewayResult = { ok: true, message: `Gateway ${result.gateway.name} ulozena.` };
+      this._gatewayResult = { ok: true, message: `Gateway ${result.gateway.name} uložena.` };
+      this._gwAdded = result.gateway;
+      this._gwStep = "done";
+      this._gatewaySubtab = "discover";
     } catch (err) {
       this._gatewayResult = { ok: false, error: this._message(err) };
     } finally {
@@ -198,13 +528,17 @@ export const gatewayMixin = {
     if (!this._hass || this._gatewayBusy) return;
     this._gatewayBusy = true;
     this._gatewayResult = null;
+    this._gatewayDiscoveryNote = "";
     this._render();
     try {
       const result = await this._hass.callWS({ type: "dratek_eink/gateways/discover", seconds: 10 });
       this._gatewayDiscovery = result.discovered || [];
+      const en = this._uiLanguage() === "en";
+      // Set when mDNS is unavailable and the network was scanned instead.
+      this._gatewayDiscoveryNote = (en ? result.note_en : result.note) || result.note || "";
       this._gatewayResult = result.ok
         ? { ok: true, message: `Discovery dokonceno. Nalezeno ${this._gatewayDiscovery.length} gateway.` }
-        : { ok: false, error: result.error || "Discovery selhalo." };
+        : { ok: false, error: (en ? result.error_en : result.error) || result.error || "Discovery selhalo." };
     } catch (err) {
       this._gatewayResult = { ok: false, error: this._message(err) };
     } finally {
@@ -319,7 +653,7 @@ export const gatewayMixin = {
   async _startGatewayOta(gatewayId) {
     if (!this._hass || !gatewayId || this._gatewayBusy) return;
     const gateway = this._gateways.find((item) => item.id === gatewayId);
-    if (!gateway || !confirm(`Aktualizovat firmware gateway ${gateway.name} pres sit? Behem aktualizace nebude dostupny BLE prenos.`)) return;
+    if (!gateway || !confirm(this._nativeText(`Aktualizovat firmware gateway ${gateway.name} přes síť? Během aktualizace nebude dostupný BLE přenos.`))) return;
     this._gatewayBusy = true;
     this._otaResult = { ok: null, status: "queued", progress: 0, log: ["Zakladam OTA aktualizaci..."] };
     this._otaJobId = "";
@@ -368,7 +702,7 @@ export const gatewayMixin = {
   async _serialGatewayStatus() {
     if (!this._hass || !this._flashForm.port || this._gatewayBusy) return;
     this._gatewayBusy = true;
-    this._serialResult = { ok: null, log: ["Overuji USB pripojeni a stav ESP32..."] };
+    this._serialResult = { ok: null, log: ["Ověřuji USB připojení a stav ESP32..."] };
     this._render();
     this._scrollGatewayTerminalIntoView();
     try {
@@ -407,13 +741,13 @@ export const gatewayMixin = {
   },
 
   async _deleteGateway(gatewayId) {
-    if (!this._hass || !gatewayId || this._gatewayBusy || !confirm("Smazat tuto gateway?")) return;
+    if (!this._hass || !gatewayId || this._gatewayBusy || !confirm(this._nativeText("Smazat tuto gateway?"))) return;
     this._gatewayBusy = true;
     this._render();
     try {
       await this._hass.callWS({ type: "dratek_eink/gateways/delete", gateway_id: gatewayId });
       await this._loadGateways(false);
-      this._gatewayResult = { ok: true, message: "Gateway smazana." };
+      this._gatewayResult = { ok: true, message: "Gateway smazána." };
     } catch (err) {
       this._gatewayResult = { ok: false, error: this._message(err) };
     } finally {
@@ -437,7 +771,7 @@ export const gatewayMixin = {
         });
       }
       this._editingGatewayId = "";
-      this._gatewayResult = { ok: true, message: `Gateway byla prejmenovana na ${name}.` };
+      this._gatewayResult = { ok: true, message: `Gateway byla přejmenována na ${name}.` };
     } catch (err) {
       this._gatewayResult = { ok: false, error: this._message(err) };
     } finally {
@@ -501,6 +835,16 @@ export const gatewayMixin = {
     </section>`;
   },
 
+  // "Obnovit stav" sits at the right of the page head (Připojení), like in the mockup.
+  _boardPreviewFor(chip) {
+    const key = String(chip || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+    return BOARD_PREVIEWS[key] || BOARD_PREVIEWS.esp32;
+  },
+
+  _renderGatewayRefreshButton() {
+    return `<button id="refreshGateways" type="button" class="studio-btn" ${this._gatewayBusy ? "disabled" : ""}><ha-icon icon="mdi:refresh"></ha-icon>${this._gatewayBusy ? "Obnovuji…" : "Obnovit stav"}</button>`;
+  },
+
   _renderGatewayWorkspace() {
     // Svislý rail v levém sloupci. Nelepí se na výšku obsahu jako dřív - drží se
     // nahoře (align-self:start + sticky), takže při rolování jde s sebou.
@@ -511,14 +855,19 @@ export const gatewayMixin = {
         ${Number(count) ? `<span class="gateway-tab-count">${count}</span>` : ""}
       </button>`;
     const tabs = `<nav class="gateway-workspace-tabs" aria-label="Správa gatewayí">
-      ${tab("manage", "mdi:router-wireless-settings", "Moje gatewaye", "Stav, displeje a aktualizace", this._gateways.length)}
-      ${tab("discover", "mdi:access-point-network", "Najít v síti", "Automatické vyhledání přes mDNS", this._gatewayDiscovery.length)}
-      ${tab("create", "mdi:usb-flash-drive-outline", "Nová gateway", "Instalace firmware přes USB")}
+      ${tab("manage", "mdi:router-wireless-settings", "Moje gatewaye", "Stav a aktualizace", this._gateways.length)}
+      ${tab("discover", "mdi:access-point-network", "Najít v síti", "Automatické vyhledání", this._gatewayDiscovery.length)}
+      ${tab("create", "mdi:usb-flash-drive-outline", "Nastavit přes USB", "Nová gateway krok za krokem")}
     </nav>`;
-    const shellStart = `<div class="gateway-workspace">${tabs}<section class="gateway-workspace-content">`;
+    // The mockup has no side menu: the list of gateways is the page, and "Přidat gateway"
+    // at its end leads to the two ways of adding one. Those two screens get a way back.
+    const back = this._gatewaySubtab !== "create" ? ""
+      : this._advancedFrom ? ""
+      : `<button type="button" class="gateway-back" data-gateway-tab="manage"><ha-icon icon="mdi:arrow-left"></ha-icon>Zpět na gatewaye</button>`;
+    const shellStart = `<div class="gateway-workspace is-flat">${back}<section class="gateway-workspace-content">`;
     const shellEnd = `</section></div>`;
     if (this._gatewaySubtab === "discover") {
-      return `${shellStart}<div class="gateway-view-head"><p>Panel vyhledá zařízení s DRATEK firmwarem v lokální síti přes mDNS.</p><div class="gateway-view-actions"><button id="discoverGateways" ${this._gatewayBusy ? "disabled" : ""}><ha-icon icon="mdi:access-point-network"></ha-icon>${this._gatewayBusy ? "Vyhledávám…" : "Spustit hledání"}</button><button id="refreshGateways" class="secondary" ${this._gatewayBusy ? "disabled" : ""}><ha-icon icon="mdi:refresh"></ha-icon>Obnovit</button></div></div><div class="gateway-panel">${this._renderDiscoveredGateways()}</div>${this._renderGatewayResult()}${shellEnd}`;
+      return `${shellStart}${this._renderGatewayWizard()}${shellEnd}`;
     }
     if (this._gatewaySubtab === "create") {
       const selectedBoard = this._selectedGatewayBoard();
@@ -545,7 +894,7 @@ export const gatewayMixin = {
     }
     // Návod ke směrování je dokumentace, ne stav - drží se sbalený, aby nad
     // kartami netrůnil natrvalo.
-    return `${shellStart}<div class="gateway-view-head"><details class="gateway-routing-guide"><summary><ha-icon icon="mdi:sitemap-outline"></ha-icon>Jak se vybírá trasa</summary><div class="gateway-routing-steps"><span><ha-icon icon="mdi:signal"></ha-icon><strong>1. Nejlepší signál</strong><small>Vybere se nejsilnější gateway, která displej vidí.</small></span><span><ha-icon icon="mdi:router-wireless-settings"></ha-icon><strong>2. Kontrola vytížení</strong><small>Obsazená gateway obsluhuje pouze jeden displej.</small></span><span><ha-icon icon="mdi:call-split"></ha-icon><strong>3. Bezpečná alternativa</strong><small>Volná gateway se použije od −80 dBm, jinak požadavek počká.</small></span></div></details><div class="gateway-view-actions"><button id="refreshGateways" class="secondary" ${this._gatewayBusy ? "disabled" : ""}><ha-icon icon="mdi:refresh"></ha-icon>${this._gatewayBusy ? "Obnovuji…" : "Obnovit stav"}</button></div></div>${this._renderGatewayCards()}${this._renderOtaResult()}${this._renderGatewayResult()}${shellEnd}`;
+    return `${shellStart}<div class="gateway-view-head"><details class="gateway-routing-guide gateway-routing-tucked"><summary><ha-icon icon="mdi:sitemap-outline"></ha-icon>Jak se vybírá trasa</summary><div class="gateway-routing-steps"><span><ha-icon icon="mdi:signal"></ha-icon><strong>1. Nejlepší signál</strong><small>Vybere se nejsilnější gateway, která displej vidí.</small></span><span><ha-icon icon="mdi:router-wireless-settings"></ha-icon><strong>2. Kontrola vytížení</strong><small>Obsazená gateway obsluhuje pouze jeden displej.</small></span><span><ha-icon icon="mdi:call-split"></ha-icon><strong>3. Bezpečná alternativa</strong><small>Volná gateway se použije od −80 dBm, jinak požadavek počká.</small></span></div></details></div>${this._renderGatewayCards()}${this._renderOtaResult()}${this._renderGatewayResult()}${shellEnd}`;
   },
 
   _normalizeGatewayIdentity(value) {
@@ -572,16 +921,6 @@ export const gatewayMixin = {
   _effectiveViewMode(mode, count) {
     if (mode === "auto") return count > 8 ? "compact" : "large";
     return mode === "full" ? "large" : mode;
-  },
-
-  _renderDensityControl(scope, mode, count) {
-    const options = [
-      ["large", "mdi:view-grid-outline", "Velké"],
-      ["compact", "mdi:view-grid-compact", "Malé"],
-      ["list", "mdi:view-list", "Seznam"],
-    ];
-    const effective = this._effectiveViewMode(mode, count);
-    return `<div class="density-toolbar">${options.map(([value, icon, label]) => `<button class="secondary density-btn ${effective === value ? "active" : ""}" data-view-scope="${scope}" data-view-mode="${value}" title="${label}" aria-label="${label}"><ha-icon icon="${icon}"></ha-icon></button>`).join("")}</div>`;
   },
 
   _deviceTopologyPaths(device) {
@@ -721,7 +1060,7 @@ export const gatewayMixin = {
           ? `<span class="connection-hub-state ${!hubKnown ? "is-unknown" : hubOnline ? "is-online" : "is-offline"}"><i></i>${hubStateLabel}</span>`
           : "",
         gateway && path.host ? `<span title="${this._escape(path.host)}"><ha-icon icon="mdi:ip-network-outline"></ha-icon>${this._escape(path.host)}</span>` : "",
-        gateway && Number.isFinite(hubWifi) ? `<span><ha-icon icon="mdi:wifi"></ha-icon>${hubWifi} dBm</span>` : "",
+        gateway && Number.isFinite(hubWifi) ? `<span class="hub-meta-st">${signalChip(hubWifi)}</span>` : "",
         gateway || local ? "" : `<span>${this._escape(detail)}</span>`,
       ].filter(Boolean).join("");
       const hubCountLabel = `${group.devices.length} ${group.devices.length === 1 ? "displej" : group.devices.length < 5 ? "displeje" : "displejů"} na této trase`;
@@ -754,7 +1093,7 @@ export const gatewayMixin = {
           return `<article class="connection-device ${manual ? "is-locked" : ""} ${writingJob ? "is-writing" : ""} ${recentlySucceededJob ? "is-uploaded" : ""}" draggable="true" data-topology-device="${this._escape(device.address)}" title="Přetáhnout na gateway">
             <span class="connection-device-thumb">${this._renderDevicePreview(device, "mini")}</span>
             <span class="connection-device-copy"><strong>${this._escape(this._deviceTitle(device))}</strong><small>${this._escape(device.model || "eInk displej")} · ${this._escape(device.address)}</small>${writingJob ? `<span class="connection-transfer-state writing"><ha-icon icon="mdi:progress-upload"></ha-icon>Právě se nahrává</span>` : recentlySucceededJob ? `<span class="connection-transfer-state uploaded"><ha-icon icon="mdi:check-circle"></ha-icon>Úspěšně nahráno · displej se vykresluje</span>` : ""}</span>
-            <span class="connection-device-signal">${this._renderSignalBars(rssi)}<small class="signal-value ${this._signalClass(rssi)}">${Number.isFinite(rssi) ? `${rssi} dBm` : "-"}</small><button class="connection-route-lock ${manual ? "is-locked" : "is-auto"}" draggable="false" data-topology-lock="${this._escape(device.address)}" data-topology-lock-gateway="${this._escape(gatewayId)}" data-topology-locked="${manual ? "1" : "0"}" ${manual || gatewayId ? "" : "disabled"} aria-label="${lockTitle}" title="${lockTitle}"><ha-icon icon="${manual ? "mdi:lock" : "mdi:lock-open-variant"}"></ha-icon></button></span>
+            <span class="connection-device-signal">${this._batteryChip(device)}${signalChip(rssi)}<button class="connection-route-lock ${manual ? "is-locked" : "is-auto"}" draggable="false" data-topology-lock="${this._escape(device.address)}" data-topology-lock-gateway="${this._escape(gatewayId)}" data-topology-locked="${manual ? "1" : "0"}" ${manual || gatewayId ? "" : "disabled"} aria-label="${lockTitle}" title="${lockTitle}"><ha-icon icon="${manual ? "mdi:lock" : "mdi:lock-open-variant"}"></ha-icon></button></span>
           </article>`;
         }).join("") : gateway ? `<div class="connection-drop-empty"><ha-icon icon="mdi:drag-variant"></ha-icon><span>Přetáhněte sem displej</span></div>` : ""}</div>
       </section>`;
@@ -994,9 +1333,14 @@ export const gatewayMixin = {
 
     const { scale: viewScale, x: viewX, y: viewY } = this._gatewayMapView || { scale: 1, x: 0, y: 0 };
 
-    return `<div class="gwmap-wrap">
+    // On a phone the ring of gateways is cropped to its own width (it only fills the middle
+    // of the wide canvas); the top 30 units keep the highest display from being clipped.
+    const narrow = (this.getBoundingClientRect?.().width || W) <= 600;
+    const viewBox = narrow ? `${cx - 400} -30 800 ${H + 30}` : `0 -30 ${W} ${H + 30}`;
+
+    return `<div class="gwmap-wrap ${narrow ? "is-narrow" : ""}">
       <button class="gwmap-reset-view" data-map-reset-view title="Resetovat přiblížení a posun" aria-label="Resetovat přiblížení a posun"><ha-icon icon="mdi:image-filter-center-focus"></ha-icon></button>
-      <svg class="gwmap-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Myšlenková mapa gatewayí a displejů">
+      <svg class="gwmap-svg" viewBox="${viewBox}" role="img" aria-label="Myšlenková mapa gatewayí a displejů">
         <g class="gwmap-viewport" transform="translate(${viewX} ${viewY}) scale(${viewScale})">
           <g class="gwmap-edges">${edgesSvg}</g>
           <g class="gwmap-devices">${devicesSvg}</g>
@@ -1011,6 +1355,7 @@ export const gatewayMixin = {
         <label class="gwmap-legend-toggle" title="Zobrazí i dříve naměřené trasy, které aktuální scan právě nepotvrdil."><input type="checkbox" data-map-show-alternatives ${showAlternatives ? "checked" : ""}>Zobrazit dříve viděné trasy</label>
         <span class="gwmap-legend-hint"><ha-icon icon="mdi:cursor-default-click-outline"></ha-icon>Klikněte na displej a uvidíte všechny jeho trasy</span>
         <span class="gwmap-legend-hint"><ha-icon icon="mdi:mouse-move-vertical"></ha-icon>Kolečko = zoom, levé tlačítko = posun</span>
+        <span class="gwmap-legend-hint gwmap-touch-hint"><ha-icon icon="mdi:cursor-move"></ha-icon>Dvěma prsty mapu přiblížíte a posunete</span>
         ${focus ? `<button class="gwmap-legend-clear" data-map-focus-device="">Zrušit zvýraznění</button>` : ""}
       </div>
     </div>`;
@@ -1024,7 +1369,7 @@ export const gatewayMixin = {
   _bindGatewayMapViewport(svg) {
     const view = this._gatewayMapView || (this._gatewayMapView = { scale: 1, x: 0, y: 0 });
     const viewport = svg.querySelector(".gwmap-viewport");
-    const clampScale = (value) => Math.min(4, Math.max(0.5, value));
+    const clampScale = (value) => Math.min(12, Math.max(0.5, value));
     const applyView = () => {
       if (viewport) viewport.setAttribute("transform", `translate(${view.x} ${view.y}) scale(${view.scale})`);
     };
@@ -1083,20 +1428,30 @@ export const gatewayMixin = {
     }, true);
     window.addEventListener("mousemove", this._gwmapPanMove);
     window.addEventListener("mouseup", this._gwmapPanEnd);
-  },
-
-  _renderDiscoveredGateways() {
-    if (!this._gatewayDiscovery.length) {
-      return `<div class="inspector-empty"><ha-icon icon="mdi:access-point-network"></ha-icon><p>Klikni na vyhledani. Gatewaye se hledaji pres mDNS sluzbu v lokalni siti.</p></div>`;
-    }
-    return `<div class="device-grid">${this._gatewayDiscovery.map((gateway, index) => {
-      const stored = this._matchingStoredGateway(gateway);
-      return `<div class="device-card">
-      <div class="device-card-top"><div><strong>${this._escape(stored?.name || gateway.name || "DRATEK eInk gateway")}</strong><span>${this._escape(gateway.server || gateway.host)}</span></div><span class="pill ${stored ? "muted" : "good"}">${stored ? "Jiz pridana" : "Nalezena"}</span></div>
-      <div class="device-meta"><span>IP ${this._escape(gateway.host || "-")}</span><span>FW ${this._escape(gateway.firmware || "-")}</span><span>ID ${this._escape(gateway.gateway_id || "-")}</span></div>
-      <div class="toolbar">${stored ? `<span class="pill good"><ha-icon icon="mdi:check-circle-outline"></ha-icon>Ulozena jako ${this._escape(stored.name)}</span>` : `<button data-add-discovered-gateway="${index}" ${this._gatewayBusy ? "disabled" : ""}><ha-icon icon="mdi:plus-network-outline"></ha-icon>Pridat</button>`}</div>
-    </div>`;
-    }).join("")}</div>`;
+    // Touch: one finger still scrolls the page, two fingers pinch to zoom and drag the map.
+    let pinch = null;
+    const touchPair = (event) => {
+      const a = svgPoint(event.touches[0]);
+      const b = svgPoint(event.touches[1]);
+      return { dist: Math.hypot(a.x - b.x, a.y - b.y) || 1, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    };
+    svg.addEventListener("touchstart", (event) => {
+      pinch = event.touches.length === 2 ? { ...touchPair(event), scale: view.scale, vx: view.x, vy: view.y } : null;
+    }, { passive: true });
+    svg.addEventListener("touchmove", (event) => {
+      if (!pinch || event.touches.length !== 2) return;
+      event.preventDefault();
+      const now = touchPair(event);
+      const scale = clampScale(pinch.scale * (now.dist / pinch.dist));
+      const localX = (pinch.x - pinch.vx) / pinch.scale;
+      const localY = (pinch.y - pinch.vy) / pinch.scale;
+      view.scale = scale;
+      view.x = now.x - localX * scale;
+      view.y = now.y - localY * scale;
+      applyView();
+    }, { passive: false });
+    svg.addEventListener("touchend", () => { pinch = null; }, { passive: true });
+    svg.addEventListener("touchcancel", () => { pinch = null; }, { passive: true });
   },
 
   _renderFlashResult() {
@@ -1141,7 +1496,7 @@ export const gatewayMixin = {
           <span><ha-icon icon="mdi:chip"></ha-icon>FW ${this._escape(payload.firmware || "-")}</span>
           <span><ha-icon icon="mdi:wifi"></ha-icon>SSID ${this._escape(payload.stored_ssid || "-")}</span>
           <span class="${payload.wifi_connected ? "good" : "warn"}"><ha-icon icon="mdi:ip-network"></ha-icon>${payload.wifi_connected ? `IP ${this._escape(payload.ip || "-")}` : "Wi-Fi neobsazeno"}</span>
-          <span><ha-icon icon="mdi:signal"></ha-icon>RSSI ${this._escape(payload.wifi_rssi ?? "-")}</span>
+          <span>${signalChip(payload.wifi_rssi, { text: `RSSI ${payload.wifi_rssi ?? "-"} dBm` })}</span>
         </div>`
       : "";
     const log = (this._serialResult.log || []).join("\n");
@@ -1166,7 +1521,7 @@ export const gatewayMixin = {
     const cls = running ? "warn" : this._otaResult.ok ? "good" : "bad";
     const progress = Math.max(0, Math.min(100, Number(this._otaResult.progress) || 0));
     const message = running
-      ? `OTA aktualizace: ${this._otaResult.status || "priprava"} (${progress} %)`
+      ? `OTA aktualizace: ${this._escape(this._otaResult.status || "priprava")} (${progress} %)`
       : this._otaResult.ok
         ? `OTA dokonceno. Gateway bezi na ${this._escape(this._otaResult.reported_version || this._otaResult.target_version || "novem firmware")}.`
         : `OTA selhalo: ${this._escape(this._otaResult.error || "neznamy problem")}`;
@@ -1231,14 +1586,19 @@ export const gatewayMixin = {
 
   _renderGatewayCards() {
     if (!this._gateways.length) {
-      return `<div class="gateway-panel gateway-empty"><span><ha-icon icon="mdi:router-wireless-off"></ha-icon></span><div><h2>Zatím nemáte žádnou gateway</h2><p>Najděte ji v lokální síti, nebo připravte novou desku ESP32 přes USB.</p></div><button data-gateway-tab="discover"><ha-icon icon="mdi:radar"></ha-icon>Najít gateway</button></div>`;
+      return `<div class="gateway-panel gateway-empty"><span><ha-icon icon="mdi:router-wireless-off"></ha-icon></span><div><h2>Zatím nemáte žádnou gateway</h2><p>Gateway je malá krabička, která posílá obsah na displeje i přes zdi. Bez ní fungují displeje do 10 metrů od Home Assistantu.</p></div><span class="gateway-empty-actions"><button data-gateway-tab="discover"><ha-icon icon="mdi:radar"></ha-icon>Najít v síti</button><button class="secondary" data-gateway-tab="create"><ha-icon icon="mdi:usb-flash-drive-outline"></ha-icon>Nastavit přes USB</button></span></div>`;
     }
     return `<div class="gateway-card-grid">${this._gateways.map((gateway) => {
       const status = gateway.status || {};
       const online = status.ok === true;
       const unknown = status.ok === null || status.ok === undefined;
-      const stateClass = online ? "online" : unknown ? "unknown" : "offline";
-      const stateText = online ? "Online" : unknown ? "Neověřeno" : "Offline";
+      const watch = this._gwd?.[gateway.id] || null;
+      const restarting = watch?.state === "restarting";
+      const stuck = online && watch?.state === "stuck";
+      const suspected = online && watch?.state === "suspected";
+      const troubled = restarting || stuck || suspected;
+      const stateClass = troubled ? "stuck" : online ? "online" : unknown ? "unknown" : "offline";
+      const stateText = restarting ? this._gwdText("Restartuje se") : stuck ? this._gwdText("Zaseknutá") : suspected ? this._gwdText("Podezřelá") : online ? "Online" : unknown ? "Zjišťuji…" : "Neodpovídá";
       const otaReady = online && status.ota_supported === true;
       const currentFirmware = CURRENT_GATEWAY_FIRMWARES.has(String(status.firmware || "").trim());
       const otaLabel = currentFirmware ? "Aktuální" : otaReady ? "Aktualizovat" : "Vyžaduje USB";
@@ -1260,10 +1620,10 @@ export const gatewayMixin = {
         : null;
       const activeTitle = activeDevice ? this._deviceTitle(activeDevice) : activeAddress;
       const routingText = !online
-        ? "Nedostupná – nelze přes ni zapisovat"
+        ? "Neodpovídá – nelze přes ni posílat"
         : activeJob?.status === "writing"
-        ? `Zapisuje do ${activeTitle}`
-        : activeJob ? `Ve frontě: ${activeTitle}` : "Volná pro další displej";
+        ? `Odesílá na ${activeTitle}`
+        : activeJob ? `Čeká na odeslání: ${activeTitle}` : "Volná pro další displej";
       const routingClass = activeJob ? "is-busy" : routingAvailable ? "is-free" : "is-unavailable";
       const displayNames = displays.slice(0, 3).map((device) => this._deviceTitle(device)).join(" · ");
       // Deska drží celý levý sloupec, vpravo jde identita -> kapacita -> fakta ->
@@ -1275,34 +1635,43 @@ export const gatewayMixin = {
       // Karta shora dolů: velký nahled desky + stav, pod nim jmeno a napadne
       // pasmo kapacity, pak uz jen dva klicove udaje (displeje, signal) -
       // IP a firmware presly do sbaleneho detailu, tam patri jako technikalie.
-      return `<article class="gateway-compact-card ${stateClass} ${routingClass}">
-        <div class="gateway-card-board">
-          <span class="gateway-state ${stateClass}"><i></i>${stateText}</span>
-          <div class="gateway-card-board-art">${boardPreview}</div>
-          <strong class="gateway-card-chip">${this._escape(chip)}</strong>
-        </div>
-        <div class="gateway-card-body">
-          <header class="gateway-card-head"><div class="gateway-card-title">${editing
+      const metaDisplays = `${displays.length} ${displays.length === 1 ? "displej" : displays.length >= 2 && displays.length <= 4 ? "displeje" : "displejů"}`;
+      const signalWords = Number.isFinite(wifiRssi) ? (wifiRssi >= -60 ? "Silný signál" : wifiRssi >= -80 ? "Dobrý signál" : "Slabý signál") : "Signál neznámý";
+      const updateTo = [...CURRENT_GATEWAY_FIRMWARES][0].replace(/-gateway$/, "");
+      const updateFrom = String(status.firmware || "").replace(/-gateway$/, "");
+      const needsUpdate = online && !currentFirmware && Boolean(String(status.firmware || "").trim());
+      const chipTone = troubled ? "is-warn" : online ? "is-ok" : unknown ? "is-neutral" : "is-bad";
+      const chipIcon = restarting ? "restart" : stuck ? "alert-outline" : suspected ? "help-circle-outline" : online ? "check" : unknown ? "progress-clock" : "alert-circle-outline";
+      return `<article class="gateway-compact-card gw-card ${stateClass} ${routingClass}">
+        <div class="gw-art" aria-hidden="true">${boardPreview}</div>
+        <header class="gw-top">
+          <span class="gw-ico"><ha-icon icon="mdi:router-wireless"></ha-icon></span>
+          <div class="gw-name">${editing
             ? `<div class="gateway-name-edit"><input data-gateway-name-input="${this._escape(gateway.id)}" value="${this._escape(this._gatewayNameDraft)}"><button class="icon-btn" data-gateway-name-save="${this._escape(gateway.id)}" title="Uložit název"><ha-icon icon="mdi:check"></ha-icon></button><button class="icon-btn secondary" data-gateway-name-cancel title="Zrušit"><ha-icon icon="mdi:close"></ha-icon></button></div>`
-            : `<strong>${this._escape(gateway.name)}</strong><span>${this._escape(status.hostname || gateway.host)}</span>`}</div></header>
-          <div class="gateway-routing-state ${routingClass}"><ha-icon icon="mdi:${activeJob ? "progress-upload" : routingAvailable ? "check-circle-outline" : "router-wireless-off"}"></ha-icon><span><small>Kapacita gatewaye</small><strong>${this._escape(routingText)}</strong></span></div>
-          <div class="gateway-facts">
-            ${fact("mdi:tablet-dashboard", displays.length === 1 ? "Připojený displej" : "Připojené displeje", `${displays.length}${displayNames ? ` <em>${this._escape(displayNames)}${displays.length > 3 ? ` +${displays.length - 3}` : ""}</em>` : ` <em>Připravená pro přiřazení v mapě</em>`}`)}
-            ${fact(Number.isFinite(wifiRssi) ? "mdi:wifi" : "mdi:wifi-off", "Wi-Fi signál", `<span class="gateway-fact-signal">${this._renderSignalBars(wifiRssi)}<span class="${this._signalClass(wifiRssi)}">${Number.isFinite(wifiRssi) ? `${wifiRssi} dBm` : "-"}</span></span>`)}
-          </div>
-          <details class="gateway-diagnostics"><summary><ha-icon icon="mdi:information-outline"></ha-icon>Technické informace<ha-icon class="gateway-diagnostics-caret" icon="mdi:chevron-down"></ha-icon></summary><div class="gateway-diagnostic-grid"><span class="${webUrl ? "has-action" : ""}"><ha-icon icon="mdi:ip-network-outline"></ha-icon><div><small>IP adresa</small><strong>${this._escape(status.ip || gateway.host || "-")}</strong></div>${webUrl ? `<button class="gateway-fact-open" data-gateway-open="${this._escape(webUrl)}" title="Otevřít web gatewaye" aria-label="Otevřít web gatewaye"><ha-icon icon="mdi:open-in-new"></ha-icon></button>` : ""}</span><span><ha-icon icon="mdi:memory"></ha-icon><div><small>Firmware</small><strong>${this._escape(status.firmware || "-")}${currentFirmware ? `<ha-icon class="gateway-fact-ok" icon="mdi:check-decagram" title="Aktuální firmware"></ha-icon>` : ""}</strong></div></span><span><ha-icon icon="mdi:timer-outline"></ha-icon><div><small>Doba běhu</small><strong>${this._formatGatewayUptime(status.uptime_ms)}</strong></div></span><span><ha-icon icon="mdi:bluetooth"></ha-icon><div><small>BLE</small><strong>${status.ble_initialized === true ? "Aktivní" : status.ble_initialized === false ? "Čeká" : "-"}</strong></div></span><span><ha-icon icon="mdi:wifi-alert"></ha-icon><div><small>Výpadky Wi-Fi</small><strong>${this._escape(status.wifi_disconnect_count ?? "-")}</strong></div></span><span><ha-icon icon="mdi:chip"></ha-icon><div><small>Volná paměť</small><strong>${this._escape(status.free_heap ?? "-")}</strong></div></span><span><ha-icon icon="mdi:restart"></ha-icon><div><small>Restart</small><strong>${this._escape(status.reset_reason || "-")}</strong></div></span></div></details>
-        </div>
-        <footer class="gateway-card-actions">
-          <button class="gateway-ota-action" data-gateway-ota="${this._escape(gateway.id)}" ${this._gatewayBusy || !otaReady || currentFirmware ? "disabled" : ""}><ha-icon icon="${currentFirmware ? "mdi:check-circle-outline" : "mdi:update"}"></ha-icon>${otaLabel}</button>
-          <div class="gateway-icon-actions">
+            : `<h3>${this._escape(gateway.name)}</h3><span>${this._escape(chip)} · ${this._escape(status.ip || gateway.host || status.hostname || "")}</span>`}</div>
+          <span class="studio-chip ${chipTone}"><ha-icon icon="mdi:${chipIcon}"></ha-icon>${stateText}</span>
+        </header>
+        ${this._renderGatewayWatchdogNote(watch)}
+        ${!online && !unknown && !restarting
+          ? `<p class="gateway-note is-bad"><ha-icon icon="mdi:router-wireless-off"></ha-icon><span><b>Gateway se nehlásí.</b> Zkontrolujte, že je zapojená do napájení (svítí LED). Po zapojení se připojí sama do 1 minuty.</span></p>`
+          : `<div class="gw-meta"><span><ha-icon icon="mdi:monitor"></ha-icon>Obsluhuje ${metaDisplays}</span><span class="gw-meta-st">${signalChip(wifiRssi)}</span>${this._formatGatewayUptime(status.uptime_ms) === "-" ? "" : `<span><ha-icon icon="mdi:clock-outline"></ha-icon>Běží ${this._escape(this._formatGatewayUptime(status.uptime_ms))}</span>`}${activeJob ? `<span class="gw-busy"><ha-icon icon="mdi:progress-upload"></ha-icon>${this._escape(routingText)}</span>` : ""}</div>`}${online && displayNames ? `<p class="gw-names"><ha-icon icon="mdi:tablet-dashboard"></ha-icon>${this._escape(displayNames)}${displays.length > 3 ? ` +${displays.length - 3}` : ""}</p>` : ""}
+        ${needsUpdate ? `<div class="gw-update"><span><b>Je dostupná aktualizace</b><small>Verze ${this._escape(updateFrom)} → ${this._escape(updateTo)}</small></span><button type="button" class="studio-btn" data-gateway-ota="${this._escape(gateway.id)}" ${this._gatewayBusy || !otaReady ? "disabled" : ""}>${otaReady ? "Aktualizovat" : "Vyžaduje USB"}</button></div>` : ""}
+        ${this._renderGatewayWatchdog(gateway, watch)}
+        <details class="gateway-diagnostics"><summary><ha-icon icon="mdi:information-outline"></ha-icon>Technické informace<ha-icon class="gateway-diagnostics-caret" icon="mdi:chevron-down"></ha-icon></summary><div class="gateway-diagnostic-grid"><span class="${webUrl ? "has-action" : ""}"><ha-icon icon="mdi:ip-network-outline"></ha-icon><div><small>IP adresa</small><strong>${this._escape(status.ip || gateway.host || "-")}</strong></div>${webUrl ? `<button class="gateway-fact-open" data-gateway-open="${this._escape(webUrl)}" title="Otevřít web gatewaye" aria-label="Otevřít web gatewaye"><ha-icon icon="mdi:open-in-new"></ha-icon></button>` : ""}</span><span><ha-icon icon="mdi:memory"></ha-icon><div><small>Firmware</small><strong>${this._escape(status.firmware || "-")}${currentFirmware ? `<ha-icon class="gateway-fact-ok" icon="mdi:check-decagram" title="Aktuální firmware"></ha-icon>` : ""}</strong></div></span><span><ha-icon icon="mdi:timer-outline"></ha-icon><div><small>Doba běhu</small><strong>${this._formatGatewayUptime(status.uptime_ms)}</strong></div></span><span><ha-icon icon="mdi:bluetooth"></ha-icon><div><small>BLE</small><strong>${status.ble_initialized === true ? "Aktivní" : status.ble_initialized === false ? "Čeká" : "-"}</strong></div></span><span><ha-icon icon="mdi:wifi-alert"></ha-icon><div><small>Výpadky Wi-Fi</small><strong>${this._escape(status.wifi_disconnect_count ?? "-")}</strong></div></span><span><ha-icon icon="mdi:chip"></ha-icon><div><small>Volná paměť</small><strong>${this._escape(status.free_heap ?? "-")}</strong></div></span><span><ha-icon icon="mdi:restart"></ha-icon><div><small>Restart</small><strong>${this._escape(status.reset_reason || "-")}</strong></div></span></div><div class="gateway-icon-actions">
             ${iconAction("scan", "mdi:radar", "Spustit BLE scan", "", this._gatewayBusy)}
             ${iconAction("rename", "mdi:pencil-outline", "Přejmenovat gateway", "", this._gatewayBusy || editing)}
             ${iconAction("refresh", "mdi:refresh", "Načíst stav gatewaye", "", this._gatewayBusy)}
             ${iconAction("delete", "mdi:trash-can-outline", "Smazat gateway", "is-danger", this._gatewayBusy)}
-          </div>
-        </footer>
+          </div></details>
       </article>`;
-    }).join("")}</div>`;
+    }).join("")}
+      <article class="gateway-compact-card gw-card gw-add">
+        <span class="gw-ico"><ha-icon icon="mdi:plus"></ha-icon></span>
+        <h3>Přidat gateway</h3>
+        <p>Gateway je malá krabička, která posílá obsah na displeje i přes zdi. Najdeme ji v síti nebo ji nastavíte přes USB.</p>
+        <div class="gw-add-actions"><button type="button" class="studio-btn is-primary-soft" data-gw-step="choose">Přidat gateway</button></div>
+      </article>
+    </div>`;
   },
 
   _renderGatewayDevices(devices) {

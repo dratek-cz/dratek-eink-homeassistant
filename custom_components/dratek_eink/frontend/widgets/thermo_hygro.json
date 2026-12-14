@@ -1,0 +1,303 @@
+{
+ "id": "thermo_hygro",
+ "group": "values",
+ "icon": "thermometer",
+ "title": {
+  "cs": "Teplota a vlhkost",
+  "en": "Temperature and humidity"
+ },
+ "desc": {
+  "cs": "Dvě hodnoty vedle sebe: teploměr a vlhkoměr.",
+  "en": "Two values side by side: thermometer and hygrometer."
+ },
+ "min": [
+  96,
+  40
+ ],
+ "rec": [
+  200,
+  80
+ ],
+ "slots": {
+  "temp": {
+   "type": "number",
+   "label": {
+    "cs": "Teplota",
+    "en": "Temperature"
+   },
+   "domains": [
+    "sensor"
+   ],
+   "sample": 21.5,
+   "unit": "°C",
+   "name": "Obývák",
+   "device_class": "temperature"
+  },
+  "hum": {
+   "type": "number",
+   "label": {
+    "cs": "Vlhkost",
+    "en": "Humidity"
+   },
+   "domains": [
+    "sensor"
+   ],
+   "sample": 48,
+   "unit": "%",
+   "name": "",
+   "device_class": "humidity"
+  }
+ },
+ "props": {},
+ "let": {
+  "tall": "shape == 'tall'"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "tall",
+   "children": [
+    {
+     "t": "rows",
+     "fr": [
+      1,
+      1
+     ],
+     "gap": "g",
+     "children": [
+      [
+       {
+        "t": "let",
+        "vars": {
+         "hh": "szi <= 0 ? 0 : (szi == 1 ? (h >= 44 ? 14 : 0) : clamp(round(h * 0.26), 14, 72))",
+         "ico": "szi >= 2 && hh >= 16 ? (hh >= 24 ? round(hh * 0.8 / 4) * 4 : 16) : 0",
+         "lx": "ico > 0 ? ico + p : 0",
+         "gap": "hh > 0 ? p : 0"
+        },
+        "children": [
+         {
+          "t": "if",
+          "cond": "hh > 0",
+          "children": [
+           {
+            "t": "if",
+            "cond": "ico > 0",
+            "children": [
+             {
+              "t": "icon",
+              "name": "'thermometer'",
+              "x": 0,
+              "y": "(hh - ico) / 2",
+              "size": "ico",
+              "color": "info"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "text": "lang == 'en' ? 'Temperature' : 'Teplota'",
+            "x": "lx",
+            "y": "hh / 2",
+            "size": "fs(hh * 0.62)",
+            "maxw": "w - lx",
+            "color": "ink"
+           }
+          ]
+         },
+         {
+          "t": "bignum",
+          "x": 0,
+          "y": "hh + gap",
+          "w": "w",
+          "h": "h - hh - gap",
+          "anchor": "szi <= 1 ? 'middle' : 'start'",
+          "text": "temp_t",
+          "unit": "temp_ok ? temp_u : ''",
+          "color": "ink"
+         }
+        ]
+       }
+      ],
+      [
+       {
+        "t": "let",
+        "vars": {
+         "hh": "szi <= 0 ? 0 : (szi == 1 ? (h >= 44 ? 14 : 0) : clamp(round(h * 0.26), 14, 72))",
+         "ico": "szi >= 2 && hh >= 16 ? (hh >= 24 ? round(hh * 0.8 / 4) * 4 : 16) : 0",
+         "lx": "ico > 0 ? ico + p : 0",
+         "gap": "hh > 0 ? p : 0"
+        },
+        "children": [
+         {
+          "t": "if",
+          "cond": "hh > 0",
+          "children": [
+           {
+            "t": "if",
+            "cond": "ico > 0",
+            "children": [
+             {
+              "t": "icon",
+              "name": "'water-percent'",
+              "x": 0,
+              "y": "(hh - ico) / 2",
+              "size": "ico",
+              "color": "info"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "text": "lang == 'en' ? 'Humidity' : 'Vlhkost'",
+            "x": "lx",
+            "y": "hh / 2",
+            "size": "fs(hh * 0.62)",
+            "maxw": "w - lx",
+            "color": "ink"
+           }
+          ]
+         },
+         {
+          "t": "bignum",
+          "x": 0,
+          "y": "hh + gap",
+          "w": "w",
+          "h": "h - hh - gap",
+          "anchor": "szi <= 1 ? 'middle' : 'start'",
+          "text": "hum_t",
+          "unit": "hum_ok ? hum_u : ''",
+          "color": "ink"
+         }
+        ]
+       }
+      ]
+     ]
+    }
+   ],
+   "else": [
+    {
+     "t": "cols",
+     "fr": [
+      1,
+      1
+     ],
+     "gap": "g",
+     "children": [
+      [
+       {
+        "t": "let",
+        "vars": {
+         "hh": "szi <= 0 ? 0 : (szi == 1 ? (h >= 44 ? 14 : 0) : clamp(round(h * 0.26), 14, 72))",
+         "ico": "szi >= 2 && hh >= 16 ? (hh >= 24 ? round(hh * 0.8 / 4) * 4 : 16) : 0",
+         "lx": "ico > 0 ? ico + p : 0",
+         "gap": "hh > 0 ? p : 0"
+        },
+        "children": [
+         {
+          "t": "if",
+          "cond": "hh > 0",
+          "children": [
+           {
+            "t": "if",
+            "cond": "ico > 0",
+            "children": [
+             {
+              "t": "icon",
+              "name": "'thermometer'",
+              "x": 0,
+              "y": "(hh - ico) / 2",
+              "size": "ico",
+              "color": "info"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "text": "lang == 'en' ? 'Temperature' : 'Teplota'",
+            "x": "lx",
+            "y": "hh / 2",
+            "size": "fs(hh * 0.62)",
+            "maxw": "w - lx",
+            "color": "ink"
+           }
+          ]
+         },
+         {
+          "t": "bignum",
+          "x": 0,
+          "y": "hh + gap",
+          "w": "w",
+          "h": "h - hh - gap",
+          "anchor": "szi <= 1 ? 'middle' : 'start'",
+          "text": "temp_t",
+          "unit": "temp_ok ? temp_u : ''",
+          "color": "ink"
+         }
+        ]
+       }
+      ],
+      [
+       {
+        "t": "let",
+        "vars": {
+         "hh": "szi <= 0 ? 0 : (szi == 1 ? (h >= 44 ? 14 : 0) : clamp(round(h * 0.26), 14, 72))",
+         "ico": "szi >= 2 && hh >= 16 ? (hh >= 24 ? round(hh * 0.8 / 4) * 4 : 16) : 0",
+         "lx": "ico > 0 ? ico + p : 0",
+         "gap": "hh > 0 ? p : 0"
+        },
+        "children": [
+         {
+          "t": "if",
+          "cond": "hh > 0",
+          "children": [
+           {
+            "t": "if",
+            "cond": "ico > 0",
+            "children": [
+             {
+              "t": "icon",
+              "name": "'water-percent'",
+              "x": 0,
+              "y": "(hh - ico) / 2",
+              "size": "ico",
+              "color": "info"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "text": "lang == 'en' ? 'Humidity' : 'Vlhkost'",
+            "x": "lx",
+            "y": "hh / 2",
+            "size": "fs(hh * 0.62)",
+            "maxw": "w - lx",
+            "color": "ink"
+           }
+          ]
+         },
+         {
+          "t": "bignum",
+          "x": 0,
+          "y": "hh + gap",
+          "w": "w",
+          "h": "h - hh - gap",
+          "anchor": "szi <= 1 ? 'middle' : 'start'",
+          "text": "hum_t",
+          "unit": "hum_ok ? hum_u : ''",
+          "color": "ink"
+         }
+        ]
+       }
+      ]
+     ]
+    }
+   ]
+  }
+ ],
+ "cat": "values",
+ "kw": {
+  "cs": "teploměr vlhkoměr teplota vlhkost dvě hodnoty",
+  "en": "thermometer hygrometer temperature humidity two values"
+ },
+ "feat": 0
+}

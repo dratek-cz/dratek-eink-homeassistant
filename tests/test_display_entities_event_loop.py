@@ -264,6 +264,12 @@ def setUpModule() -> None:
             async_dispatcher_connect=_dispatcher_connect,
             async_dispatcher_send=_dispatcher_send,
         ),
+        # binary_sensor re-evaluates "heard recently" once a minute; the timer
+        # itself is not under test, so it hands back an unsubscribe no-op.
+        "homeassistant.helpers.event": _module(
+            "homeassistant.helpers.event",
+            async_track_time_interval=lambda hass, action, interval: (lambda: None),
+        ),
         "homeassistant.helpers.device_registry": _module(
             "homeassistant.helpers.device_registry",
             DeviceEntryType=_enum("DeviceEntryType"),

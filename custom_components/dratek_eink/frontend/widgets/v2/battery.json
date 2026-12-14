@@ -1,0 +1,461 @@
+{
+ "id": "battery",
+ "group": "values",
+ "cat": "gauges",
+ "sub": "gauge",
+ "icon": "battery",
+ "title": {
+  "cs": "Baterie",
+  "en": "Battery"
+ },
+ "desc": {
+  "cs": "Procenta baterie s velkou ikonou, vodorovně i na výšku, barva podle úrovně.",
+  "en": "Battery percentage with a large icon, horizontal or vertical, coloured by level."
+ },
+ "kw": {
+  "cs": "baterie akumulátor nabití články",
+  "en": "battery charge level cells"
+ },
+ "min": [
+  46,
+  24
+ ],
+ "rec": [
+  140,
+  64
+ ],
+ "slots": {
+  "level": {
+   "type": "number",
+   "label": {
+    "cs": "Baterie",
+    "en": "Battery"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "number"
+   ],
+   "sample": 76,
+   "unit": "%",
+   "name": "Telefon",
+   "device_class": "battery"
+  }
+ },
+ "props": {
+  "label": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Popisek (prázdné = název entity)",
+    "en": "Label (empty = entity name)"
+   }
+  },
+  "show_label": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit popisek",
+    "en": "Show label"
+   }
+  },
+  "show_value": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit hodnotu",
+    "en": "Show value"
+   }
+  },
+  "form": {
+   "type": "select",
+   "default": "auto",
+   "section": "look",
+   "label": {
+    "cs": "Orientace",
+    "en": "Orientation"
+   },
+   "options": [
+    [
+     "auto",
+     {
+      "cs": "Automaticky",
+      "en": "Automatic"
+     }
+    ],
+    [
+     "horizontal",
+     {
+      "cs": "Naležato",
+      "en": "Horizontal"
+     }
+    ],
+    [
+     "vertical",
+     {
+      "cs": "Na výšku",
+      "en": "Vertical"
+     }
+    ]
+   ]
+  },
+  "cells": {
+   "type": "bool",
+   "default": false,
+   "section": "look",
+   "label": {
+    "cs": "Rozdělit na články",
+    "en": "Split into cells"
+   }
+  },
+  "warn": {
+   "type": "number",
+   "default": 30,
+   "section": "limits",
+   "label": {
+    "cs": "Výstraha pod",
+    "en": "Warning below"
+   }
+  },
+  "bad": {
+   "type": "number",
+   "default": 15,
+   "section": "limits",
+   "label": {
+    "cs": "Problém pod",
+    "en": "Problem below"
+   }
+  },
+  "c_main": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva ukazatele",
+    "en": "Indicator colour"
+   }
+  },
+  "c_value": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva hodnoty",
+    "en": "Value colour"
+   }
+  },
+  "c_label": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva popisků",
+    "en": "Label colour"
+   }
+  }
+ },
+ "let": {
+  "lab": "show_label ? (label != '' ? label : level_n) : ''",
+  "st": "status(level, warn, bad, 'lo')",
+  "vu": "level_ok ? level_u : ''",
+  "vs": "abs(level) >= 1000000 ? cat(nf(level / 1000000, 1), 'M') : (abs(level) >= 10000 ? cat(nf(level / 1000, 0), 'k') : level_t)",
+  "vtxt": "cat(level_t, level_ok && level_u != '' ? ' ' : '', level_ok ? level_u : '')",
+  "lc": "ink(c_label, ink)",
+  "mc": "ink(c_main, tone(st))",
+  "vc": "ink(c_value, tonet(st))",
+  "vert": "form == 'vertical' || (form == 'auto' && shape == 'tall')",
+  "mini": "h < 22 || w < 46",
+  "hh": "mini || lab == '' || h < 52 ? 0 : clamp(round(h * (vert ? 0.12 : 0.22)), 14, 56)",
+  "vh": "vert && show_value && !mini && h >= 64 ? clamp(round(h * 0.18), 14, 56) : 0",
+  "ry": "hh > 0 ? hh + p : 0",
+  "rh": "h - ry - vh - (vh > 0 ? p : 0)",
+  "right": "!vert && show_value && w >= 92",
+  "gh0": "vert ? min(rh, round(w * 1.9)) : clamp(round(rh * (hh > 0 ? 0.74 : 0.86)), 10, 220)",
+  "gw0": "vert ? round(gh0 / 1.9) : round(gh0 * 1.95)",
+  "gwmax": "right ? round(w * 0.52) : w",
+  "gw": "min(gw0, gwmax)",
+  "gh": "vert ? gh0 : (gw0 > gwmax ? round(gw / 1.95) : gh0)",
+  "tip": "max(2, round((vert ? gh : gw) * 0.07))",
+  "bx": "vert || !right ? floor((w - gw) / 2) : 0",
+  "by": "ry + floor((rh - gh) / 2)",
+  "bw": "vert ? gw : gw - tip",
+  "bh": "vert ? gh - tip : gh",
+  "yy": "vert ? by + tip : by",
+  "sw": "clamp(round(min(bw, bh) / 18), 1, 6)",
+  "ins": "sw + (min(bw, bh) >= 24 ? 2 : 1)",
+  "fr": "pct(level, 0, 100)",
+  "inw": "bw - ins * 2",
+  "inh": "bh - ins * 2",
+  "cg": "max(1, round((vert ? inh : inw) * 0.025))",
+  "cl": "((vert ? inh : inw) - cg * 4) / 5",
+  "lit": "level_ok && fr > 0 ? max(1, round(fr * 5)) : 0"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "mini",
+   "children": [
+    {
+     "t": "bignum",
+     "x": 0,
+     "y": 0,
+     "w": "w",
+     "h": "(h) - 2",
+     "text": "tw(level_t, 10) <= (w) * 0.95 ? level_t : vs",
+     "unit": "tw(level_t, 10) + tw(vu, 10) + 4 <= (w) * 0.95 && (w) >= 34 ? vu : ''",
+     "color": "vc",
+     "anchor": "'middle'",
+     "max": "level_ok ? 400 : max(10, (h) * 0.5)"
+    }
+   ],
+   "else": [
+    {
+     "t": "if",
+     "cond": "hh > 0",
+     "children": [
+      {
+       "t": "if",
+       "cond": "vert",
+       "children": [
+        {
+         "t": "text",
+         "text": "lab",
+         "x": "w / 2",
+         "y": "hh / 2",
+         "size": "fs(hh * 0.66)",
+         "color": "lc",
+         "maxw": "w",
+         "anchor": "'middle'"
+        }
+       ],
+       "else": [
+        {
+         "t": "text",
+         "text": "lab",
+         "x": 0,
+         "y": "hh / 2",
+         "size": "fs(hh * 0.66)",
+         "color": "lc",
+         "maxw": "w"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "t": "box",
+     "x": "bx",
+     "y": "yy",
+     "w": "bw",
+     "h": "bh",
+     "stroke": "fg",
+     "sw": "sw",
+     "r": "min(6, floor(min(bw, bh) * 0.12))"
+    },
+    {
+     "t": "if",
+     "cond": "vert",
+     "children": [
+      {
+       "t": "box",
+       "x": "bx + floor(bw * 0.3)",
+       "y": "by",
+       "w": "bw - floor(bw * 0.3) * 2",
+       "h": "tip + 1",
+       "fill": "fg"
+      }
+     ],
+     "else": [
+      {
+       "t": "box",
+       "x": "bx + bw - 1",
+       "y": "yy + floor(bh * 0.3)",
+       "w": "tip + 1",
+       "h": "bh - floor(bh * 0.3) * 2",
+       "fill": "fg"
+      }
+     ]
+    },
+    {
+     "t": "if",
+     "cond": "cells",
+     "children": [
+      {
+       "t": "for",
+       "children": [
+        {
+         "t": "if",
+         "cond": "i < lit",
+         "children": [
+          {
+           "t": "if",
+           "cond": "vert",
+           "children": [
+            {
+             "t": "box",
+             "x": "bx + ins",
+             "y": "round(yy + ins + inh - (i + 1) * cl - i * cg)",
+             "w": "inw",
+             "h": "round(cl)",
+             "fill": "mc"
+            }
+           ],
+           "else": [
+            {
+             "t": "box",
+             "x": "round(bx + ins + i * (cl + cg))",
+             "y": "yy + ins",
+             "w": "round(cl)",
+             "h": "inh",
+             "fill": "mc"
+            }
+           ]
+          }
+         ]
+        }
+       ],
+       "n": 5
+      }
+     ],
+     "else": [
+      {
+       "t": "if",
+       "cond": "level_ok && fr > 0",
+       "children": [
+        {
+         "t": "if",
+         "cond": "vert",
+         "children": [
+          {
+           "t": "box",
+           "x": "bx + ins",
+           "y": "yy + ins + inh - max(1, round(inh * fr))",
+           "w": "inw",
+           "h": "max(1, round(inh * fr))",
+           "fill": "mc"
+          }
+         ],
+         "else": [
+          {
+           "t": "box",
+           "x": "bx + ins",
+           "y": "yy + ins",
+           "w": "max(1, round(inw * fr))",
+           "h": "inh",
+           "fill": "mc"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "t": "if",
+     "cond": "right",
+     "children": [
+      {
+       "t": "bignum",
+       "x": "gw + g",
+       "y": "ry",
+       "w": "w - gw - g",
+       "h": "(rh) - 2",
+       "text": "tw(level_t, 10) <= (w - gw - g) * 0.95 ? level_t : vs",
+       "unit": "tw(level_t, 10) + tw(vu, 10) + 4 <= (w - gw - g) * 0.95 && (w - gw - g) >= 34 ? vu : ''",
+       "color": "vc",
+       "anchor": "'middle'",
+       "max": "level_ok ? 400 : max(10, (rh) * 0.5)"
+      }
+     ]
+    },
+    {
+     "t": "if",
+     "cond": "vh > 0",
+     "children": [
+      {
+       "t": "bignum",
+       "x": 0,
+       "y": "h - vh",
+       "w": "w",
+       "h": "(vh - 3) - 2",
+       "text": "tw(level_t, 10) <= (w) * 0.95 ? level_t : vs",
+       "unit": "tw(level_t, 10) + tw(vu, 10) + 4 <= (w) * 0.95 && (w) >= 34 ? vu : ''",
+       "color": "vc",
+       "anchor": "'middle'",
+       "max": "level_ok ? 400 : max(10, (vh - 3) * 0.5)"
+      }
+     ]
+    },
+    {
+     "t": "if",
+     "cond": "show_value && !right && !vert && bh >= 18",
+     "children": [
+      {
+       "t": "group",
+       "x": "bx + ins",
+       "y": "yy + ins",
+       "w": "cells ? 0 : round(inw * (level_ok ? fr : 0))",
+       "h": "inh",
+       "clip": true,
+       "children": [
+        {
+         "t": "bignum",
+         "x": 0,
+         "y": 0,
+         "w": "bw - ins * 2",
+         "h": "(inh) - 2",
+         "text": "tw(level_t, 10) <= (bw - ins * 2) * 0.95 ? level_t : vs",
+         "unit": "tw(level_t, 10) + tw(vu, 10) + 4 <= (bw - ins * 2) * 0.95 && (bw - ins * 2) >= 34 ? vu : ''",
+         "color": "onc(mc)",
+         "anchor": "'middle'",
+         "max": "level_ok ? 400 : max(10, (inh) * 0.5)"
+        }
+       ]
+      },
+      {
+       "t": "group",
+       "x": "bx + ins + (cells ? 0 : round(inw * (level_ok ? fr : 0)))",
+       "y": "yy + ins",
+       "w": "inw - (cells ? 0 : round(inw * (level_ok ? fr : 0)))",
+       "h": "inh",
+       "clip": true,
+       "children": [
+        {
+         "t": "if",
+         "cond": "!cells",
+         "children": [
+          {
+           "t": "bignum",
+           "x": "-round(inw * (level_ok ? fr : 0))",
+           "y": 0,
+           "w": "bw - ins * 2",
+           "h": "(inh) - 2",
+           "text": "tw(level_t, 10) <= (bw - ins * 2) * 0.95 ? level_t : vs",
+           "unit": "tw(level_t, 10) + tw(vu, 10) + 4 <= (bw - ins * 2) * 0.95 && (bw - ins * 2) >= 34 ? vu : ''",
+           "color": "vc",
+           "anchor": "'middle'",
+           "max": "level_ok ? 400 : max(10, (inh) * 0.5)"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "feat": 4,
+ "colors": [
+  "c_main",
+  "c_value",
+  "c_label",
+  "c_ok",
+  "c_warn",
+  "c_bad",
+  "c_bg"
+ ]
+}

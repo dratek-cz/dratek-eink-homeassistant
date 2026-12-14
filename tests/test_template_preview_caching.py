@@ -41,7 +41,7 @@ class TemplateThumbnailCacheTests(unittest.TestCase):
         # any frame at all", which a frame fetched for a different display
         # satisfied.
         self.assertIn(
-            "!(this._templateNeedsRadarImage(rows) && !this._meteoradarFrameReady(width, height))",
+            "!(this._templateNeedsRadarImage(rows) && !this._meteoradarFrameReady(width, height, rows))",
             self.body,
         )
 

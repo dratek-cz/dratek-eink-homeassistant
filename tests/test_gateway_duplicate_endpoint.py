@@ -41,6 +41,12 @@ COMPONENT = ROOT / "custom_components" / "dratek_eink"
 PACKAGE = "dratek_gateway_endpoint_test"
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _public_compat import restores_modules  # noqa: E402
+
+
+# Redesign port: the aiohttp stand-in is removed again after loading, the redesign tests need the real library.
+@restores_modules("aiohttp")
 def _load_gateway() -> types.ModuleType:
     """Import gateway.py with the same stub set test_gateway_host_validation uses."""
     key = f"{PACKAGE}.gateway"

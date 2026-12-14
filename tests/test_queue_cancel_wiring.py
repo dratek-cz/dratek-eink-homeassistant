@@ -52,8 +52,14 @@ class FrontendCancelWiringTests(unittest.TestCase):
         self.inspector = (PANEL / "panel-inspector.mixin.js").read_text(encoding="utf-8")
 
     def test_button_is_rendered_only_for_queued_jobs(self) -> None:
-        self.assertIn('status === "queued" ? `<button type="button" class="tile-icon-btn queue-cancel-btn"', self.queue_mixin)
-        self.assertIn('data-cancel-queue-job="${this._escape(job.id || "")}"', self.queue_mixin)
+        # The queue list moved to the Odesílání page (panel-sending.mixin.js): only
+        # the "is-queued" row carries the cancel button; a writing row has none.
+        sending = (PANEL / "panel-sending.mixin.js").read_text(encoding="utf-8")
+        row = sending[sending.index('const cancel = `<span class="sd-act"><button'):]
+        row = row[: row.index("\n")]
+        self.assertIn('data-cancel-queue-job="${id}"', row)
+        self.assertIn('return wrap("is-queued", `${state}', sending)
+        self.assertEqual(1, sending.count("data-cancel-queue-job="))
 
     def test_click_handler_calls_the_cancel_command(self) -> None:
         self.assertIn('"[data-cancel-queue-job]"', self.inspector)

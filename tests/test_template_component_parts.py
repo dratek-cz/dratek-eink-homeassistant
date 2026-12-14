@@ -48,13 +48,31 @@ def _render(cases: list, extra: str = "{}") -> dict:
     components_url = json.dumps(COMPONENTS.as_uri())
     svg_url = json.dumps((PANEL / "panel-template-svg.mixin.js").as_uri())
     devices_url = json.dumps(DEVICES.as_uri())
+    widgets_url = json.dumps((DEVICES.parent / "panel-widgets.mixin.js").as_uri())
+    registry_url = json.dumps((PANEL.parent / "widgets" / "registry.js").as_uri() + "?v=w3")
+    widget_dir = json.dumps(str(PANEL.parent / "widgets"))
     script = f"""
       import {{ templateComponentsMixin }} from {components_url};
       import {{ templateSvgMixin }} from {svg_url};
       import {{ devicesMixin }} from {devices_url};
-      const panel = Object.assign({{}}, templateSvgMixin, devicesMixin, templateComponentsMixin, {{
+      import {{ widgetsMixin }} from {widgets_url};
+      import {{ setWidgets }} from {registry_url};
+      import fs from "node:fs";
+      // The registry fetches the widget specs over HTTP in the browser; hand it
+      // the same files from disk (same module URL as the panel's own import).
+      const widgetDir = {widget_dir};
+      const widgetSpecs = {{}};
+      for (const file of fs.readdirSync(widgetDir + "/v2")) {{
+        if (!file.endsWith(".json") || ["icons.json", "index.json"].includes(file)) continue;
+        const spec = JSON.parse(fs.readFileSync(widgetDir + "/v2/" + file, "utf8"));
+        widgetSpecs[spec.id] = spec;
+      }}
+      setWidgets(widgetSpecs, Object.keys(widgetSpecs), JSON.parse(fs.readFileSync(widgetDir + "/icons.json", "utf8")));
+      const panel = Object.assign({{}}, templateSvgMixin, devicesMixin, widgetsMixin, templateComponentsMixin, {{
         _escape: (value) => String(value ?? ""),
         _displaySupportsYellow: () => true,
+        // The widget engine draws in the device palette; a four-colour one has yellow.
+        _widgetPalette: () => "bwry",
         _requestTemplateIcons: () => {{}},
         // Glyph geometry comes from a live <ha-icon>; stand in for it so what
         // is measured is the component's own drawing.
@@ -110,13 +128,30 @@ class TemplateComponentTests(unittest.TestCase):
         components_url = json.dumps(COMPONENTS.as_uri())
         svg_url = json.dumps((PANEL / "panel-template-svg.mixin.js").as_uri())
         devices_url = json.dumps(DEVICES.as_uri())
+        widgets_url = json.dumps((PANEL / "panel-widgets.mixin.js").as_uri())
+        registry_url = json.dumps((PANEL.parent / "widgets" / "registry.js").as_uri() + "?v=w3")
+        widget_dir = json.dumps(str(PANEL.parent / "widgets"))
         script = f"""
           import {{ templateComponentsMixin }} from {components_url};
           import {{ templateSvgMixin }} from {svg_url};
           import {{ devicesMixin }} from {devices_url};
-          const panel = Object.assign({{}}, templateSvgMixin, devicesMixin, templateComponentsMixin, {{
+          import {{ widgetsMixin }} from {widgets_url};
+          import {{ setWidgets }} from {registry_url};
+          import fs from "node:fs";
+          // The registry fetches the widget specs over HTTP in the browser; hand it
+          // the same files from disk (same module URL as the panel's own import).
+          const widgetDir = {widget_dir};
+          const widgetSpecs = {{}};
+          for (const file of fs.readdirSync(widgetDir + "/v2")) {{
+            if (!file.endsWith(".json") || ["icons.json", "index.json"].includes(file)) continue;
+            const spec = JSON.parse(fs.readFileSync(widgetDir + "/v2/" + file, "utf8"));
+            widgetSpecs[spec.id] = spec;
+          }}
+          setWidgets(widgetSpecs, Object.keys(widgetSpecs), JSON.parse(fs.readFileSync(widgetDir + "/icons.json", "utf8")));
+          const panel = Object.assign({{}}, templateSvgMixin, devicesMixin, widgetsMixin, templateComponentsMixin, {{
             _escape: (value) => String(value ?? ""),
             _displaySupportsYellow: () => true,
+            _widgetPalette: () => "bwry",
             _requestTemplateIcons: () => {{}},
             _svgIcon: (name, cx, cy, size, color) =>
               (name ? `<svg data-icon="${{name}}" fill="${{color}}"></svg>` : ""),
@@ -161,16 +196,19 @@ class TemplateComponentTests(unittest.TestCase):
         # fields, and have to keep exactly the look they had: the data follows
         # `color`, and the type follows `stroke`.
         data_red = _render([("chart", ["bars"])], extra='{"color": "#d71912"}')["chart:bars"]["markup"]
-        self.assertIn('fill="#d71912"', data_red, "the bars ignore the main colour")
-        self.assertIn('fill="#111111" text-anchor', data_red, "the title followed the data colour")
+        # The widget engine draws ink red as #e31b1b (the panel's own red is
+        # what the saved #d71912 is mapped to).
+        self.assertIn('width="55" height="16" fill="#e31b1b"', data_red, "the bars ignore the main colour")
+        self.assertIn('fill="#000000" text-anchor', data_red, "the type followed the data colour")
         ink_red = _render([("chart", ["bars"])], extra='{"stroke": "#d71912"}')["chart:bars"]["markup"]
-        self.assertIn('fill="#d71912" text-anchor', ink_red, "the title ignores the ink colour")
+        self.assertIn('fill="#e31b1b" text-anchor', ink_red, "the type ignores the ink colour")
+        self.assertIn('width="55" height="16" fill="#000000"', ink_red, "the data followed the ink colour")
         self.assertIn(
             'const chosen = pick(item?.[field]) || pick(fallbackField && item?.[fallbackField]) || fallback;',
             self.components,
         )
         self.assertIn(
-            'return ["#111111", "#d71912", "#f4c400", "#ffffff", "transparent"].includes(normalized) ? normalized : "";',
+            'return ["#111111", "#d71912", "#f4c400", "#ffffff", "#1a8f3c", "#1c4fa0", "#f07800", "transparent"].includes(normalized) ? normalized : "";',
             self.devices,
         )
 

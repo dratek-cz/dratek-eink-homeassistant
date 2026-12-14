@@ -1,7 +1,12 @@
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from zipfile import ZipFile
+
+# scripts/ lives next to tests/ in the repository root, which is not on the
+# path when the suite is run from inside tests/.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.build_release import build_release
 

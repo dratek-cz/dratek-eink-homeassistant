@@ -53,8 +53,9 @@ class BrandLogoVisibilityTests(unittest.TestCase):
     def test_the_template_stays_in_the_lists_that_render_it(self) -> None:
         # DISPLAY_TEMPLATES is built from the imported entries; dratekLogo has
         # to still be one of them whatever the flag says.
-        listing = INDEX[INDEX.index("export const DISPLAY_TEMPLATES = [") :]
-        listing = listing[: listing.index("];")]
+        listing = INDEX[INDEX.index("const ALL = [") : INDEX.index("// Whether the pre-release-only tiles")]
+        # (DISPLAY_TEMPLATES is ORDER.map over ALL, plus whatever is not in ORDER.)
+        self.assertIn("export const DISPLAY_TEMPLATES = ORDER.map(", listing)
         self.assertIn("dratekLogo", listing)
         self.assertNotIn(
             "BRAND_LOGO_TEMPLATE_VISIBLE",

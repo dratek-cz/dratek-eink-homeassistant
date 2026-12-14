@@ -98,10 +98,12 @@ class CleanBackgroundWiringTests(unittest.TestCase):
         # paintOverlay is what draws the free-form chart/gauge/signal/slider
         # widgets - never invoking it for this pass is what keeps them (and
         # their stale values) out of the captured background.
-        self.assertIn(
-            "return await this._rasterizeSvgStringToPng(clone.documentElement.outerHTML, width, height);",
-            self.devices,
-        )
+        # Only the overlays of rows that are bound to an entity are painted on the
+        # clean pass; everything static stays in the background and the bound ones
+        # are redrawn with fresh values.
+        self.assertIn("await this._rasterizeSvgStringToPng(\n        clone.documentElement.outerHTML,", self.devices)
+        self.assertIn("this._collectTemplateOverlayBoxes({ ...request, width, height }, bound)", self.devices)
+        self.assertIn("overlays.length ? (context, w, h) => this._paintTemplateOverlays(context, overlays, w, h) : null", self.devices)
 
     def test_blanking_removes_tagged_text_and_camera_nodes(self) -> None:
         self.assertIn("clone.getElementById(elementId)", self.devices)
@@ -114,12 +116,12 @@ class CleanBackgroundWiringTests(unittest.TestCase):
         # only design (no text bindings at all) would get no clean background.
         self.assertIn(
             "const cleanBackground = await this._blankedDisplayTemplateBackground("
-            "currentDocument, bindings, width, height);",
+            "currentDocument, bindings, width, height, device);",
             self.devices,
         )
 
     def test_rasterise_helper_is_reusable_without_rebuilding_the_svg(self) -> None:
-        self.assertIn("async _rasterizeSvgStringToPng(svg, width, height, paintOverlay = null) {", self.template_svg)
+        self.assertIn("async _rasterizeSvgStringToPng(source, width, height, paintOverlay = null) {", self.template_svg)
 
     def test_render_exposes_the_clean_background_path(self) -> None:
         self.assertIn("def render_entity_bound_clean_background_image(", self.render)
@@ -185,7 +187,7 @@ class GraphicRowCaptureTests(unittest.TestCase):
         # is exactly how a departures board ended up printed twice, the second
         # copy a few pixels higher than the first.
         self.assertIn(
-            '["text", "ratio", "series", "history", "forecast", "calendar", "transit", "todo"].includes(binding.type)',
+            '["text", "ratio", "series", "history", "forecast", "calendar", "transit", "todo", "widget", "weather_icon"].includes(binding.type)',
             self.devices,
         )
 
@@ -209,18 +211,15 @@ class GraphicRowCaptureTests(unittest.TestCase):
         # have already collapsed to a plain number - there is no trace left
         # of which variable or entity produced it, so each template that
         # uses them declares it explicitly next to design().
-        weather = (PANEL / "templates" / "weather.js").read_text(encoding="utf-8")
-        self.assertIn('group: "forecast"', weather)
-        cz_spot_prices = (PANEL / "templates" / "cz_spot_prices.js").read_text(encoding="utf-8")
-        self.assertIn("automation: { series: [{ variableIndex: 1 }] }", cz_spot_prices)
-        calendar = (PANEL / "templates" / "calendar.js").read_text(encoding="utf-8")
-        # The smallest (price-tag) tier shows a single fixed event and
-        # declares it with a literal marker; the larger tiers loop over a
-        # variable number of events, so their marker is a template literal
-        # computed per index instead of a fixed string.
-        self.assertIn('group: "event-0"', calendar)
-        self.assertIn('group: `event-${', calendar)
-        air = (PANEL / "templates" / "air.js").read_text(encoding="utf-8")
+        weather = (PANEL / "templates-v2" / "weather.js").read_text(encoding="utf-8")
+        self.assertIn('c.group("forecast"', weather)
+        energy = (PANEL / "templates-v2" / "energy.js").read_text(encoding="utf-8")
+        self.assertIn("automation: { series: [{ variableIndex: 1 }] }", energy)
+        agenda = (PANEL / "templates-v2" / "agenda.js").read_text(encoding="utf-8")
+        # Every calendar entry is its own group, "event-N", that the backend
+        # reloads on an automatic refresh.
+        self.assertIn("c.group(`event-${", agenda)
+        air = (PANEL / "templates-v2" / "air.js").read_text(encoding="utf-8")
         self.assertIn("automation: { ratio: [{ variableIndex: 0, divisor: 2 }] }", air)
 
     def test_ratio_claimed_indices_are_excluded_from_the_plain_text_capture(self) -> None:
@@ -457,8 +456,9 @@ class TemplateLiteralPrefixSuffixTests(unittest.TestCase):
         self.automation = (COMPONENT / "automation.py").read_text(encoding="utf-8")
 
     def test_source_extracts_prefix_and_suffix_around_the_marker(self) -> None:
-        self.assertIn("valuePrefix = markedText.slice(0, markerIndex);", self.devices)
-        self.assertIn("valueSuffix = markedText.slice(markerIndex + marker.length);", self.devices)
+        # Sliced out of the full marked text (data-raw when a v2 block clipped it).
+        self.assertIn("valuePrefix = markedFull.slice(0, markerIndex);", self.devices)
+        self.assertIn("valueSuffix = markedFull.slice(markerIndex + found.length);", self.devices)
         self.assertIn("value_prefix: valuePrefix,", self.devices)
 
     def test_node_confirms_the_split_recovers_the_static_label(self) -> None:

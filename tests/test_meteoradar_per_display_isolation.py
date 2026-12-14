@@ -46,14 +46,18 @@ class MeteoradarCacheIsolationTests(unittest.TestCase):
         self.devices = DEVICES_MIXIN.read_text(encoding="utf-8")
 
     def test_the_cache_key_carries_the_per_display_settings(self) -> None:
-        spec = _method_body(self.svg, "_meteoradarRequestSpec(width, height) {")
+        spec = _method_body(self.svg, '_meteoradarRequestSpec(width, height, mode = "country") {')
         # Geometry alone is not enough: two displays of the same size set to
         # different countries would collide on it.
         self.assertIn("_activeMeteoradarCountry()", spec)
-        self.assertIn("meteoradar_show_precipitation", spec)
-        self.assertIn("meteoradar_show_wind", spec)
+        # (Meteoradar v3 always draws the rain; the per-display switches that
+        # can change the picture are the arrows, their density and the range.)
+        self.assertIn("meteoradar_show_flow", spec)
+        self.assertIn("this._meteoradarFlowDensity()", spec)
+        self.assertIn("meteoradar_range_km", spec)
         self.assertIn("const key =", spec)
-        self.assertIn("${country}", spec)
+        self.assertIn("country_${country}", spec)
+        self.assertIn("${palette}", spec)
 
     def test_frames_are_stored_per_key_not_in_a_single_slot(self) -> None:
         self.assertIn("_meteoradarCacheEntry(key) {", self.svg)
@@ -83,15 +87,15 @@ class MeteoradarCacheIsolationTests(unittest.TestCase):
 
     def test_the_block_draws_only_a_frame_fetched_for_this_render(self) -> None:
         block = _method_body(self.svg, "_blockRadarMap(row, box) {")
-        self.assertIn("this._meteoradarRequestSpec(w, box.h)", block)
+        self.assertIn("this._meteoradarRequestSpec(w, box.h, row.radarMode)", block)
         self.assertIn("this._meteoradarCacheEntry(spec.key)", block)
         # And on a miss it must fall through to the placeholder rather than
         # drawing anything else.
         self.assertIn("Načítám radarovou mapu…", block)
 
     def test_the_ensure_path_reads_the_same_key(self) -> None:
-        ensure = _method_body(self.svg, "async _ensureTemplateRadarImage(width, height) {")
-        self.assertIn("this._meteoradarRequestSpec(width, height)", ensure)
+        ensure = _method_body(self.svg, 'async _ensureTemplateRadarImage(width, height, mode = "country") {')
+        self.assertIn("this._meteoradarRequestSpec(width, height, mode)", ensure)
         self.assertIn("this._meteoradarCacheEntry(key)", ensure)
 
 
@@ -150,7 +154,7 @@ class DraftWritesStayOnTheOpenDisplayTests(unittest.TestCase):
             line = source[source.index(signature):].split("\n")[0]
             self.assertIn("this._selectedDevice()", line)
 
-        for signature in ("_scheduleDraftSave() {", "async _saveCurrentDeviceDraft() {"):
+        for signature in ("_scheduleDraftSave() {", "async _saveCurrentDeviceDraft(options = {}) {"):
             body = _method_body(self.projects, signature)
             self.assertIn("this._selectedDevice()", body)
             self.assertNotIn("this._device()", body)
@@ -175,7 +179,7 @@ class DraftWritesStayOnTheOpenDisplayTests(unittest.TestCase):
         )
 
     def test_render_scopes_unwind_however_they_interleave(self) -> None:
-        push = _method_body(self.devices, "_pushRenderingDevice(address) {")
+        push = _method_body(self.devices, "_pushRenderingDevice(address, preview = null, variant = undefined) {")
         pop = _method_body(self.devices, "_popRenderingDevice(token) {")
         self.assertIn("_renderingDeviceStack", push)
         # Removed by identity, not by position: an overlapping run's token can

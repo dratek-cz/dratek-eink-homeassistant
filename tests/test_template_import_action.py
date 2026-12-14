@@ -13,16 +13,17 @@ class ImportedActionTests(unittest.TestCase):
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import {projectsMixin} from './custom_components/dratek_eink/frontend/panel/panel-projects.mixin.js';
+import {editorVariantsMixin} from './custom_components/dratek_eink/frontend/panel/panel-editor-variants.mixin.js';
 import {brandLogoMixin} from './custom_components/dratek_eink/frontend/panel/panel-brand-logo.mixin.js';
 import {DISPLAY_TEMPLATE_CATALOG} from './custom_components/dratek_eink/frontend/panel/templates/index.js';
 let saved, calls=0;
-const p=Object.assign({}, projectsMixin, brandLogoMixin, {
- _render(){}, _paint(){}, _hass:{callWS(){calls++;}},
+const p=Object.assign({}, projectsMixin, brandLogoMixin, editorVariantsMixin, {
+ _render(){}, _paint(){}, _nativeText:(text)=>text, _safeJsonParse:(text)=>JSON.parse(text), _hass:{callWS(){calls++;}},
  async _saveUserDisplayTemplate(t){saved=t;},
  _displayTemplateCards(){return saved?[saved]:[];},
  _result:{devices:[{address:'AA'}]},
 });
-globalThis.alert=()=>{};
+globalThis.alert=(m)=>{console.error("ALERT",m)};
 await p._importDisplayTemplateFile({text:async()=>fs.readFileSync('examples/dratek-hromadna.dratek-template.json','utf8')});
 assert.equal(saved.action,'dratek_logo_broadcast');
 assert.equal(calls,0);

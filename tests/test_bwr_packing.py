@@ -50,6 +50,10 @@ def reference_classify(r: int, g: int, b: int) -> str:
     transcribed here means a change on either side shows up as a failure.
     """
     luminance = (r * 38 + g * 75 + b * 15) >> 7
+    # Redesign port: the redesign added the "soft red" rule (pale pink antialiasing of small
+    # red type stays red). It sits before the white test on both sides.
+    if r >= 200 and r - max(g, b) >= 90 and luminance < 185:
+        return "red"
     if luminance >= 161:
         return "white"
     return "red" if r >= 161 else "black"
@@ -292,6 +296,10 @@ class BwrClassificationTests(unittest.TestCase):
             COMPONENT / "frontend" / "panel" / "panel-template-svg.mixin.js"
         ).read_text(encoding="utf-8")
         self.assertIn("const luminance = (red * 38 + green * 75 + blue * 15) >> 7;", source)
+        self.assertIn(
+            "if (red >= 200 && red - Math.max(green, blue) >= 90 && luminance < 185) return [220, 20, 12];",
+            source,
+        )
         self.assertIn("if (luminance >= 161) return [255, 255, 255];", source)
         self.assertIn("return red >= 161 ? [220, 20, 12] : [0, 0, 0];", source)
         self.assertEqual((38, 75, 15), render.BWR_LUMA_WEIGHTS)

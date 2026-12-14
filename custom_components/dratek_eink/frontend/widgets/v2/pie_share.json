@@ -1,0 +1,828 @@
+{
+ "id": "pie_share",
+ "group": "charts",
+ "cat": "gauges",
+ "sub": "chart",
+ "icon": "chart-donut",
+ "title": {
+  "cs": "Koláčový a prstencový podíl",
+  "en": "Pie and donut"
+ },
+ "desc": {
+  "cs": "Podíl až pěti hodnot jako koláč nebo prstenec s legendou; na černobílém displeji rozlišené rastry.",
+  "en": "Share of up to five values as a pie or donut with a legend; screens tell slices apart on black and white."
+ },
+ "kw": {
+  "cs": "koláč prstenec podíl procenta rozložení spotřeby",
+  "en": "pie donut share percent breakdown"
+ },
+ "min": [
+  40,
+  40
+ ],
+ "rec": [
+  240,
+  130
+ ],
+ "slots": {
+  "v1": {
+   "type": "number",
+   "label": {
+    "cs": "1. díl",
+    "en": "Slice 1"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "number"
+   ],
+   "sample": 42,
+   "unit": "kWh",
+   "name": "Topení",
+   "optional": false
+  },
+  "v2": {
+   "type": "number",
+   "label": {
+    "cs": "2. díl (nepovinný)",
+    "en": "Slice 2 (optional)"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "number"
+   ],
+   "sample": 27,
+   "unit": "kWh",
+   "name": "Voda",
+   "optional": true
+  },
+  "v3": {
+   "type": "number",
+   "label": {
+    "cs": "3. díl (nepovinný)",
+    "en": "Slice 3 (optional)"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "number"
+   ],
+   "sample": 18,
+   "unit": "kWh",
+   "name": "Kuchyň",
+   "optional": true
+  },
+  "v4": {
+   "type": "number",
+   "label": {
+    "cs": "4. díl (nepovinný)",
+    "en": "Slice 4 (optional)"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "number"
+   ],
+   "sample": 13,
+   "unit": "kWh",
+   "name": "Ostatní",
+   "optional": true
+  },
+  "v5": {
+   "type": "number",
+   "label": {
+    "cs": "5. díl (nepovinný)",
+    "en": "Slice 5 (optional)"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "number"
+   ],
+   "sample": null,
+   "unit": "kWh",
+   "name": "Garáž",
+   "optional": true
+  }
+ },
+ "props": {
+  "label": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Popisek (prázdné = název entity)",
+    "en": "Label (empty = entity name)"
+   }
+  },
+  "show_label": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit popisek",
+    "en": "Show label"
+   }
+  },
+  "form": {
+   "type": "select",
+   "default": "donut",
+   "section": "look",
+   "label": {
+    "cs": "Tvar",
+    "en": "Shape"
+   },
+   "options": [
+    [
+     "donut",
+     {
+      "cs": "Prstenec",
+      "en": "Donut"
+     }
+    ],
+    [
+     "pie",
+     {
+      "cs": "Koláč",
+      "en": "Pie"
+     }
+    ]
+   ]
+  },
+  "show_legend": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Legenda",
+    "en": "Legend"
+   }
+  },
+  "values": {
+   "type": "select",
+   "default": "pct",
+   "section": "look",
+   "label": {
+    "cs": "V legendě",
+    "en": "In the legend"
+   },
+   "options": [
+    [
+     "pct",
+     {
+      "cs": "Procenta",
+      "en": "Percent"
+     }
+    ],
+    [
+     "value",
+     {
+      "cs": "Hodnoty",
+      "en": "Values"
+     }
+    ],
+    [
+     "none",
+     {
+      "cs": "Jen názvy",
+      "en": "Names only"
+     }
+    ]
+   ]
+  },
+  "center": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Součet uprostřed prstence",
+    "en": "Total in the donut centre"
+   }
+  },
+  "l1": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "1. popisek (prázdné = název entity)",
+    "en": "Label 1 (empty = entity name)"
+   }
+  },
+  "l2": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "2. popisek (prázdné = název entity)",
+    "en": "Label 2 (empty = entity name)"
+   }
+  },
+  "l3": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "3. popisek (prázdné = název entity)",
+    "en": "Label 3 (empty = entity name)"
+   }
+  },
+  "l4": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "4. popisek (prázdné = název entity)",
+    "en": "Label 4 (empty = entity name)"
+   }
+  },
+  "l5": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "5. popisek (prázdné = název entity)",
+    "en": "Label 5 (empty = entity name)"
+   }
+  },
+  "c1": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva 1. dílu",
+    "en": "Slice 1 colour"
+   }
+  },
+  "c2": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva 2. dílu",
+    "en": "Slice 2 colour"
+   }
+  },
+  "c3": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva 3. dílu",
+    "en": "Slice 3 colour"
+   }
+  },
+  "c4": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva 4. dílu",
+    "en": "Slice 4 colour"
+   }
+  },
+  "c5": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva 5. dílu",
+    "en": "Slice 5 colour"
+   }
+  },
+  "c_label": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva popisků",
+    "en": "Label colour"
+   }
+  }
+ },
+ "let": {
+  "lab": "show_label ? label : ''",
+  "lc": "ink(c_label, ink)",
+  "q1": "v1_has && v1_ok && v1 > 0 ? v1 : 0",
+  "q2": "v2_has && v2_ok && v2 > 0 ? v2 : 0",
+  "q3": "v3_has && v3_ok && v3 > 0 ? v3 : 0",
+  "q4": "v4_has && v4_ok && v4 > 0 ? v4 : 0",
+  "q5": "v5_has && v5_ok && v5 > 0 ? v5 : 0",
+  "total": "q1 + q2 + q3 + q4 + q5",
+  "n": "max(1, v1_has + v2_has + v3_has + v4_has + v5_has)",
+  "lh": "lab != '' && h >= 84 ? clamp(round(h * 0.13), 13, 32) : 0",
+  "mode": "!show_legend || min(w, h) < 44 ? 'none' : (w >= h * 1.3 && w >= 130 && (h - lh) / n >= 11 ? 'side' : (h >= 120 && h >= w * 0.95 ? 'below' : 'none'))",
+  "rh": "mode == 'side' ? clamp(floor((h - lh) / (n + 0.2)), 11, 38) : clamp(round(h * 0.07), 13, 30)",
+  "lf": "fs(clamp(rh * 0.64, 10, 24))",
+  "dia": "floor(mode == 'side' ? min(h - lh, w * 0.46) : min(w, h - lh - (mode == 'below' ? n * rh + g : 0)))",
+  "rr": "dia / 2",
+  "cx": "mode == 'side' ? rr : floor(w / 2)",
+  "cy": "mode == 'below' ? lh + floor((h - lh - dia - n * rh - g) / 2) + rr : lh + floor((h - lh - dia) / 2) + rr",
+  "th": "form == 'donut' ? max(4, round(rr * 0.42)) : rr",
+  "lx": "mode == 'side' ? dia + g + p : 0",
+  "ly0": "mode == 'side' ? lh + floor((h - lh - n * rh) / 2) : cy + rr + g",
+  "col1": "ink(c1, serie(0))",
+  "col2": "ink(c2, serie(1))",
+  "col3": "ink(c3, serie(2))",
+  "col4": "ink(c4, serie(3))",
+  "col5": "ink(c5, serie(4))",
+  "s1": "0",
+  "s2": "total > 0 ? q1 * 360 / total : 0",
+  "s3": "total > 0 ? (q1 + q2) * 360 / total : 0",
+  "s4": "total > 0 ? (q1 + q2 + q3) * 360 / total : 0",
+  "s5": "total > 0 ? (q1 + q2 + q3 + q4) * 360 / total : 0",
+  "parts": "(q1 > 0) + (q2 > 0) + (q3 > 0) + (q4 > 0) + (q5 > 0)",
+  "hole": "(rr - th) * 2"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "lh > 0",
+   "children": [
+    {
+     "t": "if",
+     "cond": "mode == 'side'",
+     "children": [
+      {
+       "t": "text",
+       "text": "lab",
+       "x": 0,
+       "y": "lh / 2",
+       "size": "fs(lh * 0.68)",
+       "color": "lc",
+       "maxw": "w"
+      }
+     ],
+     "else": [
+      {
+       "t": "text",
+       "text": "lab",
+       "x": "w / 2",
+       "y": "lh / 2",
+       "size": "fs(lh * 0.68)",
+       "color": "lc",
+       "maxw": "w",
+       "anchor": "'middle'"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "dia >= 10",
+   "children": [
+    {
+     "t": "if",
+     "cond": "total > 0",
+     "children": [
+      {
+       "t": "if",
+       "cond": "q1 > 0",
+       "children": [
+        {
+         "t": "sector",
+         "cx": "cx",
+         "cy": "cy",
+         "r": "rr",
+         "th": "th",
+         "a0": "s1",
+         "a1": "s1 + q1 * 360 / total",
+         "fill": "col1"
+        }
+       ]
+      },
+      {
+       "t": "if",
+       "cond": "q2 > 0",
+       "children": [
+        {
+         "t": "sector",
+         "cx": "cx",
+         "cy": "cy",
+         "r": "rr",
+         "th": "th",
+         "a0": "s2",
+         "a1": "s2 + q2 * 360 / total",
+         "fill": "col2"
+        }
+       ]
+      },
+      {
+       "t": "if",
+       "cond": "q3 > 0",
+       "children": [
+        {
+         "t": "sector",
+         "cx": "cx",
+         "cy": "cy",
+         "r": "rr",
+         "th": "th",
+         "a0": "s3",
+         "a1": "s3 + q3 * 360 / total",
+         "fill": "col3"
+        }
+       ]
+      },
+      {
+       "t": "if",
+       "cond": "q4 > 0",
+       "children": [
+        {
+         "t": "sector",
+         "cx": "cx",
+         "cy": "cy",
+         "r": "rr",
+         "th": "th",
+         "a0": "s4",
+         "a1": "s4 + q4 * 360 / total",
+         "fill": "col4"
+        }
+       ]
+      },
+      {
+       "t": "if",
+       "cond": "q5 > 0",
+       "children": [
+        {
+         "t": "sector",
+         "cx": "cx",
+         "cy": "cy",
+         "r": "rr",
+         "th": "th",
+         "a0": "s5",
+         "a1": "s5 + q5 * 360 / total",
+         "fill": "col5"
+        }
+       ]
+      },
+      {
+       "t": "if",
+       "cond": "parts > 1 && dia >= 30",
+       "children": [
+        {
+         "t": "for",
+         "children": [
+          {
+           "t": "let",
+           "vars": {
+            "sa": "at([s1, s2, s3, s4, s5], i)"
+           },
+           "children": [
+            {
+             "t": "if",
+             "cond": "at([q1, q2, q3, q4, q5], i) > 0",
+             "children": [
+              {
+               "t": "trace",
+               "pts": "[cx + max(0, rr - th - 1) * sind(sa), cy - max(0, rr - th - 1) * cosd(sa), cx + (rr - 0.5) * sind(sa), cy - (rr - 0.5) * cosd(sa)]",
+               "color": "bg",
+               "sw": "dia >= 90 ? 3 : 2"
+              }
+             ]
+            }
+           ]
+          }
+         ],
+         "n": 5
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "t": "sector",
+     "cx": "cx",
+     "cy": "cy",
+     "r": "rr",
+     "th": 1,
+     "a0": 0,
+     "a1": 360,
+     "fill": "fg"
+    },
+    {
+     "t": "if",
+     "cond": "form == 'donut' && rr - th >= 3",
+     "children": [
+      {
+       "t": "sector",
+       "cx": "cx",
+       "cy": "cy",
+       "r": "rr - th + 1",
+       "th": 1,
+       "a0": 0,
+       "a1": 360,
+       "fill": "fg"
+      }
+     ]
+    },
+    {
+     "t": "if",
+     "cond": "form == 'donut' && center && hole >= 28",
+     "children": [
+      {
+       "t": "let",
+       "vars": {
+        "tt": "total > 0 ? nf(total) : '–'"
+       },
+       "children": [
+        {
+         "t": "bignum",
+         "x": "cx - hole * 0.4",
+         "y": "cy - hole * 0.24",
+         "w": "hole * 0.8",
+         "h": "hole * 0.48",
+         "text": "tt",
+         "unit": "total > 0 && tw(tt, 14) + tw(v1_u, 10) < hole * 0.75 ? v1_u : ''",
+         "color": "ink(c_label, fg)",
+         "anchor": "'middle'"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "mode != 'none' && v1_has",
+   "children": [
+    {
+     "t": "let",
+     "vars": {
+      "ly": "ly0 + (0) * rh",
+      "sz": "clamp(round(rh * 0.56), 7, 20)",
+      "nm": "l1 != '' ? l1 : v1_n",
+      "val": "values == 'none' ? '' : (values == 'value' ? cat(v1_t, v1_u != '' ? ' ' : '', v1_u) : cat(total > 0 ? nf(q1 / total * 100, 0) : '–', ' %'))"
+     },
+     "children": [
+      {
+       "t": "box",
+       "x": "lx",
+       "y": "ly + floor((rh - sz) / 2)",
+       "w": "sz",
+       "h": "sz",
+       "fill": "col1",
+       "stroke": "fg",
+       "sw": 1
+      },
+      {
+       "t": "text",
+       "text": "nm",
+       "x": "lx + sz + p + 1",
+       "y": "ly + rh / 2",
+       "size": "lf",
+       "color": "lc",
+       "maxw": "w - lx - sz - p * 2 - 1 - tw(val, lf)"
+      },
+      {
+       "t": "if",
+       "cond": "val != ''",
+       "children": [
+        {
+         "t": "text",
+         "text": "val",
+         "x": "w",
+         "y": "ly + rh / 2",
+         "size": "lf",
+         "color": "lc",
+         "maxw": "(w - lx) * 0.55",
+         "anchor": "'end'"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "mode != 'none' && v2_has",
+   "children": [
+    {
+     "t": "let",
+     "vars": {
+      "ly": "ly0 + (v1_has) * rh",
+      "sz": "clamp(round(rh * 0.56), 7, 20)",
+      "nm": "l2 != '' ? l2 : v2_n",
+      "val": "values == 'none' ? '' : (values == 'value' ? cat(v2_t, v2_u != '' ? ' ' : '', v2_u) : cat(total > 0 ? nf(q2 / total * 100, 0) : '–', ' %'))"
+     },
+     "children": [
+      {
+       "t": "box",
+       "x": "lx",
+       "y": "ly + floor((rh - sz) / 2)",
+       "w": "sz",
+       "h": "sz",
+       "fill": "col2",
+       "stroke": "fg",
+       "sw": 1
+      },
+      {
+       "t": "text",
+       "text": "nm",
+       "x": "lx + sz + p + 1",
+       "y": "ly + rh / 2",
+       "size": "lf",
+       "color": "lc",
+       "maxw": "w - lx - sz - p * 2 - 1 - tw(val, lf)"
+      },
+      {
+       "t": "if",
+       "cond": "val != ''",
+       "children": [
+        {
+         "t": "text",
+         "text": "val",
+         "x": "w",
+         "y": "ly + rh / 2",
+         "size": "lf",
+         "color": "lc",
+         "maxw": "(w - lx) * 0.55",
+         "anchor": "'end'"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "mode != 'none' && v3_has",
+   "children": [
+    {
+     "t": "let",
+     "vars": {
+      "ly": "ly0 + (v1_has + v2_has) * rh",
+      "sz": "clamp(round(rh * 0.56), 7, 20)",
+      "nm": "l3 != '' ? l3 : v3_n",
+      "val": "values == 'none' ? '' : (values == 'value' ? cat(v3_t, v3_u != '' ? ' ' : '', v3_u) : cat(total > 0 ? nf(q3 / total * 100, 0) : '–', ' %'))"
+     },
+     "children": [
+      {
+       "t": "box",
+       "x": "lx",
+       "y": "ly + floor((rh - sz) / 2)",
+       "w": "sz",
+       "h": "sz",
+       "fill": "col3",
+       "stroke": "fg",
+       "sw": 1
+      },
+      {
+       "t": "text",
+       "text": "nm",
+       "x": "lx + sz + p + 1",
+       "y": "ly + rh / 2",
+       "size": "lf",
+       "color": "lc",
+       "maxw": "w - lx - sz - p * 2 - 1 - tw(val, lf)"
+      },
+      {
+       "t": "if",
+       "cond": "val != ''",
+       "children": [
+        {
+         "t": "text",
+         "text": "val",
+         "x": "w",
+         "y": "ly + rh / 2",
+         "size": "lf",
+         "color": "lc",
+         "maxw": "(w - lx) * 0.55",
+         "anchor": "'end'"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "mode != 'none' && v4_has",
+   "children": [
+    {
+     "t": "let",
+     "vars": {
+      "ly": "ly0 + (v1_has + v2_has + v3_has) * rh",
+      "sz": "clamp(round(rh * 0.56), 7, 20)",
+      "nm": "l4 != '' ? l4 : v4_n",
+      "val": "values == 'none' ? '' : (values == 'value' ? cat(v4_t, v4_u != '' ? ' ' : '', v4_u) : cat(total > 0 ? nf(q4 / total * 100, 0) : '–', ' %'))"
+     },
+     "children": [
+      {
+       "t": "box",
+       "x": "lx",
+       "y": "ly + floor((rh - sz) / 2)",
+       "w": "sz",
+       "h": "sz",
+       "fill": "col4",
+       "stroke": "fg",
+       "sw": 1
+      },
+      {
+       "t": "text",
+       "text": "nm",
+       "x": "lx + sz + p + 1",
+       "y": "ly + rh / 2",
+       "size": "lf",
+       "color": "lc",
+       "maxw": "w - lx - sz - p * 2 - 1 - tw(val, lf)"
+      },
+      {
+       "t": "if",
+       "cond": "val != ''",
+       "children": [
+        {
+         "t": "text",
+         "text": "val",
+         "x": "w",
+         "y": "ly + rh / 2",
+         "size": "lf",
+         "color": "lc",
+         "maxw": "(w - lx) * 0.55",
+         "anchor": "'end'"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "mode != 'none' && v5_has",
+   "children": [
+    {
+     "t": "let",
+     "vars": {
+      "ly": "ly0 + (v1_has + v2_has + v3_has + v4_has) * rh",
+      "sz": "clamp(round(rh * 0.56), 7, 20)",
+      "nm": "l5 != '' ? l5 : v5_n",
+      "val": "values == 'none' ? '' : (values == 'value' ? cat(v5_t, v5_u != '' ? ' ' : '', v5_u) : cat(total > 0 ? nf(q5 / total * 100, 0) : '–', ' %'))"
+     },
+     "children": [
+      {
+       "t": "box",
+       "x": "lx",
+       "y": "ly + floor((rh - sz) / 2)",
+       "w": "sz",
+       "h": "sz",
+       "fill": "col5",
+       "stroke": "fg",
+       "sw": 1
+      },
+      {
+       "t": "text",
+       "text": "nm",
+       "x": "lx + sz + p + 1",
+       "y": "ly + rh / 2",
+       "size": "lf",
+       "color": "lc",
+       "maxw": "w - lx - sz - p * 2 - 1 - tw(val, lf)"
+      },
+      {
+       "t": "if",
+       "cond": "val != ''",
+       "children": [
+        {
+         "t": "text",
+         "text": "val",
+         "x": "w",
+         "y": "ly + rh / 2",
+         "size": "lf",
+         "color": "lc",
+         "maxw": "(w - lx) * 0.55",
+         "anchor": "'end'"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "variants": [
+  {
+   "id": "pie",
+   "title": {
+    "cs": "Koláčový graf",
+    "en": "Pie chart"
+   },
+   "props": {
+    "form": "pie"
+   }
+  }
+ ],
+ "colors": [
+  "c1",
+  "c2",
+  "c3",
+  "c4",
+  "c5",
+  "c_label",
+  "c_bg"
+ ]
+}

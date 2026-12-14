@@ -118,23 +118,22 @@ class PortraitTwoLineBoardTests(unittest.TestCase):
     def setUp(self) -> None:
         self.svg = (PANEL / "panel-template-svg.mixin.js").read_text(encoding="utf-8")
         self.blocks = (COMPONENT / "svg_blocks.py").read_text(encoding="utf-8")
-        self.transport = (PANEL / "templates" / "transport.js").read_text(encoding="utf-8")
+        self.transport = (PANEL / "templates-v2" / "transport.js").read_text(encoding="utf-8")
         self.devices = (PANEL / "panel-devices.mixin.js").read_text(encoding="utf-8")
         self.render = (COMPONENT / "render.py").read_text(encoding="utf-8")
 
     def test_the_portrait_layout_opts_in_and_the_others_do_not(self) -> None:
-        self.assertIn("twoLine: true", self.transport)
-        self.assertEqual(1, self.transport.count("twoLine: true"))
+        self.assertEqual(1, self.transport.count("twoLine: portrait"))
+        self.assertIn('const portrait = c.shape === "tall";', self.transport)
         self.assertIn("if (row.twoLine) return this._blockBoardTwoLine(row, box);", self.svg)
 
     def test_how_many_services_fit_is_measured_not_hardcoded(self) -> None:
         # It used to be "three rows portrait, four otherwise" whatever the panel
         # was, so a 960x640 wall display showed exactly as many departures as a
         # 296x128 shelf tag. The count now comes from the board's own box.
-        self.assertIn("const boardHeight = (height || 128) * boardFraction;", self.transport)
-        self.assertIn("const fits = Math.floor(boardHeight / rowPitch);", self.transport)
+        self.assertIn("const fits = Math.floor(board.h / pitch);", self.transport)
         self.assertIn(
-            "const rowCount = Math.max(4, Math.min(portrait ? portraitCap : 12, fits));",
+            "const count = Math.max(4, Math.min(portrait ? Math.floor(lerp(4, 12)) : 12, fits));",
             self.transport,
         )
         # Four everywhere, however small the tag: three services is a board you
@@ -143,13 +142,13 @@ class PortraitTwoLineBoardTests(unittest.TestCase):
         # Two lines per service need more room than one, and the pitch grows
         # with the panel so a big display gets bigger rows, not just more of
         # them pinned to the readability floor.
-        self.assertIn("const rowPitch = portrait ? lerp(30, 46) : lerp(20, 34);", self.transport)
+        self.assertIn("const pitch = portrait ? lerp(30, 46) : lerp(20, 34);", self.transport)
 
     def test_the_board_cannot_ask_for_more_than_is_fetched(self) -> None:
         # A row the timetable was never asked for can only ever draw blank.
         self.assertIn("const TRANSIT_BOARD_LIMIT = 12;", self.svg)
         self.assertIn("limit: TRANSIT_BOARD_LIMIT,", self.svg)
-        self.assertIn("portrait ? portraitCap : 12", self.transport)
+        self.assertIn("portrait ? Math.floor(lerp(4, 12)) : 12", self.transport)
 
     def test_a_bigger_panel_never_shows_fewer_services(self) -> None:
         """The row arithmetic, run rather than read."""
@@ -287,7 +286,7 @@ class LandscapeBoardCarriesTheSameFactsTests(unittest.TestCase):
     def setUp(self) -> None:
         self.svg = (PANEL / "panel-template-svg.mixin.js").read_text(encoding="utf-8")
         self.blocks = (COMPONENT / "svg_blocks.py").read_text(encoding="utf-8")
-        self.transport = (PANEL / "templates" / "transport.js").read_text(encoding="utf-8")
+        self.transport = (PANEL / "templates-v2" / "transport.js").read_text(encoding="utf-8")
 
     def _one_line_board(self, source: str, start: str, end: str) -> str:
         body = source[source.index(start):]
@@ -301,7 +300,7 @@ class LandscapeBoardCarriesTheSameFactsTests(unittest.TestCase):
     def test_the_backend_draws_them_too(self) -> None:
         # The preview and the bitmap the display receives come from different
         # renderers; a change to one alone makes the panel lie about the tag.
-        body = self._one_line_board(self.blocks, "def block_board(", "\ndef block_split(")
+        body = self._one_line_board(self.blocks, "def block_board(", "\ndef block_checklist(")
         self.assertIn('if icon_size and item.get("icon"):', body)
         self.assertIn('if clock_width and item.get("clock"):', body)
 
@@ -320,7 +319,7 @@ class LandscapeBoardCarriesTheSameFactsTests(unittest.TestCase):
         self.assertIn('box["w"] * (0.16 if has_extras else 0.22)', self.blocks)
 
     def test_the_template_still_opts_into_two_lines_only_in_portrait(self) -> None:
-        self.assertEqual(1, self.transport.count("twoLine: true"))
+        self.assertEqual(1, self.transport.count("twoLine: portrait"))
 
 
 if __name__ == "__main__":

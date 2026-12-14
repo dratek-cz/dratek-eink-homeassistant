@@ -1,0 +1,415 @@
+{
+ "id": "rating",
+ "group": "values",
+ "cat": "gauges",
+ "sub": "gauge",
+ "icon": "star-outline",
+ "title": {
+  "cs": "Hvězdy a tečky",
+  "en": "Stars and dots"
+ },
+ "desc": {
+  "cs": "Hodnocení nebo úroveň hvězdami či tečkami, i s polovinami.",
+  "en": "A rating or level shown with stars or dots, including halves."
+ },
+ "kw": {
+  "cs": "hvězdy hodnocení tečky úroveň kvalita",
+  "en": "stars rating dots level quality"
+ },
+ "min": [
+  60,
+  14
+ ],
+ "rec": [
+  180,
+  64
+ ],
+ "slots": {
+  "value": {
+   "type": "number",
+   "label": {
+    "cs": "Hodnota",
+    "en": "Value"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "number"
+   ],
+   "sample": 3.5,
+   "unit": "",
+   "name": "Hodnocení"
+  }
+ },
+ "props": {
+  "label": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Popisek (prázdné = název entity)",
+    "en": "Label (empty = entity name)"
+   }
+  },
+  "show_label": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit popisek",
+    "en": "Show label"
+   }
+  },
+  "show_value": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit hodnotu",
+    "en": "Show value"
+   }
+  },
+  "count": {
+   "type": "int",
+   "default": 5,
+   "section": "look",
+   "label": {
+    "cs": "Počet symbolů",
+    "en": "Symbols"
+   },
+   "min": 3,
+   "max": 10
+  },
+  "form": {
+   "type": "select",
+   "default": "star",
+   "section": "look",
+   "label": {
+    "cs": "Symbol",
+    "en": "Symbol"
+   },
+   "options": [
+    [
+     "star",
+     {
+      "cs": "Hvězdy",
+      "en": "Stars"
+     }
+    ],
+    [
+     "dot",
+     {
+      "cs": "Tečky",
+      "en": "Dots"
+     }
+    ],
+    [
+     "square",
+     {
+      "cs": "Čtverečky",
+      "en": "Squares"
+     }
+    ]
+   ]
+  },
+  "half": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazovat poloviny",
+    "en": "Show halves"
+   }
+  },
+  "min": {
+   "type": "number",
+   "default": 0,
+   "section": "data",
+   "label": {
+    "cs": "Rozsah od",
+    "en": "Range from"
+   }
+  },
+  "max": {
+   "type": "number",
+   "default": 5,
+   "section": "data",
+   "label": {
+    "cs": "Rozsah do",
+    "en": "Range to"
+   }
+  },
+  "c_main": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva ukazatele",
+    "en": "Indicator colour"
+   }
+  },
+  "c_value": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva hodnoty",
+    "en": "Value colour"
+   }
+  },
+  "c_label": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva popisků",
+    "en": "Label colour"
+   }
+  }
+ },
+ "let": {
+  "lab": "show_label ? (label != '' ? label : value_n) : ''",
+  "vu": "value_ok ? value_u : ''",
+  "vs": "abs(value) >= 1000000 ? cat(nf(value / 1000000, 1), 'M') : (abs(value) >= 10000 ? cat(nf(value / 1000, 0), 'k') : value_t)",
+  "vtxt": "cat(value_t, value_ok && value_u != '' ? ' ' : '', value_ok ? value_u : '')",
+  "lc": "ink(c_label, ink)",
+  "frac": "pct(value, min, max)",
+  "q": "value_ok ? (half ? round(frac * count * 2) / 2 : round(frac * count)) : 0",
+  "mc": "ink(c_main, pal == 'bwry' || pal == 'color' ? red : hot)",
+  "vc": "ink(c_value, ink)",
+  "vtx": "cat(value_t, ' / ', nf(max))",
+  "lh": "lab != '' && h >= 44 ? clamp(round(h * 0.24), 13, 36) : 0",
+  "vh": "show_value && h - lh >= 50 ? clamp(round(h * 0.24), 14, 40) : 0",
+  "vw": "show_value && vh == 0 && w >= count * (h - lh) * 0.8 + 40 ? tw(vtx, fs(clamp(h * 0.4, 10, 30))) + g : 0",
+  "s": "floor(min((w - vw) / count, h - lh - vh))",
+  "x0": "vw > 0 || w < count * s + 4 ? 0 : floor((w - count * s) / 2)",
+  "sy": "lh + floor((h - lh - vh) / 2) + 0.5",
+  "ro": "max(3, s * 0.48)",
+  "ri": "ro * 0.47",
+  "sw": "s >= 28 ? 2 : 1"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "lh > 0",
+   "children": [
+    {
+     "t": "text",
+     "text": "lab",
+     "x": "x0",
+     "y": "lh / 2",
+     "size": "fs(lh * 0.68)",
+     "color": "lc",
+     "maxw": "(w - x0) * 0.95"
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "s >= 6",
+   "children": [
+    {
+     "t": "for",
+     "children": [
+      {
+       "t": "let",
+       "vars": {
+        "sx": "x0 + i * s + s / 2",
+        "full": "q >= i + 1",
+        "part": "!full && q > i"
+       },
+       "children": [
+        {
+         "t": "if",
+         "cond": "form == 'star'",
+         "children": [
+          {
+           "t": "if",
+           "cond": "full",
+           "children": [
+            {
+             "t": "region",
+             "pts": "[sx + ro * sind(0), sy - ro * cosd(0), sx + ri * sind(36), sy - ri * cosd(36), sx + ro * sind(72), sy - ro * cosd(72), sx + ri * sind(108), sy - ri * cosd(108), sx + ro * sind(144), sy - ro * cosd(144), sx + ri * sind(180), sy - ri * cosd(180), sx + ro * sind(216), sy - ro * cosd(216), sx + ri * sind(252), sy - ri * cosd(252), sx + ro * sind(288), sy - ro * cosd(288), sx + ri * sind(324), sy - ri * cosd(324)]",
+             "fill": "mc"
+            }
+           ],
+           "else": [
+            {
+             "t": "trace",
+             "pts": "[sx + ro * sind(0), sy - ro * cosd(0), sx + ri * sind(36), sy - ri * cosd(36), sx + ro * sind(72), sy - ro * cosd(72), sx + ri * sind(108), sy - ri * cosd(108), sx + ro * sind(144), sy - ro * cosd(144), sx + ri * sind(180), sy - ri * cosd(180), sx + ro * sind(216), sy - ro * cosd(216), sx + ri * sind(252), sy - ri * cosd(252), sx + ro * sind(288), sy - ro * cosd(288), sx + ri * sind(324), sy - ri * cosd(324), sx + ro * sind(0), sy - ro * cosd(0)]",
+             "color": "fg",
+             "sw": "sw"
+            }
+           ]
+          },
+          {
+           "t": "if",
+           "cond": "part",
+           "children": [
+            {
+             "t": "region",
+             "pts": "[sx + ro * sind(0), sy - ro * cosd(0), sx + ri * sind(324), sy - ri * cosd(324), sx + ro * sind(288), sy - ro * cosd(288), sx + ri * sind(252), sy - ri * cosd(252), sx + ro * sind(216), sy - ro * cosd(216), sx + ri * sind(180), sy - ri * cosd(180)]",
+             "fill": "mc"
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "if",
+         "cond": "form == 'dot'",
+         "children": [
+          {
+           "t": "if",
+           "cond": "full",
+           "children": [
+            {
+             "t": "sector",
+             "cx": "sx",
+             "cy": "sy",
+             "r": "s * 0.42",
+             "th": "s * 0.42",
+             "a0": 0,
+             "a1": 360,
+             "fill": "mc"
+            }
+           ],
+           "else": [
+            {
+             "t": "sector",
+             "cx": "sx",
+             "cy": "sy",
+             "r": "s * 0.42",
+             "th": "sw",
+             "a0": 0,
+             "a1": 360,
+             "fill": "fg"
+            }
+           ]
+          },
+          {
+           "t": "if",
+           "cond": "part",
+           "children": [
+            {
+             "t": "sector",
+             "cx": "sx",
+             "cy": "sy",
+             "r": "s * 0.42",
+             "th": "s * 0.42",
+             "a0": 180,
+             "a1": 360,
+             "fill": "mc"
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "if",
+         "cond": "form == 'square'",
+         "children": [
+          {
+           "t": "if",
+           "cond": "full",
+           "children": [
+            {
+             "t": "box",
+             "x": "round(sx - s * 0.4)",
+             "y": "round(sy - s * 0.4)",
+             "w": "round(s * 0.8)",
+             "h": "round(s * 0.8)",
+             "fill": "mc",
+             "r": 1
+            }
+           ],
+           "else": [
+            {
+             "t": "box",
+             "x": "round(sx - s * 0.4)",
+             "y": "round(sy - s * 0.4)",
+             "w": "round(s * 0.8)",
+             "h": "round(s * 0.8)",
+             "stroke": "fg",
+             "sw": "sw",
+             "r": 1
+            }
+           ]
+          },
+          {
+           "t": "if",
+           "cond": "part",
+           "children": [
+            {
+             "t": "box",
+             "x": "round(sx - s * 0.4)",
+             "y": "round(sy - s * 0.4)",
+             "w": "round(s * 0.4)",
+             "h": "round(s * 0.8)",
+             "fill": "mc"
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ],
+     "n": "count"
+    }
+   ],
+   "else": [
+    {
+     "t": "bignum",
+     "x": 0,
+     "y": "lh",
+     "w": "w",
+     "h": "(h - lh) - 2",
+     "text": "tw(value_t, 10) <= (w) * 0.95 ? value_t : vs",
+     "unit": "tw(value_t, 10) + tw(vu, 10) + 4 <= (w) * 0.95 && (w) >= 34 ? vu : ''",
+     "color": "vc",
+     "anchor": "'middle'",
+     "max": "value_ok ? 400 : max(10, (h - lh) * 0.5)"
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "vw > 0",
+   "children": [
+    {
+     "t": "text",
+     "text": "vtx",
+     "x": "w",
+     "y": "sy",
+     "size": "fs(clamp(h * 0.4, 10, 30))",
+     "color": "vc",
+     "maxw": "vw",
+     "anchor": "'end'"
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "vh > 0",
+   "children": [
+    {
+     "t": "text",
+     "text": "vtx",
+     "x": "w / 2",
+     "y": "h - vh / 2 - 1",
+     "size": "fs(vh * 0.74)",
+     "color": "vc",
+     "maxw": "w",
+     "anchor": "'middle'"
+    }
+   ]
+  }
+ ],
+ "colors": [
+  "c_main",
+  "c_value",
+  "c_label",
+  "c_bg"
+ ]
+}

@@ -30,34 +30,52 @@ class TransitError(RuntimeError):
     """A user-facing failure while talking to the timetable provider."""
 
 
+CACHE_MAX_ENTRIES = 256
+
+
 def _cache(hass: Any) -> dict[tuple[Any, ...], tuple[float, Any]]:
     domain_data = hass.data.setdefault("dratek_eink", {})
     return domain_data.setdefault("transit_cache", {})
+
+
+def _cache_put(hass: Any, key: tuple[Any, ...], ttl: float, value: Any) -> None:
+    """Store a result, keeping the cache bounded (every typed query is a key)."""
+    cache = _cache(hass)
+    if len(cache) >= CACHE_MAX_ENTRIES:
+        now = time.monotonic()
+        for stale in [item for item, entry in cache.items() if entry[0] <= now]:
+            del cache[stale]
+        # Still full of live entries: drop the oldest inserted ones.
+        while len(cache) >= CACHE_MAX_ENTRIES:
+            del cache[next(iter(cache))]
+    cache[key] = (time.monotonic() + ttl, value)
 
 
 async def _get_json(hass: Any, path: str, params: dict[str, Any]) -> Any:
     # Imported lazily so the pure normalizers (and the automation unit tests,
     # which intentionally provide only a tiny Home Assistant stub) do not need
     # the full aiohttp helper package at module import time.
-    from homeassistant.helpers.aiohttp_client import async_get_clientsession
+    from .http_session import async_get_session
 
-    session = async_get_clientsession(hass)
+    session = async_get_session(hass)
     try:
         async with asyncio.timeout(REQUEST_TIMEOUT):
-            response = await session.get(
+            # `async with` so the connection goes back to the pool on every
+            # path, including an error status whose body is never read.
+            async with session.get(
                 f"{API_BASE}{path}",
                 params=params,
                 headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
-            )
-            if response.status != 200:
-                detail = ""
-                try:
-                    payload = await response.json()
-                    detail = str(payload.get("error") or payload.get("message") or "")
-                except Exception:
-                    pass
-                raise TransitError(detail or f"Zdroj jízdních řádů vrátil chybu {response.status}.")
-            return await response.json()
+            ) as response:
+                if response.status != 200:
+                    detail = ""
+                    try:
+                        payload = await response.json()
+                        detail = str(payload.get("error") or payload.get("message") or "")
+                    except Exception:
+                        pass
+                    raise TransitError(detail or f"Zdroj jízdních řádů vrátil chybu {response.status}.")
+                return await response.json()
     except TimeoutError as err:
         raise TransitError("Zdroj jízdních řádů neodpověděl včas.") from err
     except TransitError:
@@ -239,7 +257,7 @@ async def async_search_stops(hass: Any, query: str, limit: int = 8) -> list[dict
         "text": query, "type": "STOP", "language": "cs,sk", "numResults": limit,
     })
     result = normalize_stop_matches(payload)[:limit]
-    _cache(hass)[key] = (time.monotonic() + SEARCH_TTL, result)
+    _cache_put(hass, key, SEARCH_TTL, result)
     return result
 
 
@@ -271,5 +289,5 @@ async def async_get_departures(hass: Any, stop_id: str, limit: int = 4) -> dict[
         "withAlerts": "false",
     })
     result = normalize_departures(payload, limit=limit)
-    _cache(hass)[key] = (time.monotonic() + DEPARTURES_TTL, result)
+    _cache_put(hass, key, DEPARTURES_TTL, result)
     return result

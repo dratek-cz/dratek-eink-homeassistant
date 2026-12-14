@@ -44,15 +44,16 @@ export const template = {
   // an obstacle. Its screen is dithered and framed by a one-pixel outline drawn
   // after the dither, so the module keeps a sharp edge around a tone.
   //
-  // Either way a four-colour display is closed by a yellow bar where every
-  // other template puts its red footer. A three-colour one has no yellow
+  // The colours follow the panel, and colour panels offer variants (colour, on a
+  // dark background, black and white) - see panel-brand-art.js. A display with a
+  // yellow ink is closed by a yellow bar in the colour and dark variants, where
+  // every other template puts its red footer. A three-colour one has no yellow
   // pigment and gets no bar: not a red one, which would be a different design,
-  // and not a dithered pretend-yellow, which is a speckle. See
-  // _brandLogoBandHeight.
+  // and not a dithered pretend-yellow, which is a speckle.
   design: ({ width, height }) => {
     const w = width || 296;
     const h = height || 128;
     const stacked = h > w || Math.min(w, h) >= 200;
-    return [{ brandLogo: { stacked, band: "yellow" }, pixelPerfect: true, h: 1 }];
+    return [{ brandLogo: { stacked }, pixelPerfect: true, h: 1 }];
   },
 };

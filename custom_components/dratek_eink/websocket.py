@@ -24,13 +24,29 @@ from .ws_automations import (
     websocket_update_automation_trigger_mode,
 )
 from .ws_devices import (
+    websocket_broadcast_prepare,
+    websocket_get_device_locks,
     websocket_render_preview,
     websocket_scan,
     websocket_set_device_gateway,
+    websocket_set_device_lock,
     websocket_set_device_name,
 )
+from .ws_map import websocket_map_get, websocket_map_save
 from .ws_meteoradar import websocket_render_meteoradar
 from .ws_transit import websocket_transit_departures, websocket_transit_search_stops
+from .ws_weather import websocket_weather_builtin
+from .ws_virtual import (
+    websocket_virtual_displays_add,
+    websocket_virtual_displays_remove,
+    websocket_virtual_displays_status,
+)
+from .ws_features import websocket_features
+from .ws_gateway_watchdog import (
+    websocket_gateway_watchdog_settings,
+    websocket_gateway_watchdog_status,
+    websocket_restart_gateway,
+)
 from .ws_gateways import (
     websocket_add_gateway,
     websocket_delete_gateway,
@@ -54,6 +70,7 @@ from .ws_projects import (
     websocket_delete_device_draft_image,
     websocket_delete_user_template,
     websocket_list_device_drafts,
+    websocket_list_device_drafts_light,
     websocket_list_projects,
     websocket_load_device_draft,
     websocket_load_project,
@@ -96,6 +113,7 @@ COMMANDS = (
     websocket_send_gateway_design,
     websocket_load_device_draft,
     websocket_list_device_drafts,
+    websocket_list_device_drafts_light,
     websocket_save_device_draft,
     websocket_delete_device_draft_image,
     websocket_list_user_templates,
@@ -103,6 +121,9 @@ COMMANDS = (
     websocket_delete_user_template,
     websocket_set_device_name,
     websocket_set_device_gateway,
+    websocket_set_device_lock,
+    websocket_get_device_locks,
+    websocket_broadcast_prepare,
     websocket_list_projects,
     websocket_save_project,
     websocket_load_project,
@@ -125,12 +146,22 @@ COMMANDS = (
     websocket_gateway_serial_wifi,
     websocket_start_gateway_ota,
     websocket_gateway_ota_job,
+    websocket_gateway_watchdog_status,
+    websocket_gateway_watchdog_settings,
+    websocket_restart_gateway,
     websocket_transfer_queue,
     websocket_clear_queue,
     websocket_cancel_queue_job,
     websocket_render_meteoradar,
     websocket_transit_search_stops,
     websocket_transit_departures,
+    websocket_weather_builtin,
+    websocket_features,
+    websocket_map_get,
+    websocket_map_save,
+    websocket_virtual_displays_status,
+    websocket_virtual_displays_add,
+    websocket_virtual_displays_remove,
 )
 
 

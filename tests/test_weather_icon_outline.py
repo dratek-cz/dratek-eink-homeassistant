@@ -44,14 +44,16 @@ svg_blocks = _load("svg_blocks")
 
 
 class WeatherIconOutlineTests(unittest.TestCase):
-    def test_the_rendered_outline_is_the_same_width_at_every_size(self) -> None:
-        widths = {
-            size: svg_blocks._weather_outline_units(size) * size / 17.0
-            for size in (22, 30, 40, 56, 72)
-        }
-        for size, rendered in widths.items():
+    def test_the_rendered_outline_is_a_pixel_width_not_a_fraction_of_the_glyph(self) -> None:
+        # The stroke is stated in pixels and grows gently with the glyph
+        # (size / 12, between the 2.4 px floor and 6 px) so a big icon is not
+        # thin - it never scales with the viewBox the way the old rim did.
+        for size in (22, 30, 40, 56, 72):
             with self.subTest(size=size):
-                self.assertAlmostEqual(svg_blocks._WEATHER_OUTLINE_PX, rendered, delta=0.35)
+                rendered = svg_blocks._weather_outline_units(size) * size / 17.0
+                wanted = max(svg_blocks._WEATHER_OUTLINE_PX, min(6.0, size / 12.0))
+                self.assertAlmostEqual(wanted, rendered, delta=0.35)
+                self.assertLessEqual(rendered, 6.35)
 
     def test_the_outline_never_thins_into_a_dotted_line(self) -> None:
         # Below ~2 px the stroke rasterises to grey and the dither turns it

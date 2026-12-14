@@ -12,11 +12,14 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import async_track_time_interval
 
 from .const import DOMAIN, PANEL_VERSION
+from .display_locks import LOCK_ERROR_CODE, LOCK_ERROR_TEXT, async_is_display_locked
 from .render import render_text_image
+from .static_panel import register_panel_static_view
 from .queue import get_transfer_queue
 from .transfer import DratekTransfer
 
@@ -63,6 +66,10 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
     async def handle_send_text(call: ServiceCall) -> None:
         address = call.data["address"]
+        # Refuse before anything is rendered or the display's automation is
+        # cleared: a locked display keeps its content and its schedule.
+        if await async_is_display_locked(hass, address):
+            raise HomeAssistantError(f"{LOCK_ERROR_CODE}: {LOCK_ERROR_TEXT}")
         sdk_type = call.data["sdk_type"]
         text = call.data["text"]
         font_size = call.data.get("font_size")
@@ -88,7 +95,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             runner=run_transfer,
         )
         if not result.get("ok"):
-            raise RuntimeError(result.get("error") or "DRATEK eInk transfer failed.")
+            raise HomeAssistantError(result.get("error") or "DRATEK eInk transfer failed.")
 
     hass.services.async_register(DOMAIN, "send_text", handle_send_text, schema=SEND_TEXT_SCHEMA)
     return True
@@ -125,6 +132,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Restore registry-known displays first, then overlay fresher config/project
     # metadata, and only then let sensor/camera/binary_sensor enumerate them.
     restore_registered_display_states(hass, entry.entry_id)
+    # Virtual test displays: re-seed them when switched on, purge leftovers when off.
+    from .virtual_displays import async_startup as async_virtual_displays_startup
+
+    await async_virtual_displays_startup(hass, entry.entry_id)
     discovered_display = entry.data.get("discovered_display")
     if isinstance(discovered_display, dict):
         register_display_device(
@@ -135,6 +146,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     for address, draft in project_data.get("device_drafts", {}).items():
         if not isinstance(draft, dict):
             continue
+        if address.upper().startswith("VR:TU:AL:"):
+            continue  # virtual test displays are registered by virtual_displays.py
         register_display_device(
             hass,
             entry.entry_id,
@@ -158,6 +171,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         from .gateway import async_refresh_all_gateways
 
         async def _async_refresh_known_gateways(_now: Any = None) -> None:
+            # A sweep over slow or dead gateways can outlast the interval; a
+            # second one started on top of it would only queue behind the
+            # first one's probe lock and pile up tick after tick.
+            if hass.data[DOMAIN].get("gateway_refresh_running"):
+                return
+            hass.data[DOMAIN]["gateway_refresh_running"] = True
             try:
                 gateways = await async_refresh_all_gateways(hass)
                 for gateway in gateways:
@@ -173,6 +192,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     )
             except Exception as exc:
                 _LOGGER.debug("Automatic gateway refresh failed: %s", exc)
+            finally:
+                hass.data[DOMAIN]["gateway_refresh_running"] = False
 
         unsubscribe = async_track_time_interval(
             hass,
@@ -191,8 +212,38 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
         entry.async_on_unload(_stop_gateway_monitor)
 
+    # Restarts a gateway that has seized up, and finishes a smart plug power
+    # cycle that a restart of Home Assistant interrupted. Never allowed to keep
+    # the integration itself from loading.
+    from .gateway_watchdog import get_gateway_watchdog
+
+    watchdog = get_gateway_watchdog(hass)
+    try:
+        await watchdog.async_start()
+    except Exception:
+        _LOGGER.exception("The gateway watchdog could not be started")
+
     async def _async_on_stop(_event: Any) -> None:
-        await auto_update.async_stop()
+        # First: a smart plug switched off by the watchdog is switched on again.
+        try:
+            await watchdog.async_stop()
+        except Exception:
+            _LOGGER.exception("The gateway watchdog did not stop cleanly")
+        # Debounced draft saves must reach the disk before anything else shuts down.
+        # Each step is isolated: a failing flush must not skip the ones after it.
+        from .ws_shared import async_flush_project_store
+        from .http_session import async_close_session
+
+        for label, step in (
+            ("project store flush", lambda: async_flush_project_store(hass)),
+            ("transfer queue flush", lambda: get_transfer_queue(hass).async_flush()),
+            ("automation stop", auto_update.async_stop),
+            ("HTTP session close", lambda: async_close_session(hass)),
+        ):
+            try:
+                await step()
+            except Exception:
+                _LOGGER.exception("DRATEK eInk shutdown step failed: %s", label)
 
     entry.async_on_unload(
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_on_stop)
@@ -311,7 +362,29 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     from .automation import get_entity_auto_update_manager
 
-    await get_entity_auto_update_manager(hass).async_stop()
+    from .ws_shared import async_flush_project_store
+    from .gateway_watchdog import get_gateway_watchdog
+
+    try:
+        await get_gateway_watchdog(hass).async_stop()
+    except Exception:
+        _LOGGER.exception("The gateway watchdog did not stop cleanly")
+    # Isolated steps: a flush that fails must not leave the scheduler's timers
+    # running on an entry that is being unloaded.
+    from .http_session import async_close_session
+
+    for label, step in (
+        ("project store flush", lambda: async_flush_project_store(hass)),
+        ("transfer queue flush", lambda: get_transfer_queue(hass).async_flush()),
+        ("automation stop", get_entity_auto_update_manager(hass).async_stop),
+        # The private fallback HTTP session (only exists when Home Assistant's
+        # own could not be created); a later setup builds a fresh one on demand.
+        ("HTTP session close", lambda: async_close_session(hass)),
+    ):
+        try:
+            await step()
+        except Exception:
+            _LOGGER.exception("DRATEK eInk unload step failed: %s", label)
     hass.data.get(DOMAIN, {}).get("entries", {}).pop(entry.entry_id, None)
     return True
 
@@ -327,9 +400,11 @@ async def _async_register_panel(hass: HomeAssistant) -> None:
     )
     if PANEL_STATIC_PATH not in registered_panel_paths:
         frontend_path = Path(__file__).parent / "frontend"
-        static_configs = [
-            StaticPathConfig(PANEL_STATIC_PATH, str(frontend_path), cache_headers=False)
-        ]
+        # Served by a view with Cache-Control: no-cache (revalidation via ETag)
+        # instead of StaticPathConfig(cache_headers=False), which sends no
+        # Cache-Control and lets browsers cache heuristically.
+        register_panel_static_view(hass, PANEL_STATIC_PATH, frontend_path)
+        static_configs = []
         # Migrate the old all-in-one marker without registering the stable brand
         # route twice. A fresh Home Assistant process registers both resources.
         brand_registered = bool(
@@ -343,7 +418,8 @@ async def _async_register_panel(hass: HomeAssistant) -> None:
                 StaticPathConfig(f"/api/brands/{DOMAIN}", str(brand_path), cache_headers=True),
                 StaticPathConfig(f"/api/brands/custom_integrations/{DOMAIN}", str(brand_path), cache_headers=True),
             ])
-        await hass.http.async_register_static_paths(static_configs)
+        if static_configs:
+            await hass.http.async_register_static_paths(static_configs)
         registered_panel_paths.add(PANEL_STATIC_PATH)
         if brand_path.exists():
             hass.data[DOMAIN]["brand_static_path_registered"] = True

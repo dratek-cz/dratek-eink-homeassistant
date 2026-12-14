@@ -1,0 +1,137 @@
+{
+ "id": "text_value",
+ "group": "values",
+ "icon": "text",
+ "title": {
+  "cs": "Textový stav",
+  "en": "Text state"
+ },
+ "desc": {
+  "cs": "Popisek a textový stav entity (Pere, Doma, Zamčeno…).",
+  "en": "A label and the text state of an entity."
+ },
+ "min": [
+  72,
+  32
+ ],
+ "rec": [
+  148,
+  64
+ ],
+ "slots": {
+  "value": {
+   "type": "text",
+   "label": {
+    "cs": "Stav",
+    "en": "State"
+   },
+   "domains": [
+    "sensor",
+    "input_text",
+    "select",
+    "binary_sensor",
+    "person",
+    "input_select"
+   ],
+   "sample": "Pere",
+   "unit": "",
+   "name": "Pračka"
+  }
+ },
+ "props": {
+  "label": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Popisek (prázdné = název entity)",
+    "en": "Label (empty = entity name)"
+   }
+  },
+  "icon": {
+   "type": "icon",
+   "default": "washing-machine",
+   "section": "look",
+   "label": {
+    "cs": "Ikona",
+    "en": "Icon"
+   }
+  },
+  "show_icon": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit ikonu",
+    "en": "Show icon"
+   }
+  },
+  "upper": {
+   "type": "bool",
+   "default": false,
+   "section": "look",
+   "label": {
+    "cs": "Velká písmena",
+    "en": "Uppercase"
+   }
+  }
+ },
+ "let": {
+  "lab": "label != '' ? label : value_n",
+  "hh": "szi <= 0 ? 0 : (szi == 1 ? (h >= 44 ? 14 : 0) : clamp(round(h * 0.22), 16, 72))",
+  "ico": "show_icon && szi >= 2 ? (hh >= 24 ? round(hh * 0.8 / 4) * 4 : 16) : 0",
+  "lx": "ico > 0 ? ico + p : 0",
+  "gap": "hh > 0 ? p : 0",
+  "sub": "0",
+  "bar": "0",
+  "txt": "upper ? upper(value_t) : value_t"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "hh > 0",
+   "children": [
+    {
+     "t": "if",
+     "cond": "ico > 0",
+     "children": [
+      {
+       "t": "icon",
+       "name": "icon",
+       "x": 0,
+       "y": "(hh - ico) / 2",
+       "size": "ico",
+       "color": "info"
+      }
+     ]
+    },
+    {
+     "t": "text",
+     "text": "lab",
+     "x": "lx",
+     "y": "hh / 2",
+     "size": "fs(hh * 0.62)",
+     "maxw": "w - lx",
+     "color": "ink"
+    }
+   ]
+  },
+  {
+   "t": "bignum",
+   "x": 0,
+   "y": "hh + gap",
+   "w": "w",
+   "h": "h - hh - gap - bar - (bar > 0 ? p : 0) - sub",
+   "anchor": "szi <= 1 ? 'middle' : 'start'",
+   "text": "txt",
+   "unit": "''",
+   "color": "fg"
+  }
+ ],
+ "cat": "values",
+ "kw": {
+  "cs": "text stav pračka myčka osoba doma",
+  "en": "text state washer dishwasher person home"
+ },
+ "feat": 0
+}

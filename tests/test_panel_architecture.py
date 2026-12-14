@@ -68,7 +68,9 @@ class MixinCompositionTests(unittest.TestCase):
         assign = assign[: assign.index(");")]
         merged = set(re.findall(r"^\s*(\w+),?$", assign, re.M))
         for path in sorted(PANEL.glob("*.mixin.js")):
-            export = re.search(r"export const (\w+) = \{", path.read_text(encoding="utf-8"))
+            # (some mixin files also export plain constants - E3_VIEWPORTS, SUB_NAV -
+            # before the mixin object itself, so look for the Mixin by name)
+            export = re.search(r"export const (\w+Mixin) = \{", path.read_text(encoding="utf-8"))
             if not export:
                 continue
             with self.subTest(mixin=path.name):
@@ -99,13 +101,13 @@ class RenderCostTests(unittest.TestCase):
         order = [
             self.styles.index("const uiState = this._captureUiState();"),
             self.styles.index("this._restoreUiState(uiState);"),
-            self.styles.index("this._bind();\n    this._syncStickyOffset();"),
+            self.styles.index("this._bind();\n    this._bindDisplayLock?.();"),
         ]
         self.assertEqual(order, sorted(order), "the UI state is restored at the wrong point")
 
     def test_focus_selection_scroll_and_open_sections_are_all_carried_over(self) -> None:
         capture = self.styles[self.styles.index("_captureUiState()"):self.styles.index("_restoreUiState(state)")]
-        for expected in ("root.activeElement", "selectionStart", "scrollTop", "details[id],details[data-queue-log]"):
+        for expected in ("root.activeElement", "selectionStart", "scrollTop", "details[id]"):
             with self.subTest(expected=expected):
                 self.assertIn(expected, capture)
 

@@ -4,7 +4,7 @@ export const storageMixin = {
   _loadUiPreference(key, fallback) {
     try {
       const value = window.localStorage.getItem(`dratek-eink-${key}`);
-      return ["auto", "full", "large", "compact", "list", "graph", "cs", "en"].includes(value) ? value : fallback;
+      return ["auto", "full", "large", "compact", "list", "graph", "cs", "en", "all", "ok", "attention", "empty", "written", "name", "battery", "signal", "light", "dark", "1"].includes(value) ? value : fallback;
     } catch (_err) {
       return fallback;
     }
@@ -53,10 +53,47 @@ export const storageMixin = {
     }
   },
 
+  // The local draft cache only exists so the display list can paint previews
+  // before the server answers; the server stays authoritative and the detail
+  // always works from a fresh draft. It used to stringify EVERY display's whole
+  // draft (template config, image library, the sent_template_config copy) on
+  // every load and every autosave response - tens of MB for a few displays,
+  // synchronously, right in the click -> render path, only to hit the storage
+  // quota. Now: large payload strings are left out, and the write is coalesced
+  // and done when the browser is idle.
   _saveCachedDeviceDrafts() {
-    try {
-      window.localStorage.setItem("dratek-eink-device-drafts-cache", JSON.stringify(this._deviceDrafts || {}));
-    } catch (_err) { /* Large image drafts can exceed browser storage; server data remains authoritative. */ }
+    if (this._draftCacheTimer) return;
+    const run = () => {
+      this._draftCacheTimer = null;
+      try {
+        window.localStorage.setItem("dratek-eink-device-drafts-cache", JSON.stringify(this._deviceDrafts || {}, (key, value) => (
+          typeof value === "string" && value.length > 120000 && key !== "preview_image" ? undefined : value
+        )));
+      } catch (_err) { /* Large image drafts can exceed browser storage; server data remains authoritative. */ }
+    };
+    this._draftCacheTimer = window.setTimeout(() => {
+      if (typeof window.requestIdleCallback === "function") {
+        this._draftCacheTimer = window.requestIdleCallback(run, { timeout: 4000 });
+      } else run();
+    }, 1200);
+  },
+
+  // Compact, comparable key for a state object that may carry multi-hundred-kB
+  // image data URLs. Long strings are reduced to "~length:hash" (memoised per
+  // string, so an unchanged image is hashed once, not on every render) instead
+  // of being copied whole into the key - and from there into a DOM attribute.
+  _compactStateKey(value) {
+    const memo = (this._longStringKeyMemo ||= new Map());
+    if (memo.size > 48) memo.clear();
+    return JSON.stringify(value, (_key, item) => {
+      if (typeof item !== "string" || item.length < 600) return item;
+      let tag = memo.get(item);
+      if (tag === undefined) {
+        tag = `~${item.length}:${this._hash(item)}`;
+        memo.set(item, tag);
+      }
+      return tag;
+    });
   },
 
   _mergeScanResult(nextResult, graceMs = 30 * 60 * 1000) {
@@ -75,7 +112,8 @@ export const storageMixin = {
       devices.push({ ...previous, ...source, address: source.address || address, _last_seen_ms: lastSeenMs });
     }
     for (const [address, previous] of previousDevices) {
-      if (seen.has(address)) continue;
+      // A virtual test display is simulated: once the backend stops listing it, it is gone (no grace period).
+      if (seen.has(address) || previous.virtual) continue;
       const lastSeenMs = Number(previous._last_seen_ms || Number(previous.last_seen_at || 0) * 1000 || this._deviceCacheLoadedAt || 0);
       if (lastSeenMs && now - lastSeenMs <= graceMs) {
         devices.push({ ...previous, temporarily_unseen: true, _last_seen_ms: lastSeenMs });

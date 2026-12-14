@@ -103,7 +103,10 @@ class PriceSaleDraftTests(unittest.TestCase):
     def test_dialog_and_badge_read_the_displays_own_draft(self) -> None:
         source = (FRONTEND / "panel" / "panel-devices.mixin.js").read_text(encoding="utf-8")
         self.assertIn("_devicePriceSaleBindings(address)", source)
-        self.assertIn("this._devicePriceSaleActive(device.address)", source)
+        # The badge lives on the template settings page now.
+        settings = (FRONTEND / "panel" / "panel-template-settings.mixin.js").read_text(encoding="utf-8")
+        self.assertIn("this._devicePriceSaleActive(this._selectedDeviceAddress)", settings)
+        self.assertIn("_devicePriceSaleActive(address) {", source)
 
     def test_the_badge_and_the_drawn_tag_read_one_resolver(self) -> None:
         """The AKCE badge and the tag it describes must not disagree.

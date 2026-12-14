@@ -28,15 +28,23 @@ class FrontendBackgroundRefreshTests(unittest.TestCase):
             self.queue.index("  _queueRenderSignature") : self.queue.index("  _queueLogSignature")
         ]
         self.assertNotIn("log: job.log", structural_signature)
-        self.assertIn("_updateQueueLiveDom()", self.queue)
-        self.assertIn("data-queue-live-summary", self.queue)
-        self.assertIn("data-queue-log-lines", self.queue)
+        # The live path moved into the Odesílání page (panel-sending.mixin.js):
+        # an unchanged poll calls _sendingLiveUpdate(), which patches progress
+        # bars, timers and log text in place instead of redrawing the page.
+        self.assertIn("this._sendingLiveUpdate?.()", self.queue)
+        sending = (FRONTEND / "panel" / "panel-sending.mixin.js").read_text(encoding="utf-8")
+        self.assertIn("_sendingLiveUpdate() {", sending)
+        self.assertIn("[data-sd-progress]", sending)
+        self.assertIn("[data-sd-log]", sending)
 
     def test_device_scan_has_only_initial_and_final_render_points(self) -> None:
         scan = self.devices[
             self.devices.index("  async _scan(") : self.devices.index("  _scheduleDeviceStatusPoll(")
         ]
-        self.assertEqual(scan.count("this._renderKeepingSearchFocus();"), 2)
+        # Initial, final, and the "Hledám" state shown when a manual scan had to
+        # wait for a background one that was already running.
+        self.assertEqual(scan.count("this._renderKeepingSearchFocus();"), 3)
+        self.assertIn("this._scanQueuedForeground", scan)
         self.assertIn("if (changed) await this._loadDevicePreviewDrafts", scan)
         self.assertIn("this._pendingDeviceBackgroundRender", scan)
 

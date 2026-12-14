@@ -1,0 +1,854 @@
+{
+ "id": "chart_dual",
+ "group": "charts",
+ "cat": "gauges",
+ "sub": "chart",
+ "icon": "chart-bar",
+ "title": {
+  "cs": "Dvě řady (sloupce)",
+  "en": "Two series"
+ },
+ "desc": {
+  "cs": "Porovnání dvou hodnot v čase: sloupce vedle sebe, skládané nebo dvě čáry. Třeba výroba a spotřeba.",
+  "en": "Two values over time: grouped or stacked bars, or two lines."
+ },
+ "kw": {
+  "cs": "graf dvě řady sloupce skládaný porovnání výroba spotřeba",
+  "en": "chart two series grouped stacked compare production consumption"
+ },
+ "min": [
+  90,
+  56
+ ],
+ "rec": [
+  300,
+  150
+ ],
+ "slots": {
+  "a": {
+   "type": "series",
+   "label": {
+    "cs": "1. řada",
+    "en": "Series 1"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "climate",
+    "number"
+   ],
+   "sample": [
+    8.2,
+    10.4,
+    7.9,
+    12.1,
+    9.6,
+    5.2,
+    6.8
+   ],
+   "unit": "kWh",
+   "name": "Výroba",
+   "source": "history"
+  },
+  "b": {
+   "type": "series",
+   "label": {
+    "cs": "2. řada (nepovinná)",
+    "en": "Series 2 (optional)"
+   },
+   "domains": [
+    "sensor",
+    "input_number",
+    "climate",
+    "number"
+   ],
+   "sample": [
+    6.1,
+    7.2,
+    6.8,
+    7.9,
+    8.4,
+    9.1,
+    7.0
+   ],
+   "unit": "kWh",
+   "name": "Spotřeba",
+   "source": "history",
+   "optional": true
+  }
+ },
+ "props": {
+  "label": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Popisek (prázdné = název entity)",
+    "en": "Label (empty = entity name)"
+   }
+  },
+  "show_label": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Zobrazit popisek",
+    "en": "Show label"
+   }
+  },
+  "kind": {
+   "type": "select",
+   "default": "grouped",
+   "section": "look",
+   "label": {
+    "cs": "Druh grafu",
+    "en": "Chart type"
+   },
+   "options": [
+    [
+     "grouped",
+     {
+      "cs": "Sloupce vedle sebe",
+      "en": "Grouped bars"
+     }
+    ],
+    [
+     "stacked",
+     {
+      "cs": "Skládané sloupce",
+      "en": "Stacked bars"
+     }
+    ],
+    [
+     "lines",
+     {
+      "cs": "Dvě čáry",
+      "en": "Two lines"
+     }
+    ]
+   ]
+  },
+  "range": {
+   "type": "select",
+   "default": "168",
+   "section": "data",
+   "label": {
+    "cs": "Období",
+    "en": "Period"
+   },
+   "options": [
+    [
+     "1",
+     {
+      "cs": "1 hodina",
+      "en": "1 hour"
+     }
+    ],
+    [
+     "3",
+     {
+      "cs": "3 hodiny",
+      "en": "3 hours"
+     }
+    ],
+    [
+     "6",
+     {
+      "cs": "6 hodin",
+      "en": "6 hours"
+     }
+    ],
+    [
+     "12",
+     {
+      "cs": "12 hodin",
+      "en": "12 hours"
+     }
+    ],
+    [
+     "24",
+     {
+      "cs": "24 hodin",
+      "en": "24 hours"
+     }
+    ],
+    [
+     "48",
+     {
+      "cs": "2 dny",
+      "en": "2 days"
+     }
+    ],
+    [
+     "72",
+     {
+      "cs": "3 dny",
+      "en": "3 days"
+     }
+    ],
+    [
+     "168",
+     {
+      "cs": "7 dní (po dnech)",
+      "en": "7 days (daily)"
+     }
+    ],
+    [
+     "336",
+     {
+      "cs": "14 dní (po dnech)",
+      "en": "14 days (daily)"
+     }
+    ]
+   ]
+  },
+  "agg": {
+   "type": "select",
+   "default": "auto",
+   "section": "data",
+   "label": {
+    "cs": "Hodnota jednoho bodu",
+    "en": "Value of one point"
+   },
+   "options": [
+    [
+     "auto",
+     {
+      "cs": "Automaticky",
+      "en": "Automatic"
+     }
+    ],
+    [
+     "mean",
+     {
+      "cs": "Průměr",
+      "en": "Mean"
+     }
+    ],
+    [
+     "max",
+     {
+      "cs": "Maximum",
+      "en": "Maximum"
+     }
+    ],
+    [
+     "min",
+     {
+      "cs": "Minimum",
+      "en": "Minimum"
+     }
+    ],
+    [
+     "delta",
+     {
+      "cs": "Přírůstek (spotřeba)",
+      "en": "Increase (consumption)"
+     }
+    ]
+   ]
+  },
+  "points": {
+   "type": "int",
+   "default": 7,
+   "section": "data",
+   "label": {
+    "cs": "Počet bodů",
+    "en": "Points"
+   },
+   "min": 2,
+   "max": 48
+  },
+  "ymax": {
+   "type": "onum",
+   "default": null,
+   "section": "data",
+   "label": {
+    "cs": "Osa do (prázdné = automaticky)",
+    "en": "Axis to (empty = auto)"
+   }
+  },
+  "name_a": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Název 1. řady (prázdné = entita)",
+    "en": "Name of series 1"
+   }
+  },
+  "name_b": {
+   "type": "text",
+   "default": "",
+   "section": "look",
+   "label": {
+    "cs": "Název 2. řady",
+    "en": "Name of series 2"
+   }
+  },
+  "show_legend": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Legenda",
+    "en": "Legend"
+   }
+  },
+  "show_axis": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Popisky osy",
+    "en": "Axis labels"
+   }
+  },
+  "show_x": {
+   "type": "bool",
+   "default": true,
+   "section": "look",
+   "label": {
+    "cs": "Popisky času",
+    "en": "Time labels"
+   }
+  },
+  "ca": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva 1. řady",
+    "en": "Series 1 colour"
+   }
+  },
+  "cb": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva 2. řady",
+    "en": "Series 2 colour"
+   }
+  },
+  "c_label": {
+   "type": "color",
+   "default": "auto",
+   "section": "limits",
+   "label": {
+    "cs": "Barva popisků",
+    "en": "Label colour"
+   }
+  }
+ },
+ "let": {
+  "lab": "show_label ? label : ''",
+  "lc": "ink(c_label, ink)",
+  "has": "len(a) > 0 || len(b) > 0",
+  "na": "name_a != '' ? name_a : a_n",
+  "nb": "name_b != '' ? name_b : b_n",
+  "fsz": "fs(clamp(h * 0.075, 10, 18))",
+  "lgs": "cap(fsz) + 2",
+  "legend": "show_legend && h >= 62 && w >= 90",
+  "lgw": "lgs + 4 + tw(na, fsz) + (b_has ? g * 2 + lgs + 4 + tw(nb, fsz) : 0)",
+  "hh": "h >= 80 && lab != '' ? clamp(round(h * 0.14), 13, 34) : 0",
+  "lgh": "legend ? cap(fsz) + p + 5 : 0",
+  "xh": "show_x && h >= 100 && w >= 100 && has && !a_f ? cap(fsz) + p + 3 : 0",
+  "py": "(hh > 0 ? hh + 2 : 0) + lgh",
+  "ph": "h - py - xh",
+  "unit": "a_u",
+  "lines": "kind == 'lines'",
+  "stacked": "kind == 'stacked'",
+  "maxn": "max(2, min(points, floor((w - 30) / (lines ? 2 : (stacked ? 5 : 8)))))",
+  "va": "resample(a, maxn)",
+  "vb": "resample(b, maxn)",
+  "n": "max(len(va), len(vb), 1)",
+  "tot": "zipsum(va, vb)",
+  "dlo": "lines ? min(coalesce(amin(va), amin(vb)), coalesce(amin(vb), amin(va))) : min(0, coalesce(amin(va), 0), coalesce(amin(vb), 0))",
+  "dhi": "stacked ? max(0, coalesce(amax(tot), 0)) : max(coalesce(amax(va), amax(vb)), coalesce(amax(vb), amax(va)), lines ? dlo : 0)",
+  "axis": "show_axis && has && w >= 150 && ph >= 54",
+  "nc": "nice(dlo, ymax != null ? ymax : (dhi <= dlo ? dlo + 1 : dhi), ph >= 120 ? 4 : 2)",
+  "lo": "axis ? at(nc, 0) : dlo",
+  "hi1": "ymax != null ? ymax : (axis ? at(nc, 1) : (dhi <= dlo ? dlo + 1 : dhi))",
+  "step": "at(nc, 2)",
+  "hi": "hi1 > lo ? hi1 : lo + 1",
+  "ticks": "axis && step > 0 ? min(12, floor((hi - lo) / step + 0.001)) : 0",
+  "aw": "axis ? max(tw(nf(lo), fsz), tw(nf(hi), fsz), tw(nf(lo + step), fsz)) + 7 : 0",
+  "px": "aw + (axis ? 1 : 0)",
+  "pw": "w - px",
+  "span": "hi - lo != 0 ? hi - lo : 1",
+  "iy0": "py + 2",
+  "iy1": "py + ph - 1 - (lines ? 2 : 0)",
+  "base": "py + ph - 1",
+  "zy": "round(iy1 - (clamp(0, lo, hi) - lo) / span * (iy1 - iy0))",
+  "col1": "ink(ca, serie(0))",
+  "col2": "ink(cb, serie(1))",
+  "slotw": "pw / n",
+  "grp": "stacked ? max(1, floor(slotw * 0.68)) : max(2, floor(slotw * 0.78))",
+  "bw1": "stacked ? grp : max(1, floor(grp / (b_has ? 2 : 1)))",
+  "oa": "n - len(va)",
+  "ob": "n - len(vb)"
+ },
+ "draw": [
+  {
+   "t": "if",
+   "cond": "hh > 0",
+   "children": [
+    {
+     "t": "text",
+     "text": "lab",
+     "x": 0,
+     "y": "hh / 2",
+     "size": "fs(hh * 0.68)",
+     "color": "lc",
+     "maxw": "w"
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "legend",
+   "children": [
+    {
+     "t": "let",
+     "vars": {
+      "ly": "(hh > 0 ? hh + 2 : 0) + (lgh - 3) / 2",
+      "each": "(w - lgs * 2 - g * 2 - 8) / (b_has ? 2 : 1)"
+     },
+     "children": [
+      {
+       "t": "box",
+       "x": 0,
+       "y": "round(ly - lgs / 2)",
+       "w": "lgs",
+       "h": "lgs",
+       "fill": "col1",
+       "stroke": "fg",
+       "sw": 1
+      },
+      {
+       "t": "text",
+       "text": "na",
+       "x": "lgs + 4",
+       "y": "ly",
+       "size": "fsz",
+       "color": "lc",
+       "maxw": "min(each, tw(na, fsz) + 2)"
+      },
+      {
+       "t": "if",
+       "cond": "b_has",
+       "children": [
+        {
+         "t": "let",
+         "vars": {
+          "bx": "lgs + 4 + min(each, tw(na, fsz) + 2) + g * 2"
+         },
+         "children": [
+          {
+           "t": "box",
+           "x": "bx",
+           "y": "round(ly - lgs / 2)",
+           "w": "lgs",
+           "h": "lgs",
+           "fill": "col2",
+           "stroke": "fg",
+           "sw": 1
+          },
+          {
+           "t": "text",
+           "text": "nb",
+           "x": "bx + lgs + 4",
+           "y": "ly",
+           "size": "fsz",
+           "color": "lc",
+           "maxw": "w - bx - lgs - 4"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "t": "if",
+   "cond": "!has",
+   "children": [
+    {
+     "t": "if",
+     "cond": "(ph) >= 10",
+     "children": [
+      {
+       "t": "text",
+       "text": "tw(tx('nodata', lang == 'en' ? 'No data' : 'Bez dat'), 10) < (w) ? (tx('nodata', lang == 'en' ? 'No data' : 'Bez dat')) : '–'",
+       "x": "(0) + (w) / 2",
+       "y": "(py) + (ph) / 2",
+       "size": "fs(clamp((ph) * 0.22, 10, 28))",
+       "color": "lc",
+       "maxw": "w",
+       "anchor": "'middle'"
+      }
+     ]
+    }
+   ],
+   "else": [
+    {
+     "t": "if",
+     "cond": "axis",
+     "children": [
+      {
+       "t": "rect",
+       "x": "aw",
+       "y": "py",
+       "w": 1,
+       "h": "ph",
+       "fill": "fg"
+      },
+      {
+       "t": "let",
+       "vars": {
+        "skip": "ticks > 0 && (iy1 - iy0) / ticks < cap(fsz) * 1.7 ? 2 : 1"
+       },
+       "children": [
+        {
+         "t": "for",
+         "children": [
+          {
+           "t": "let",
+           "vars": {
+            "gy": "iy1 - i * step / span * (iy1 - iy0)"
+           },
+           "children": [
+            {
+             "t": "if",
+             "cond": "gy < base - 1",
+             "children": [
+              {
+               "t": "rect",
+               "x": "px",
+               "y": "round(gy)",
+               "w": "pw",
+               "h": 1,
+               "shade": "'light'",
+               "color": "fg",
+               "paper": "none"
+              }
+             ]
+            },
+            {
+             "t": "if",
+             "cond": "i % skip == 0",
+             "children": [
+              {
+               "t": "text",
+               "text": "nf(lo + i * step)",
+               "x": "aw - 4",
+               "y": "clamp(gy, py + cap(fsz) / 2, base - cap(fsz) / 2)",
+               "size": "fsz",
+               "color": "lc",
+               "maxw": "aw - 2",
+               "anchor": "'end'",
+               "bold": false
+              }
+             ]
+            }
+           ]
+          }
+         ],
+         "n": "ticks + 1"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "t": "if",
+     "cond": "!lines",
+     "children": [
+      {
+       "t": "for",
+       "children": [
+        {
+         "t": "let",
+         "vars": {
+          "x0": "px + floor(i * slotw + (slotw - (stacked || !b_has ? bw1 : bw1 * 2)) / 2)",
+          "ia": "i - oa",
+          "ib": "i - ob"
+         },
+         "children": [
+          {
+           "t": "let",
+           "vars": {
+            "av": "ia >= 0 ? at(va, ia) : null",
+            "bv": "ib >= 0 ? at(vb, ib) : null"
+           },
+           "children": [
+            {
+             "t": "let",
+             "vars": {
+              "ay": "round(iy1 - (clamp(stacked ? max(0, av) : av, lo, hi) - lo) / span * (iy1 - iy0))",
+              "by": "round(iy1 - (clamp(stacked ? max(0, av) + max(0, bv) : bv, lo, hi) - lo) / span * (iy1 - iy0))"
+             },
+             "children": [
+              {
+               "t": "if",
+               "cond": "av != null",
+               "children": [
+                {
+                 "t": "box",
+                 "x": "x0",
+                 "y": "min(ay, zy - 1)",
+                 "w": "bw1",
+                 "h": "max(1, abs(zy - ay))",
+                 "fill": "col1",
+                 "stroke": "bw1 >= 4 && abs(zy - ay) >= 3 ? fg : null",
+                 "sw": 1
+                }
+               ]
+              },
+              {
+               "t": "if",
+               "cond": "bv != null && !stacked",
+               "children": [
+                {
+                 "t": "box",
+                 "x": "x0 + bw1",
+                 "y": "min(by, zy - 1)",
+                 "w": "bw1",
+                 "h": "max(1, abs(zy - by))",
+                 "fill": "col2",
+                 "stroke": "bw1 >= 4 && abs(zy - by) >= 3 ? fg : null",
+                 "sw": 1
+                }
+               ]
+              },
+              {
+               "t": "if",
+               "cond": "bv != null && stacked && bv > 0",
+               "children": [
+                {
+                 "t": "box",
+                 "x": "x0",
+                 "y": "by",
+                 "w": "bw1",
+                 "h": "max(1, (av != null ? ay : zy) - by + 1)",
+                 "fill": "col2",
+                 "stroke": "bw1 >= 4 && (av != null ? ay : zy) - by >= 3 ? fg : null",
+                 "sw": 1
+                }
+               ]
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ],
+       "n": "n"
+      }
+     ]
+    },
+    {
+     "t": "rect",
+     "x": "axis ? aw : 0",
+     "y": "!lines && lo < 0 ? zy : base",
+     "w": "axis ? w - aw : w",
+     "h": 1,
+     "fill": "fg"
+    },
+    {
+     "t": "if",
+     "cond": "lines",
+     "children": [
+      {
+       "t": "let",
+       "vars": {
+        "pa": "spark(va, px + 4 + (n > 1 ? (pw - 9) * oa / (n - 1) : 0), iy0 + 2, n > 1 ? (pw - 9) * (len(va) - 1) / (n - 1) : 0, iy1 - iy0 - 4, lo, hi)",
+        "pb": "spark(vb, px + 4 + (n > 1 ? (pw - 9) * ob / (n - 1) : 0), iy0 + 2, n > 1 ? (pw - 9) * (len(vb) - 1) / (n - 1) : 0, iy1 - iy0 - 4, lo, hi)"
+       },
+       "children": [
+        {
+         "t": "if",
+         "cond": "len(pb) >= 2",
+         "children": [
+          {
+           "t": "if",
+           "cond": "len(pb) >= 4",
+           "children": [
+            {
+             "t": "trace",
+             "pts": "pb",
+             "color": "cb == 'auto' && (pal == 'bw' || pal == 'bwr') ? fg : ink(cb, serie(1))",
+             "sw": 1
+            }
+           ]
+          },
+          {
+           "t": "if",
+           "cond": "len(vb) <= pw / 9",
+           "children": [
+            {
+             "t": "for",
+             "children": [
+              {
+               "t": "if",
+               "cond": "i % 2 == 0",
+               "children": [
+                {
+                 "t": "sector",
+                 "cx": "at(pb, i)",
+                 "cy": "at(pb, i + 1)",
+                 "r": 3.5,
+                 "th": 1.5,
+                 "a0": 0,
+                 "a1": 360,
+                 "fill": "cb == 'auto' && (pal == 'bw' || pal == 'bwr') ? fg : ink(cb, serie(1))"
+                }
+               ]
+              }
+             ],
+             "n": "min(120, len(pb))"
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "if",
+         "cond": "len(pa) >= 4",
+         "children": [
+          {
+           "t": "trace",
+           "pts": "pa",
+           "color": "col1",
+           "sw": "min(w, h) >= 100 ? 3 : 2"
+          }
+         ]
+        },
+        {
+         "t": "if",
+         "cond": "len(pa) >= 2",
+         "children": [
+          {
+           "t": "sector",
+           "cx": "at(pa, len(pa) - 2)",
+           "cy": "at(pa, len(pa) - 1)",
+           "r": 4,
+           "th": 4,
+           "a0": 0,
+           "a1": 360,
+           "fill": "col1"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "t": "if",
+     "cond": "xh > 0",
+     "children": [
+      {
+       "t": "text",
+       "text": "cat('−', range / 1 >= 48 ? cat(range / 24, ' d') : cat(range, ' h'))",
+       "x": "axis ? aw : 0",
+       "y": "h - cap(fsz) / 2 - 1",
+       "size": "fsz",
+       "color": "lc",
+       "maxw": "w * 0.3",
+       "bold": false
+      },
+      {
+       "t": "text",
+       "text": "tx('now', lang == 'en' ? 'now' : 'teď')",
+       "x": "w",
+       "y": "h - cap(fsz) / 2 - 1",
+       "size": "fsz",
+       "color": "lc",
+       "maxw": "w * 0.3",
+       "anchor": "'end'",
+       "bold": false
+      },
+      {
+       "t": "if",
+       "cond": "unit != '' && w >= 150",
+       "children": [
+        {
+         "t": "text",
+         "text": "unit",
+         "x": "w / 2",
+         "y": "h - cap(fsz) / 2 - 1",
+         "size": "fsz",
+         "color": "lc",
+         "maxw": "w * 0.3",
+         "anchor": "'middle'",
+         "bold": false
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "history": [
+  {
+   "slot": "a",
+   "hours_from": "range",
+   "points_from": "points",
+   "agg_from": "agg"
+  },
+  {
+   "slot": "b",
+   "hours_from": "range",
+   "points_from": "points",
+   "agg_from": "agg"
+  }
+ ],
+ "variants": [
+  {
+   "id": "stacked",
+   "title": {
+    "cs": "Skládané sloupce",
+    "en": "Stacked bars"
+   },
+   "props": {
+    "kind": "stacked"
+   }
+  }
+ ],
+ "texts": [
+  {
+   "key": "now",
+   "label": {
+    "cs": "Slovo „teď“ na časové ose",
+    "en": "Word for now on the time axis"
+   },
+   "def": {
+    "cs": "teď",
+    "en": "now"
+   }
+  },
+  {
+   "key": "nodata",
+   "label": {
+    "cs": "Text bez dat",
+    "en": "Text without data"
+   },
+   "def": {
+    "cs": "Bez dat",
+    "en": "No data"
+   }
+  }
+ ],
+ "colors": [
+  "ca",
+  "cb",
+  "c_label",
+  "c_bg"
+ ]
+}

@@ -178,7 +178,10 @@ class BarcodeEncoderTests(unittest.TestCase):
         """
         source = SVG.read_text(encoding="utf-8")
         block = source[source.index("_blockBarcode(row, box) {"):source.index("// ---", source.index("_blockBarcode(row, box) {"))]
-        self.assertIn("Math.max(1, Math.floor(box.w / total))", block)
+        # Whole device pixels per module, and below two pixels the row prints
+        # the digits instead of a symbol that cannot be scanned.
+        self.assertIn("const module = Math.floor(box.w / total);", block)
+        self.assertIn("if (module < 2) {", block)
         self.assertIn('shape-rendering="crispEdges"', block)
         # The bars are black, never the red accent: a scanner's red LED reads
         # red ink as paper.

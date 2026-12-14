@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -265,7 +266,15 @@ class BlockMarkupPortTests(unittest.TestCase):
             with self.subTest(block=name):
                 expected = self.reference[name].replace(PANEL_FONT, BACKEND_FONT)
                 self.assertTrue(expected, f"{name} produced no reference markup")
-                self.assertEqual(expected, python())
+                actual = python()
+                # Coordinates are two-decimal strings. A value that lands exactly
+                # on a half hundredth (51.125) is rounded up by JavaScript's
+                # toFixed and to even by Python (51.13 vs 51.12): a 0.01 px
+                # difference nobody can see, so numbers may differ by that much.
+                number = re.compile(r"-?\d+\.\d\d")
+                self.assertEqual(number.split(expected), number.split(actual))
+                for want, got in zip(number.findall(expected), number.findall(actual)):
+                    self.assertAlmostEqual(float(want), float(got), delta=0.0101)
 
 
 class BlockConstantTests(unittest.TestCase):

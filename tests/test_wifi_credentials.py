@@ -21,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "custom_components" / "dratek_eink"
 PANEL = COMPONENT / "frontend" / "panel"
-TEMPLATE = PANEL / "templates" / "wifi.js"
+TEMPLATE = PANEL / "templates-v2" / "wifi.js"
 SVG = PANEL / "panel-template-svg.mixin.js"
 
 
@@ -46,73 +46,45 @@ class CredentialsAreOnThePageTests(unittest.TestCase):
     def setUp(self) -> None:
         self.template = TEMPLATE.read_text(encoding="utf-8")
 
-    def _branch(self, marker: str) -> str:
-        start = self.template.index(marker)
-        return self.template[start : self.template.index("];", start)]
-
-    def test_the_landscape_tag_shows_both_values(self) -> None:
-        # They used to be a footer strip that printed nothing legible; the code
-        # is now beside them instead of hogging a panel it leaves half empty.
-        branch = self._branch("if (height <= 160 && width >= height) return [")
-        self.assertIn("duo:", branch)
-        self.assertIn("left: { qr }", branch)
-        self.assertIn("right: { list: credentials }", branch)
+    def test_every_shape_shows_both_values(self) -> None:
+        # The v2 template draws the code and two fields on every shape: the
+        # landscape tag puts them side by side in one branch, every other shape
+        # stacks them under the code in the other.
+        for label, value in (("SÍŤ", "ssid"), ("HESLO", "pass")):
+            self.assertEqual(2, len(re.findall(rf'"{label}", {value},', self.template)), label)
+        wide = self.template[self.template.index('c.shape === "wide"'):self.template.index("} else {")]
+        self.assertIn("drawQr(left)", wide)
+        self.assertIn("rows(right, [1, 1], g)", wide)
 
     def test_each_value_gets_a_line_of_its_own(self) -> None:
         # Side by side, a name and a password share the width and both lose
-        # their ends. One per line is the whole point.
-        credentials = self.template[self.template.index("const credentials = ["):]
-        credentials = credentials[: credentials.index("];")]
-        self.assertEqual(4, credentials.count("label:"))
-        self.assertIn('{ label: "SÍŤ" }', credentials)
-        self.assertIn('{ label: "HESLO" }', credentials)
-        self.assertIn("{ label: ssid, bold: true", credentials)
-        self.assertIn("{ label: password, bold: true", credentials)
-        # And the old two-column split is gone for good.
+        # their ends. One field per value, each with its own row, is the point.
+        self.assertEqual(4, len(re.findall(r"\bfield\(\w+(?:\[\d\])?, ", self.template)))
         self.assertNotIn("split:", self.template)
 
-    def test_a_tall_panel_gives_each_value_the_full_width(self) -> None:
-        branch = self._branch("if (height > width) return [")
-        self.assertIn('stat: { value: ssid, caption: "SÍŤ"', branch)
-        self.assertIn('stat: { value: password, caption: "HESLO"', branch)
-
-    def test_every_credential_row_is_clamped_inside_the_panel(self) -> None:
-        # _blockStat fits its value to the box by arithmetic and stops at its
-        # own 8.5px floor - below which it used to keep drawing anyway, from a
-        # left edge computed for a width it no longer had, so a long password
-        # ran off both sides of the paper.
-        self.assertEqual(4, self.template.count("clamp: true"))
-        for line in self.template.splitlines():
-            if "stat: { value:" in line:
-                with self.subTest(line=line.strip()[:60]):
-                    self.assertIn("clamp: true", line)
+    def test_a_value_is_shrunk_and_wrapped_before_it_could_be_cut(self) -> None:
+        # A password with its end cut off is the wrong password: the field wraps
+        # to two lines and steps the font down until the widest line fits.
+        self.assertIn("c.wrap(value || \"–\", size, rect.w, 2)", self.template)
+        self.assertIn("widest <= rect.w", self.template)
+        self.assertIn("maxW: rect.w", self.template)
 
 
 class StatClampTests(unittest.TestCase):
-    """The opt-in that keeps a too-long value inside its box."""
+    """_blockStat keeps a too-long value inside its box."""
 
     def setUp(self) -> None:
         self.svg = SVG.read_text(encoding="utf-8")
 
-    def test_it_is_opt_in_so_other_templates_are_untouched(self) -> None:
-        # A temperature cannot overflow, and its exact left edge is what lines
-        # the unit up beside it - so the default path must not change.
-        self.assertIn("const clamped = !!stat.clamp && span(fontSize) > box.w;", self.svg)
+    def test_a_value_that_does_not_fit_is_centred_and_clamped_to_the_box(self) -> None:
+        self.assertIn("const clamped = span(fontSize) > room + 0.5;", self.svg)
         self.assertIn('anchor: clamped ? "middle" : "start"', self.svg)
         self.assertIn("...(clamped ? { maxWidth: box.w, minSize: 8.5 } : {})", self.svg)
-
-    def test_only_the_wifi_template_asks_for_it(self) -> None:
-        others = [
-            path.name
-            for path in (PANEL / "templates").glob("*.js")
-            if path.name != "wifi.js" and "clamp: true" in path.read_text(encoding="utf-8")
-        ]
-        self.assertEqual([], others)
 
     def test_a_clamped_value_shrinks_before_it_is_cut(self) -> None:
         # 8.5, not the builder's default 10: for a password, smaller-but-whole
         # beats bigger-with-the-end-missing.
-        clamp_block = self.svg[self.svg.index("const clamped = !!stat.clamp"):]
+        clamp_block = self.svg[self.svg.index("const clamped = span(fontSize)"):]
         clamp_block = clamp_block[: clamp_block.index("}));")]
         self.assertIn("minSize: 8.5", clamp_block)
 
