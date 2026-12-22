@@ -2,7 +2,7 @@ DOMAIN = "dratek_eink"
 
 DRATEK_COMPANY_ID = 0x5053
 
-PANEL_VERSION = "1.1.1-beta.1"
+PANEL_VERSION = "1.1.1-beta.2"
 GATEWAY_FIRMWARE_VERSION = "0.1.76-gateway"
 
 CONTROL_CHARS = {

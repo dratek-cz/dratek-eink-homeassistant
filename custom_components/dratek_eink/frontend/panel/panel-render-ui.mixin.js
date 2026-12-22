@@ -13,7 +13,7 @@ import { PARITY_CSS } from "./panel-parity.mixin.js?v=redesign-14";
 import { STATUS_ICONS_CSS } from "./panel-status-icons.js?v=redesign-22";
 import { GATEWAY_WIZARD_CSS } from "./panel-gateway-wizard.mixin.js?v=redesign-21-pro2";
 import { WIZARD_CSS } from "./panel-wizard.mixin.js?v=redesign-11";
-import { DRATEK_EINK_VERSION, CURRENT_GATEWAY_FIRMWARES } from "./panel-constants.js?v=1.1.1-beta.1";
+import { DRATEK_EINK_VERSION, CURRENT_GATEWAY_FIRMWARES } from "./panel-constants.js?v=1.1.1-beta.2";
 
 export const renderUiMixin = {
 

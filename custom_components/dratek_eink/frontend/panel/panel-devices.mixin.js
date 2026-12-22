@@ -1,6 +1,6 @@
 import { batteryChip, signalChip, batteryState, signalState, batteryIcon, signalIcon } from "./panel-status-icons.js?v=redesign-22";
 import { extendedPaletteOf, isExtendedPalette, paletteColorList, INKS, PALETTES } from "./panel-palettes.js";
-import { DRATEK_EINK_VERSION } from "./panel-constants.js?v=1.1.1-beta.1";
+import { DRATEK_EINK_VERSION } from "./panel-constants.js?v=1.1.1-beta.2";
 import { bezelOpen, bezelClose } from "./panel-bezel.js?v=bezel-1";
 import { RADAR_SAMPLES } from "./templates/radar-sample.js?v=radar-3";
 import { DISPLAY_TEMPLATES, DISPLAY_TEMPLATE_CATALOG, DISPLAY_TEMPLATES_BY_ID, migrateTemplateConfigToCatalog } from "./templates/index.js?v=thermostat-live-dial-1";

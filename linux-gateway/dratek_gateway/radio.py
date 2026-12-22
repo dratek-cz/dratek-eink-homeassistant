@@ -29,6 +29,8 @@ _LOGGER = logging.getLogger(__name__)
 
 CONNECT_TIMEOUT = 10.0
 DISCONNECT_HISTORY_LIMIT = 256
+REFRESH_TIMEOUT = 4.0
+REFRESH_PARALLEL = 2
 _ADAPTER_MARKERS = (
     "turned off", "no bluetooth adapter", "notready", "not ready", "org.freedesktop.dbus",
     "org.bluez.error.failed: no such", "adapter", "rfkill", "powered off",
@@ -64,6 +66,13 @@ class BleakRadio:
         self._connect_timeout = connect_timeout
         self._connect_lock = asyncio.Lock()
         self._devices: dict[str, tuple[object, float]] = {}
+        # One targeted scan per address at a time: concurrent jobs for the same
+        # MAC share it, and at most REFRESH_PARALLEL scans run at once so a
+        # burst of lost displays cannot turn into a scanning storm.
+        self._refreshing: dict[str, asyncio.Future] = {}
+        self._refresh_slots = asyncio.Semaphore(REFRESH_PARALLEL)
+        self.refresh_timeout = REFRESH_TIMEOUT
+        self.refreshes = 0
         self._last_disconnect: dict[str, float] = {}
         self._powered = True
         self.ble_initialized = False
@@ -121,18 +130,47 @@ class BleakRadio:
         self.ble_initialized = True
         return sorted(seen.values(), key=lambda e: -(e.get("rssi") or -999))
 
+    def forget_device(self, address: str) -> None:
+        """Drop the cached BLE record: BlueZ may have removed the device already."""
+        self._devices.pop(address, None)
+
     async def _device_for(self, address: str):
         cached = self._devices.get(address)
         if cached and time.monotonic() - cached[1] <= self._cfg.device_cache_max_age:
             return cached[0]
-        # Stale or unknown record: refresh with a short targeted scan.
-        try:
-            device = await self._bleak.BleakScanner.find_device_by_address(address, timeout=4.0, adapter=self._cfg.adapter)
-        except Exception as exc:
-            error = classify_connect_error(exc)
-            if isinstance(error, AdapterUnavailable):
-                self._mark_down(str(exc))
-            raise error from exc
+        # Stale, dropped or unknown record: refresh with a short targeted scan.
+        # Never called while the connect lock is held, so the scan does not
+        # delay the other displays' connections.
+        pending = self._refreshing.get(address)
+        if pending is None:
+            pending = asyncio.get_running_loop().create_future()
+            self._refreshing[address] = pending
+            try:
+                pending.set_result(await self._refresh_device(address))
+            except BaseException as exc:
+                # Sharers must not see the owner's cancellation as their own.
+                pending.set_exception(
+                    ConnectTimeout("device scan was interrupted") if isinstance(exc, asyncio.CancelledError) else exc
+                )
+                pending.exception()  # mark retrieved when nobody else waits
+                raise
+            finally:
+                self._refreshing.pop(address, None)
+            return pending.result()
+        return await asyncio.shield(pending)
+
+    async def _refresh_device(self, address: str):
+        self.refreshes += 1
+        async with self._refresh_slots:
+            try:
+                device = await self._bleak.BleakScanner.find_device_by_address(
+                    address, timeout=self.refresh_timeout, adapter=self._cfg.adapter
+                )
+            except Exception as exc:
+                error = classify_connect_error(exc)
+                if isinstance(error, AdapterUnavailable):
+                    self._mark_down(str(exc))
+                raise error from exc
         if device is None:
             raise DeviceNotFound(f"{address} was not found by the adapter")
         self._devices[address] = (device, time.monotonic())
@@ -148,12 +186,20 @@ class BleakRadio:
             if wait > 0:
                 ctx.report("waiting_reconnect", 0, 0)
                 await asyncio.sleep(wait)
+        # Resolve the BLE record first, outside the connect lock.
+        try:
+            if self._devices.get(address) is None or not self._cache_fresh(address):
+                ctx.report("scanning", 0, 0)
+            device = await self._device_for(address)
+        except RadioError as exc:
+            if isinstance(exc, DeviceNotFound):
+                self.forget_device(address)
+            raise
         ctx.report("waiting_connect", 0, 0)
         client = None
         async with self._connect_lock:
             ctx.report("connecting", 0, 0)
             try:
-                device = await self._device_for(address)
                 # Plain BleakClient: the retry connector helper can acquire the
                 # write file descriptor and make explicit GATT writes fail.
                 client = self._bleak.BleakClient(device, timeout=self._connect_timeout)
@@ -166,12 +212,20 @@ class BleakRadio:
                 error = classify_connect_error(exc)
                 if isinstance(error, AdapterUnavailable):
                     self._mark_down(str(exc))
+                else:
+                    # The remembered record may be what failed (BlueZ drops
+                    # devices on its own); the next attempt scans for it again.
+                    self.forget_device(address)
                 raise error from exc
         try:
             ctx.on_connected()
             yield client
         finally:
             await self._disconnect(client, address)
+
+    def _cache_fresh(self, address: str) -> bool:
+        cached = self._devices.get(address)
+        return bool(cached) and time.monotonic() - cached[1] <= self._cfg.device_cache_max_age
 
     async def _disconnect(self, client, address: str) -> None:
         if client is not None:

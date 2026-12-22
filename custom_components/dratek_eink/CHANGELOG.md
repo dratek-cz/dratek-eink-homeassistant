@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.1-beta.2
+
+Předběžné vydání (pre-release). Po aktualizaci restartujte Home Assistant a v prohlížeči obnovte panel (Ctrl+F5). Data se nemigrují. Brána PRO: aktualizujte i službu na Raspberry Pi na 0.1.1 (`sudo ./install.sh update`); starší služba s touto verzí dál funguje. Nebylo ověřeno na skutečném hardwaru.
+
+### Opraveno a změněno
+- **Gateway PRO, čekající displeje nezabírají slot**: když služba na Pi odloží cenovku (`deferred_unreachable`), čeká na adaptér (`waiting_adapter`) nebo na limit velkých displejů (`waiting_large`), Home Assistant po dobu čekání uvolní svůj slot ve frontě, takže mohou odcházet další displeje. Při pokračování se slot znovu zařadí do fronty (FIFO, bez předbíhání), zámek MAC, zrušení a časové limity zůstávají. Časový limit přenosu se o dobu odložení prodlužuje.
+- **Služba na Pi 0.1.1** (viz `linux-gateway/CHANGELOG.md`): cílená obnova BLE záznamu po „device not found“, kratší čekání na opakování (5/15/30 s, 4 pokusy), nedostupná cenovka na konec fronty, samostatný limit souběhu velkých displejů 800x480 (výchozí 3).
+
 ## 1.1.1-beta.1
 
 Předběžné vydání (pre-release). Po aktualizaci restartujte Home Assistant a v prohlížeči obnovte panel (Ctrl+F5). Data se nemigrují. Brána PRO nebyla ověřena na skutečném hardwaru.

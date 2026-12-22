@@ -43,7 +43,7 @@ import { dratekSendMixin } from "./panel/panel-dratek-send.mixin.js?v=lock-1";
 import { devToolsMixin } from "./panel/panel-devtools.mixin.js?v=devtools-1";
 import { galleryMixin } from "./panel/panel-gallery.mixin.js?v=gal-1-lk1";
 
-import { DRATEK_EINK_VERSION, CURRENT_GATEWAY_FIRMWARES } from "./panel/panel-constants.js?v=1.1.1-beta.1";
+import { DRATEK_EINK_VERSION, CURRENT_GATEWAY_FIRMWARES } from "./panel/panel-constants.js?v=1.1.1-beta.2";
 
 class DratekEinkPanel extends HTMLElement {
   constructor() {

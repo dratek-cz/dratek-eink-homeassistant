@@ -14,7 +14,7 @@ import { VIRTUAL_CSS } from "./panel-virtual.mixin.js?v=virtual-1";
 // them changed - the left rail (a bottom bar on a phone) shows the four sections
 // and a segmented control inside Automatika and Připojení picks the sub-page.
 
-import { DRATEK_EINK_VERSION } from "./panel-constants.js?v=1.1.1-beta.1";
+import { DRATEK_EINK_VERSION } from "./panel-constants.js?v=1.1.1-beta.2";
 
 export const NAV_SECTIONS = [
   { id: "devices", label: "Displeje", icon: "mdi:monitor", tabs: ["devices", "display-settings"] },

@@ -6,7 +6,7 @@ HTTP contract live here. Nothing in this module is specific to one deployment.
 
 from __future__ import annotations
 
-SERVICE_VERSION = "0.1.0"
+SERVICE_VERSION = "0.1.1"
 CHIP_FAMILY = "dratekpro"
 PLATFORM = "linux"
 MDNS_SERVICE_TYPE = "_dratek-eink-gateway._tcp.local."

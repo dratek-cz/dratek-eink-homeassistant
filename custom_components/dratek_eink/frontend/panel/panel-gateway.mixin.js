@@ -1,5 +1,5 @@
 import { batteryChip, signalChip, batteryState, signalState, batteryIcon, signalIcon } from "./panel-status-icons.js?v=redesign-22";
-import { CURRENT_GATEWAY_FIRMWARES } from "./panel-constants.js?v=1.1.1-beta.1";
+import { CURRENT_GATEWAY_FIRMWARES } from "./panel-constants.js?v=1.1.1-beta.2";
 import { registerRedesignStrings } from "./panel-i18n-redesign.js?v=redesign-22-cp1";
 
 // Klíč čipu, pod kterým se hlásí DRATEK Gateway PRO (Raspberry Pi). Stejný jako

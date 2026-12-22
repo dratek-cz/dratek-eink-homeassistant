@@ -2,6 +2,15 @@
 
 Všechny významné změny a historie verzí v projektu DRATEK eInk.
 
+## [1.1.1-beta.2] - 2026-12-22
+
+Předběžné vydání (pre-release). Po aktualizaci restartujte Home Assistant a v prohlížeči obnovte panel (Ctrl+F5). Data se nemigrují. Aktualizujte i službu DRATEK Gateway PRO na Raspberry Pi na 0.1.1; starší služba s touto verzí dál funguje. **Brána PRO stále není ověřená na skutečném hardwaru.**
+
+### Opraveno
+
+- **Gateway PRO, čekající displeje nezabírají slot v Home Assistantu.** Když Pi cenovku odloží (`deferred_unreachable`, `waiting_adapter`, `waiting_large`), HA po dobu čekání uvolní svůj slot a při pokračování se zařadí znovu férově (FIFO). Zámek MAC, zrušení a časové limity zůstávají.
+- **Služba Gateway PRO 0.1.1.** Po „device not found“ se zahodí BLE záznam a obnoví cíleným krátkým skenem (mimo zámek spojení, souběžné obnovy se sloučí), záznam platí 30 s místo 90 s. Opakování po 5/15/30 s a až 4 pokusy místo 20/60 s a 3 pokusů, nedostupná cenovka jde na konec fronty. Velké displeje (800x480) mají vlastní limit souběhu, výchozí 3 z celkových 10. Nastavení přes proměnné prostředí, viz `linux-gateway/packaging/gateway.env.example`.
+
 ## [1.1.1-beta.1] - 2026-12-22
 
 Předběžné vydání (pre-release). Po aktualizaci restartujte Home Assistant a v prohlížeči obnovte panel (Ctrl+F5). Data se nemigrují.

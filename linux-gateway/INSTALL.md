@@ -59,6 +59,12 @@ Stav (`/var/lib/dratek-gateway`: identita, token, úlohy) a nastavení
 identita brány ani token. Rozpracované úlohy se řídí pravidly obnovy z README.
 Ponechají se poslední 3 verze.
 
+Verze 0.1.1 přidává volitelné proměnné (`DRATEK_GATEWAY_MAX_ATTEMPTS`,
+`DEFER_BACKOFF`, `DEVICE_CACHE_MAX_AGE`, `MAX_PARALLEL_LARGE`,
+`LARGE_PAYLOAD_BYTES`, viz `packaging/gateway.env.example`); bez nich platí
+výchozí hodnoty a nic se nemusí upravovat. Služba po aktualizaci vyžaduje
+restart (`install.sh update` ho provede).
+
 ## Návrat zpět
 
     sudo ./install.sh rollback

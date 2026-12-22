@@ -653,6 +653,83 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("phase connecting", text)
         self.assertNotIn("restart is", text.lower())
 
+    async def test_a_parked_job_hands_its_ha_slot_back_and_takes_one_when_it_goes_on(self):
+        class Lease:
+            def __init__(self):
+                self.paused = False
+                self.events = []
+
+            async def pause(self):
+                self.paused = True
+                self.events.append("pause")
+
+            async def resume(self):
+                self.paused = False
+                self.events.append("resume")
+
+        lease = Lease()
+        polls = [
+            {"status": "queued", "phase": "queued", "log": []},
+            {"status": "queued", "phase": "deferred_unreachable", "log": []},
+            {"status": "queued", "phase": "deferred_unreachable", "log": []},
+            {"status": "queued", "phase": "waiting_large", "log": []},
+            {"status": "running", "phase": "connecting", "log": []},
+            {"status": "succeeded", "phase": "done", "log": []},
+        ]
+        token = GATEWAY.SLOT_LEASE.set(lease)
+        try:
+            logs: list[str] = []
+            result, *_ = await self._send([_pro_record()], self._handler(polls), log_callback=logs.append)
+        finally:
+            GATEWAY.SLOT_LEASE.reset(token)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(lease.events, ["pause", "resume"], "one pause for the whole parked stretch")
+        self.assertIn("releasing the Home Assistant transfer slot", "\n".join(logs))
+
+    async def test_a_job_that_finishes_while_parked_does_not_wait_for_a_slot_again(self):
+        class Lease:
+            paused = False
+            events = []
+
+            async def pause(self):
+                self.paused = True
+                self.events.append("pause")
+
+            async def resume(self):
+                raise AssertionError("a finished job must not queue for a slot")
+
+        lease = Lease()
+        polls = [
+            {"status": "queued", "phase": "waiting_adapter", "log": []},
+            {"status": "failed", "phase": "failed", "error": "display_unreachable", "log": []},
+        ]
+        token = GATEWAY.SLOT_LEASE.set(lease)
+        try:
+            result, *_ = await self._send([_pro_record()], self._handler(polls))
+        finally:
+            GATEWAY.SLOT_LEASE.reset(token)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], "display_unreachable")
+        self.assertEqual(lease.events, ["pause"])
+
+    async def test_an_esp_never_touches_the_lease(self):
+        class Lease:
+            paused = False
+
+            async def pause(self):
+                raise AssertionError("ESP has no parked phases")
+
+            resume = pause
+
+        token = GATEWAY.SLOT_LEASE.set(Lease())
+        try:
+            polls = [{"status": "queued", "phase": "deferred_unreachable", "log": []},
+                     {"status": "succeeded", "phase": "done", "log": []}]
+            result, *_ = await self._send([_pro_record(chip="esp32s3", status={"chip": "esp32s3"})], self._handler(polls))
+        finally:
+            GATEWAY.SLOT_LEASE.reset(token)
+        self.assertIsNotNone(result)
+
     async def test_the_pi_error_codes_are_classified(self):
         for code, gateway_side in (
             ("ble_transfer_failed", False), ("display_unreachable", False),

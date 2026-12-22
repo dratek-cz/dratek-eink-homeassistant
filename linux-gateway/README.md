@@ -5,7 +5,7 @@ na Raspberry Pi, mluví s displeji přes Bluetooth LE (BlueZ + bleak) a s Home
 Assistantem přes stejné HTTP API jako brána na ESP32, rozšířené o schopnosti PRO.
 ESP32, ESP32-S3 a přímý Bluetooth v Home Assistantu zůstávají beze změny.
 
-Verze služby: **0.1.0** (první verze, viz „Co je a není ověřeno“).
+Verze služby: **0.1.1** (viz CHANGELOG.md a „Co je a není ověřeno“).
 
 ## Co dělá
 
@@ -56,6 +56,8 @@ chip, platform, ota_supported, auth_required, authorized:false`)
     mdns_started, ota_supported=false, ota_status, ota_error, partial_update,
     max_upload_payload_bytes, flash_payload_staging=false,
     max_parallel (strop, 10), current_capacity (aktuální), capacity_reduced,
+    max_parallel_large (souběh velkých displejů, výchozí 3), active_large,
+    queued_large,
     max_pending, active_transfers (drží slot = connecting + transferring),
     connecting, transferring, queued (čeká na Pi, včetně odložených), deferred,
     adapters[{id, powered, capacity}], radio_state ("ok"|"degraded"|"unavailable"),
@@ -81,7 +83,7 @@ Partial je vypnutý (`partial_update:false`), dokud není ověřen na hardwaru.
 
 `GET /api/transfer/status?id=` → `ok` (true jen při `succeeded`), `job_id,
 status` (`queued|running|cancelling|succeeded|failed`), `error, address, phase`
-(`queued, waiting_connect, connecting, negotiating, transferring, writing,
+(`queued, waiting_large, scanning, waiting_connect, connecting, negotiating, transferring, writing,
 deferred_unreachable, waiting_adapter, done`), `last_block, total_blocks,
 progress_percent, stall_ms, created_ms, updated_ms, log[], attempt,
 max_attempts, queue_position, retry_in_seconds, restored,
@@ -90,6 +92,18 @@ recovery_restart_pending:false`. Neznámé id: `404 transfer_job_not_found`.
 `POST /api/transfer/cancel?id=` → `{"ok":true,"status":"cancelled"|"cancelling",
 "restart_required":false}` (`already_finished:true` u hotové úlohy). Ruší jedinou
 úlohu, ostatní běží dál.
+
+Fáze `deferred_unreachable`, `waiting_adapter` a `waiting_large` jsou ve stavu
+`queued`: úloha nedrží slot na Pi, Home Assistant ji nemusí držet ani u sebe.
+
+Provoz (0.1.1): nedostupná cenovka se zkusí až `DRATEK_GATEWAY_MAX_ATTEMPTS`
+(4) krát s čekáním `DRATEK_GATEWAY_DEFER_BACKOFF` (výchozí `5,15,30` s) a po
+každém neúspěchu se řadí na konec fronty; po chybě „device not found“ se BLE
+záznam zahodí a před dalším pokusem se krátce vyhledá cíleným skenem (mimo
+zámek spojení; souběžné obnovy téže MAC se sloučí). Záznam z inzerátu platí
+`DRATEK_GATEWAY_DEVICE_CACHE_MAX_AGE` (30 s). Velké displeje (payload od
+`DRATEK_GATEWAY_LARGE_PAYLOAD_BYTES`, 40000 B, např. 800x480) běží nejvýše
+`DRATEK_GATEWAY_MAX_PARALLEL_LARGE` (3) současně v rámci celkového stropu 10.
 
 Chybové kódy úloh: `ble_transfer_failed, display_unreachable, transfer_cancelled,
 gateway_transfer_timeout, gateway_transfer_lost_after_restart, queue_timeout,

@@ -31,7 +31,7 @@ class Status(unittest.IsolatedAsyncioTestCase):
                             "transfer_status", "transfer_job_id", "ota_supported", "ota_status", "partial_update",
                             "max_upload_payload_bytes", "flash_payload_staging"):
                     self.assertIn(key, body)     # fields _async_probe_gateway_url reads
-                self.assertEqual((body["chip"], body["platform"], body["firmware"]), ("dratekpro", "linux", "0.1.0"))
+                self.assertEqual((body["chip"], body["platform"], body["firmware"]), ("dratekpro", "linux", "0.1.1"))
                 self.assertEqual((body["max_parallel"], body["active_transfers"], body["queued"]), (10, 0, 0))
                 self.assertIs(body["ota_supported"], False)
                 self.assertIs(body["partial_update"], False)
@@ -320,7 +320,7 @@ class Scanning(unittest.IsolatedAsyncioTestCase):
 class Advertising(unittest.TestCase):
     def test_txt_records(self):
         txt = build_txt_properties("pro-abc123abc123", "dratek-gateway", "Raspberry Pi 3 Model B")
-        self.assertEqual((txt["id"], txt["chip"], txt["ota"], txt["fw"]), ("pro-abc123abc123", "dratekpro", "0", "0.1.0"))
+        self.assertEqual((txt["id"], txt["chip"], txt["ota"], txt["fw"]), ("pro-abc123abc123", "dratekpro", "0", "0.1.1"))
         self.assertEqual(txt["auth"], "token")
         self.assertNotIn("ip", txt)           # an address in TXT goes stale with DHCP
 

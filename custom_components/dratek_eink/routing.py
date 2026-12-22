@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from typing import Any
 
 from .const import LOCAL_ROUTE_ID
@@ -60,6 +61,17 @@ PRO_CHIP = "dratekpro"
 # The most writes one gateway may carry at once. Ten is the highest concurrency
 # measured on one Raspberry Pi 3 adapter, not a promise about every adapter.
 GATEWAY_MAX_SLOTS = 10
+
+# Raspberry Pi job phases in which the job is only waiting (status "queued") and
+# holds none of the Pi's slots: the display did not answer and is being retried
+# later, the adapter is down, or it is a large display over the Pi's limit for
+# large displays. While the Pi reports one of these, Home Assistant hands its own
+# slot back too (see queue.SlotLease) so the wait does not starve other displays.
+PRO_PARKED_PHASES = frozenset({"deferred_unreachable", "waiting_adapter", "waiting_large"})
+
+# The slot lease of the transfer attempt running in the current task, if the
+# queue created one. The gateway runner reads it; it is None outside the queue.
+SLOT_LEASE: ContextVar[Any] = ContextVar("dratek_eink_slot_lease", default=None)
 
 
 def normalize_chip(value: Any) -> str:

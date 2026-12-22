@@ -257,6 +257,8 @@ class Scheduler:
             "queued": len(self._queued),
             "deferred": deferred,
             "pending": len(active) + len(self._queued),
+            "active_large": sum(1 for j in active if self.is_large(j)),
+            "queued_large": sum(1 for j in self._queued if self.is_large(j)),
         }
 
     # ------------------------------------------------------------------ cancel
@@ -314,12 +316,22 @@ class Scheduler:
         free = self.capacity.current - len(self._active)
         eligible: list[Job] = []
         macs = set(self._active_macs)
+        large_room = self.cfg.max_parallel_large - self._active_large()
         for job in self._queued:
             if job.not_before > now:
                 next_wake = min(next_wake, job.not_before - now)
                 continue
             if job.address in macs:
                 continue
+            if self.is_large(job):
+                # Large displays have their own, smaller limit. A large job that
+                # has to wait neither takes a slot nor blocks the small ones
+                # behind it (and does not reserve its MAC either).
+                if large_room <= 0:
+                    if job.phase == "queued":
+                        job.phase = "waiting_large"
+                    continue
+                large_room -= 1
             macs.add(job.address)
             eligible.append(job)
         if free <= 0 or not eligible:
@@ -333,6 +345,12 @@ class Scheduler:
         for job in eligible[:free]:
             self._start(job)
         return next_wake
+
+    def is_large(self, job: Job) -> bool:
+        return job.size >= self.cfg.large_payload_bytes
+
+    def _active_large(self) -> int:
+        return sum(1 for j in self._active.values() if self.is_large(j))
 
     def _expire_queued(self) -> None:
         wall = time.time()
@@ -469,7 +487,11 @@ class Scheduler:
         elif outcome == "unreachable":
             job.add_log(f"Display not reachable (attempt {job.attempts}/{self.cfg.max_attempts}): {detail}")
             if job.attempts < self.cfg.max_attempts and not job.cancel_requested:
-                backoff = self.cfg.defer_backoff[min(job.attempts - 1, len(self.cfg.defer_backoff) - 1)]
+                backoff = self.cfg.defer_backoff[min(max(0, job.attempts - 1), len(self.cfg.defer_backoff) - 1)]
+                # An absent display goes to the back of the line so it cannot
+                # delay displays that are answering.
+                job.seq = self._next_seq
+                self._next_seq += 1
                 self._requeue(job, backoff, "deferred_unreachable", now)
             else:
                 self._fail_now(job, "display_unreachable")

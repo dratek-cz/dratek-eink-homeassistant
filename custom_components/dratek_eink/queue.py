@@ -21,7 +21,7 @@ from .display_locks import (
     async_is_display_locked,
 )
 from .radio import async_radio_slot
-from .routing import GATEWAY_MAX_SLOTS, route_capacity, route_preference_key, route_rssi
+from .routing import GATEWAY_MAX_SLOTS, SLOT_LEASE, route_capacity, route_preference_key, route_rssi
 from .transfer_progress import StepLogLevels, finish_progress, observe_log_line, start_progress
 from .virtual_displays import VIRTUAL_TRANSPORT_NAME, is_virtual_address
 
@@ -236,6 +236,65 @@ class SlotLock:
                 continue
             self.in_use += 1
             future.set_result(None)
+
+
+class SlotLease:
+    """One attempt's claim on a slot, which the runner may hand back while it waits.
+
+    A Raspberry Pi gateway can park a job (display not answering, adapter down,
+    too many large displays): the job then holds none of the Pi's slots, so
+    holding ours for the whole wait would only keep other displays out. The
+    runner calls ``pause`` when the Pi parks the job and ``resume`` when it goes
+    on; ``resume`` queues for the slot like any newcomer (first come, first
+    served), so nobody is overtaken and nobody starves. The per-display lock
+    and cancellation are untouched: a cancelled resume leaves the lease
+    released, and ``release`` only gives back what is held.
+    """
+
+    def __init__(self, lock: "asyncio.Lock | SlotLock", notify: Callable[[], Awaitable[None]]) -> None:
+        self.lock = lock
+        self.held = True
+        self.pauses = 0
+        self._notify = notify
+        self._timeout: Any = None
+        self._paused_at = 0.0
+
+    @property
+    def paused(self) -> bool:
+        return not self.held
+
+    def bind_timeout(self, timeout: Any) -> None:
+        """The attempt's safety timeout; time spent paused is not counted against it."""
+        self._timeout = timeout
+
+    async def pause(self) -> None:
+        if not self.held:
+            return
+        self.held = False
+        self.pauses += 1
+        self._paused_at = time.monotonic()
+        self.lock.release()
+        await self._notify()
+
+    async def resume(self) -> None:
+        if self.held:
+            return
+        await self.lock.acquire()
+        self.held = True
+        if self._timeout is not None and self._paused_at:
+            try:
+                when = self._timeout.when()
+                if when is not None:
+                    self._timeout.reschedule(when + (time.monotonic() - self._paused_at))
+            except Exception:  # the timeout may already be over; nothing to extend
+                pass
+
+    def release(self) -> bool:
+        if not self.held:
+            return False
+        self.held = False
+        self.lock.release()
+        return True
 
 
 class TransferQueue:
@@ -624,10 +683,18 @@ class TransferQueue:
         wait for any radio to be handed back and ask again.
         """
         lock, runner = await self._acquire_route(job, bind, fallback_runner)
+
+        async def notify() -> None:
+            async with self._route_release:
+                self._route_release.notify_all()
+
+        lease = SlotLease(lock, notify)
+        token = SLOT_LEASE.set(lease)
         try:
             yield runner
         finally:
-            lock.release()
+            SLOT_LEASE.reset(token)
+            lease.release()
             # Whoever is waiting can now re-ask. Notifying under the condition
             # is what makes the wait below a wait and not a poll.
             async with self._route_release:
@@ -936,7 +1003,10 @@ class TransferQueue:
                 # slot; serialising independent gateways here prevented the
                 # parallel transfers the gateway pool is meant to provide.
                 if job.get("transport_type") == "gateway":
-                    async with asyncio.timeout(TRANSFER_JOB_TIMEOUT_SECONDS):
+                    async with asyncio.timeout(TRANSFER_JOB_TIMEOUT_SECONDS) as budget:
+                        lease = SLOT_LEASE.get()
+                        if lease is not None:
+                            lease.bind_timeout(budget)
                         return await active_runner(log_line)
                 async with async_radio_slot(self.hass):
                     # Re-stamped: the radio slot is another queue, and waiting

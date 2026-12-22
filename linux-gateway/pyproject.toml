@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dratek-gateway"
-version = "0.1.0"
+version = "0.1.1"
 description = "DRATEK Gateway PRO - Linux/Raspberry Pi BLE gateway for DRATEK eInk displays"
 requires-python = ">=3.11"
 dependencies = ["aiohttp>=3.9,<4", "bleak>=0.22,<1", "zeroconf>=0.130,<1"]

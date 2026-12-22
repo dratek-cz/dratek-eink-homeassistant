@@ -7,7 +7,7 @@
 // Nothing here talks to the backend in a new way: it drives the commands the panel always used
 // (gateways/discover, gateways/add, gateways/rename, gateways/list) through the existing helpers.
 
-import { CURRENT_GATEWAY_FIRMWARES } from "./panel-constants.js?v=1.1.1-beta.1";
+import { CURRENT_GATEWAY_FIRMWARES } from "./panel-constants.js?v=1.1.1-beta.2";
 
 const ART = {
   find: `<svg viewBox="0 0 120 80" aria-hidden="true"><circle cx="60" cy="40" r="10" fill="currentColor"/><circle cx="60" cy="40" r="22" fill="none" stroke="currentColor" stroke-width="3" opacity=".6"/><circle cx="60" cy="40" r="34" fill="none" stroke="currentColor" stroke-width="3" opacity=".3"/><path d="M60 40 L92 18" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg>`,

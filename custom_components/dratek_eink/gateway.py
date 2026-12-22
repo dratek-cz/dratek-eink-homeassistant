@@ -33,7 +33,7 @@ from .http_session import (
     mdns_available,
 )
 from .render import pack_bwr_image, pack_bwr_region, packing_description
-from .routing import GATEWAY_MAX_SLOTS, PRO_CHIP, is_pro_chip, normalize_chip, route_capacity
+from .routing import GATEWAY_MAX_SLOTS, PRO_CHIP, PRO_PARKED_PHASES, SLOT_LEASE, is_pro_chip, normalize_chip, route_capacity
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -1865,6 +1865,25 @@ async def async_send_gateway_payload(
                     # Any movement - queued, connecting, a block - restarts the
                     # stall clock, so the connection phase is part of the budget
                     # instead of silently eating it.
+                    deadline = min(hard_deadline, time.monotonic() + PRO_STALL_SECONDS)
+            lease = SLOT_LEASE.get() if pro else None
+            if lease is not None and status in ("queued", "running", "cancelling"):
+                parked = status == "queued" and str(final_data.get("phase") or "") in PRO_PARKED_PHASES
+                if parked and not lease.paused:
+                    add_log(
+                        "The gateway service is holding this display back "
+                        f"({final_data.get('phase')}); releasing the Home Assistant transfer slot meanwhile."
+                    )
+                    await lease.pause()
+                elif not parked and lease.paused:
+                    resume_started = time.monotonic()
+                    try:
+                        await lease.resume()
+                    except asyncio.CancelledError:
+                        _cancel_pro_job_in_background(hass, base_url, job_id, headers)
+                        raise
+                    # Waiting for our turn is not a stall of the transfer.
+                    hard_deadline += time.monotonic() - resume_started
                     deadline = min(hard_deadline, time.monotonic() + PRO_STALL_SECONDS)
             if status == "succeeded":
                 add_log("Gateway transfer job completed successfully.")

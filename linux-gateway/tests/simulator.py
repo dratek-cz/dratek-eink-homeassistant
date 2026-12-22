@@ -62,6 +62,10 @@ class FakeRadio:
         self.connect_attempts: dict[str, int] = defaultdict(int)
         self.scans = 0
         self.fail_write: set[str] = set()
+        self.large_bytes = 40000                     # what counts as a large display here
+        self.large_now = 0
+        self.max_large_concurrent = 0
+        self.flaky: dict[str, int] = {}             # address -> connects that fail before one works
         self.devices: list[dict] = []
 
     def adapters(self) -> list[dict]:
@@ -91,10 +95,16 @@ class FakeRadio:
                     if left is not None:
                         self.absent[address] = left - 1
                     raise DeviceNotFound(f"{address} not found")
+            if self.flaky.get(address, 0) > 0:
+                self.flaky[address] -= 1
+                raise DeviceNotFound(f"{address} not found")
             if len(self.connections) >= self.hw_limit:
                 await asyncio.sleep(self.connect_delay * 3)
                 raise ConnectTimeout("no free connection slot")
             self.connections.add(address)
+            if len(request.payload) >= self.large_bytes:
+                self.large_now += 1
+                self.max_large_concurrent = max(self.max_large_concurrent, self.large_now)
             self.per_address[address] += 1
             self.max_concurrent = max(self.max_concurrent, len(self.connections))
             self.max_per_address = max(self.max_per_address, self.per_address[address])
@@ -121,6 +131,8 @@ class FakeRadio:
             self.writes.append((address, request.payload))
             ctx.report("transferring", 40, 40)
         finally:
+            if len(request.payload) >= self.large_bytes and address in self.connections:
+                self.large_now -= 1
             self.connections.discard(address)
             self.per_address[address] -= 1
             self.disconnects.append(address)
