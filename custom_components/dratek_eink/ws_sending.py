@@ -16,6 +16,7 @@ from .design_image import async_decode_design_image
 from .display_preview import async_save_display_preview
 from .render import render_text_image
 from .queue import gateway_resource, gateway_transport_name, get_transfer_queue
+from .routing import route_capacity
 from .transfer import DratekTransfer
 from .automation import get_entity_auto_update_manager
 from .gateway import async_gateway_route, async_send_gateway_payload
@@ -131,6 +132,7 @@ async def _async_submit_routed_transfer(
             runner=gateway_runner_factory(route),
             wait_for_completion=wait_for_completion,
             retry_budget=retry_budget,
+            capacity=route_capacity(route),
         )
         if result and result.get("ok") is not False:
             return result
@@ -335,6 +337,7 @@ async def websocket_send_design(
                 operation="design",
                 runner=gateway_runner_factory(pinned),
                 wait_for_completion=False,
+                capacity=route_capacity(pinned),
             )
         else:
             result = await queue.async_submit(

@@ -6,6 +6,7 @@ from datetime import datetime
 import logging
 import time
 import uuid
+from collections import deque
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -20,7 +21,7 @@ from .display_locks import (
     async_is_display_locked,
 )
 from .radio import async_radio_slot
-from .routing import route_preference_key, route_rssi
+from .routing import GATEWAY_MAX_SLOTS, route_capacity, route_preference_key, route_rssi
 from .transfer_progress import StepLogLevels, finish_progress, observe_log_line, start_progress
 from .virtual_displays import VIRTUAL_TRANSPORT_NAME, is_virtual_address
 
@@ -105,6 +106,7 @@ HISTORY_SAVE_DEBOUNCE_SECONDS = 3
 # else went wrong, and quietly re-queueing that would hide a real fault.
 DISPLAY_UNREACHABLE_ERROR_MARKERS = (
     "could not connect to the display",
+    "display_unreachable",
     "never seen by any scanner",
     "device with address",
     "was not found",
@@ -167,6 +169,75 @@ def gateway_transport_name(route: dict[str, Any]) -> str:
     return name or "DRATEK eInk gateway"
 
 
+class SlotLock:
+    """A lock with ``capacity`` holders instead of one.
+
+    Quacks like ``asyncio.Lock`` (``locked`` / ``acquire`` / ``release``), which
+    is all the queue ever asks of a resource, so a capacity of one behaves
+    exactly as the plain lock did: an ESP32 gateway, the local adapter and an
+    unknown gateway are one slot each.
+
+    ``locked()`` is true when no slot is free, so the queue's "free, so taking
+    it cannot suspend" test-and-take stays atomic: taking a free slot never
+    awaits. Waiters are served first come, first served, and a slot handed to a
+    waiter is counted as taken at the moment of the hand-over, so a newcomer
+    cannot overtake a job that has been waiting (no starvation).
+
+    Shrinking the capacity never evicts a running transfer: ``locked()`` simply
+    stays true until enough holders have finished. Growing it wakes waiters.
+    """
+
+    def __init__(self, capacity: int = 1) -> None:
+        self.capacity = max(1, int(capacity))
+        self.in_use = 0
+        self._waiters: deque[asyncio.Future[None]] = deque()
+
+    def locked(self) -> bool:
+        return self.in_use >= self.capacity
+
+    @property
+    def free_slots(self) -> int:
+        return max(0, self.capacity - self.in_use)
+
+    def set_capacity(self, capacity: int) -> None:
+        self.capacity = max(1, int(capacity))
+        self._wake()
+
+    async def acquire(self) -> bool:
+        if not self.locked() and not self._waiters:
+            self.in_use += 1
+            return True
+        future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._waiters.append(future)
+        try:
+            await future
+        except BaseException:
+            if future.done() and not future.cancelled():
+                # The slot was handed over just as this waiter was cancelled.
+                self.release()
+            else:
+                try:
+                    self._waiters.remove(future)
+                except ValueError:
+                    pass
+            raise
+        return True
+
+    def release(self) -> None:
+        if self.in_use <= 0:
+            raise RuntimeError("Slot released more often than it was taken.")
+        self.in_use -= 1
+        self._wake()
+
+    def _wake(self) -> None:
+        while self._waiters and not self.locked():
+            future = self._waiters.popleft()
+            if future.done():
+                continue
+            self.in_use += 1
+            future.set_result(None)
+
+
 class TransferQueue:
     """Serialize transfers per Bluetooth transport and retain recent results."""
 
@@ -174,7 +245,11 @@ class TransferQueue:
         self.hass = hass
         self._store = None
         self._jobs: list[dict[str, Any]] = []
-        self._locks: dict[str, asyncio.Lock] = {}
+        self._locks: dict[str, asyncio.Lock | SlotLock] = {}
+        # How many writes one resource may carry at once, as last reported by
+        # the routes that named it. Absent means one: an ESP32 gateway, the
+        # local adapter, or a gateway that never said otherwise.
+        self._capacities: dict[str, int] = {}
         self._device_locks: dict[str, asyncio.Lock] = {}
         self._manual_pending: dict[str, int] = {}
         self._automatic_tasks: dict[str, tuple[str, asyncio.Task[Any]]] = {}
@@ -267,8 +342,11 @@ class TransferQueue:
         rebind: RouteRebinder | None = None,
         retry_budget: int = 0,
         attempt: int = 1,
+        capacity: int | None = None,
     ) -> dict[str, Any]:
         await self._ensure_loaded()
+        if capacity is not None:
+            self._note_capacity(resource, capacity)
         normalized_address = address.upper()
         # Last line of defence for the display lock (display_locks.py): the
         # websocket commands refuse earlier, this catches any other caller. The
@@ -444,6 +522,7 @@ class TransferQueue:
                 rebind=rebind,
                 retry_budget=job["retry_budget"] - 1,
                 attempt=job["attempt"] + 1,
+                capacity=capacity,
             )
 
         async def process_job() -> dict[str, Any]:
@@ -556,7 +635,7 @@ class TransferQueue:
 
     async def _acquire_route(self, job, bind, fallback_runner):
         if bind is None:
-            lock = self._locks.setdefault(job["resource"], asyncio.Lock())
+            lock = self._slot_lock(job["resource"])
             await lock.acquire()
             return lock, fallback_runner
 
@@ -574,7 +653,7 @@ class TransferQueue:
 
             resource = bound[0] if bound else str(job.get("resource") or "")
             async with self._route_release:
-                lock = self._locks.setdefault(resource, asyncio.Lock())
+                lock = self._slot_lock(resource)
                 if not lock.locked():
                     # Free, so this cannot suspend - which is what makes the
                     # test-and-take atomic against every other waiter.
@@ -595,10 +674,59 @@ class TransferQueue:
                     return lock, runner
                 await self._route_release.wait()
 
+    def _note_capacity(self, resource: str, capacity: Any) -> int:
+        """Record how many writes this resource may carry at once (1..10)."""
+        try:
+            slots = int(capacity)
+        except (TypeError, ValueError):
+            slots = 1
+        slots = max(1, min(GATEWAY_MAX_SLOTS, slots))
+        if not str(resource).startswith("gateway"):
+            slots = 1  # the local adapter and virtual displays are one at a time
+        if slots == 1:
+            self._capacities.pop(resource, None)
+        else:
+            self._capacities[resource] = slots
+        lock = self._locks.get(resource)
+        if isinstance(lock, SlotLock):
+            lock.set_capacity(slots)
+        return slots
+
+    def capacity_of(self, resource: str) -> int:
+        return self._capacities.get(resource, 1)
+
+    def _slot_lock(self, resource: str) -> asyncio.Lock | SlotLock:
+        lock = self._locks.get(resource)
+        if lock is None:
+            lock = SlotLock(self.capacity_of(resource))
+            self._locks[resource] = lock
+        elif isinstance(lock, SlotLock) and lock.capacity != self.capacity_of(resource):
+            lock.set_capacity(self.capacity_of(resource))
+        return lock
+
+    def _active_on(self, resource: str) -> int:
+        return sum(
+            1 for job in self._jobs
+            if job.get("resource") == resource and self._is_active_job(job)
+        )
+
+    def free_slots(self, resource: str) -> int:
+        """Slots of this gateway no queued or running job has claimed."""
+        return max(0, self.capacity_of(resource) - self._active_on(resource))
+
     def _select_gateway_route(
         self, routes: list[dict[str, Any]]
     ) -> dict[str, Any] | None:
-        """Return strongest free acceptable route, or queue on the strongest."""
+        """Return strongest free acceptable route, or queue on the least loaded.
+
+        "Free" means a slot is unclaimed: a Raspberry Pi gateway with ten slots
+        is free until ten jobs are active on it, an ESP32 until one is. The
+        slot count is learned here from every route offered (a gateway that
+        shrinks its capacity is noticed on the next choice).
+        """
+        for route in routes:
+            if str(route.get("id") or ""):
+                self._note_capacity(gateway_resource(route), route_capacity(route))
         ranked = sorted(
             (route for route in routes if str(route.get("id") or "")),
             # routing.route_preference_key is the single definition of this
@@ -620,10 +748,7 @@ class TransferQueue:
                 resource = gateway_resource(route)
                 if not allow_backed_off and self._is_gateway_backing_off(resource):
                     continue
-                if not any(
-                    job.get("resource") == resource and self._is_active_job(job)
-                    for job in self._jobs
-                ):
+                if self.free_slots(resource) > 0:
                     return route
         # Every acceptable gateway is already busy, so this job is going to
         # wait whatever we choose - but not on the same gateway as everything
@@ -649,9 +774,13 @@ class TransferQueue:
                 )
             ]
             # min() is stable, so an untouched gateway keeps its ranked place.
+            # Load is per slot: ten waiting on a ten-slot gateway is a shorter
+            # line than three waiting on an ESP32.
             if candidates:
                 return min(
-                    candidates, key=lambda route: depth.get(gateway_resource(route), 0)
+                    candidates,
+                    key=lambda route: depth.get(gateway_resource(route), 0)
+                    / self.capacity_of(gateway_resource(route)),
                 )
         return ranked[0]
 
@@ -1280,7 +1409,11 @@ class TransferQueue:
         }
         self._locks = {
             key: lock for key, lock in self._locks.items()
-            if key in retained_resources or lock.locked()
+            if key in retained_resources or lock.locked() or getattr(lock, "in_use", 0)
+        }
+        self._capacities = {
+            key: value for key, value in self._capacities.items() if key in self._locks
+            or key in retained_resources
         }
         self._last_finish_at = {
             key: value for key, value in self._last_finish_at.items()

@@ -16,6 +16,7 @@
     "camera",
     "frontend",
     "http",
+    "network",
     "panel_custom",
     "recorder"
   ],
@@ -24,11 +25,10 @@
   "issue_tracker": "https://github.com/dratek-cz/dratek-eink-homeassistant/issues",
   "requirements": [
     "bleak>=0.21.1",
-    "pyserial>=3.5",
     "esptool>=5.0.0",
     "resvg-py>=0.3.4"
   ],
-  "version": "1.1.0-beta.2",
+  "version": "1.1.1-beta.1",
   "zeroconf": [
     "_dratek-eink-gateway._tcp.local."
   ]

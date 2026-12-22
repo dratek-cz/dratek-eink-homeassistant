@@ -328,17 +328,32 @@ export const editorV3ViewsMixin = {
     return this._e3TemplatePanel(template);
   },
 
-  // Nic nevybráno: užitečné věci o šabloně, rychlé akce, zdroje dat a vrstvy.
+  // Velikost a orientace displeje jako dvě přepínací řady (stejné volby jako okno u plátna).
+  _e3DisplayControls() {
+    const shape = E3_VIEWPORTS[this._e3ViewportKey()];
+    const tr = (v) => e3esc(this._e3Tr(v));
+    const vp = (large, portrait) => (large ? (portrait ? "large-portrait" : "large") : (portrait ? "narrow" : "wide"));
+    const btn = (on, v, inner) => `<button type="button" class="${on ? "is-on" : ""}" data-e3-act="viewport" data-v="${v}" aria-pressed="${on}">${inner}</button>`;
+    return `${this._e3Field(tr("Velikost displeje"), `<div class="e3-seg" role="group">${btn(!shape.large, vp(false, shape.portrait), `${tr("Malý")} ${shape.portrait ? "128 × 296" : "296 × 128"}`)}${btn(shape.large, vp(true, shape.portrait), `${tr("Velký")} ${shape.portrait ? "480 × 800" : "800 × 480"}`)}</div>`)}
+      ${this._e3Field(tr("Orientace"), `<div class="e3-seg" role="group">${btn(!shape.portrait, vp(shape.large, false), `<ha-icon icon="mdi:crop-landscape"></ha-icon>${tr("Na šířku")}`)}${btn(shape.portrait, vp(shape.large, true), `<ha-icon icon="mdi:crop-portrait"></ha-icon>${tr("Na výšku")}`)}</div>`)}`;
+  },
+
+  // Nic nevybráno: jen to podstatné (název, displej, orientace); zdroje dat šablony a vrstvy jsou sbalené.
   _e3TemplatePanel(template) {
     const count = (this._templateEditorElements || []).length;
-    const shape = E3_VIEWPORTS[this._e3ViewportKey()];
     let settings = "";
-    try { settings = this._renderTemplateSettings(template, "editor"); } catch (_e) { settings = ""; }
-    return `<div class="e3-ph"><ha-icon icon="mdi:monitor-dashboard"></ha-icon><span><strong>${e3esc(template?.title || "Šablona")}</strong><small>${shape.width} × ${shape.height} px · ${count ? `${count} ${count === 1 ? "vlastní prvek" : count < 5 ? "vlastní prvky" : "vlastních prvků"}` : "bez vlastních prvků"}</small></span></div>
-      <div class="e3-tip"><ha-icon icon="mdi:cursor-default-click-outline"></ha-icon><span>Klepněte na prvek na plátně a upravte ho přímo u něj, nebo přidejte nový.</span></div>
+    try { settings = String(this._renderTemplateSettings(template, "editor") || "").trim(); } catch (_e) { settings = ""; }
+    // Vlastní prázdná šablona nemá co nastavovat: sekce se ukáže jen s řádky, možnostmi nebo návodem.
+    if (!/tset-section|tset-auto|tset-guide|tset-rows/.test(settings)) settings = "";
+    const name = String(this._e3PendingTitle || "").trim() || template?.title || "";
+    const nameField = this._e3Field(this._e3Tr("Název šablony"), `<input type="text" maxlength="80" data-e3-title value="${e3esc(name)}" autocomplete="off" aria-label="${e3esc(this._e3Tr("Název šablony"))}">`);
+    const shape = E3_VIEWPORTS[this._e3ViewportKey()];
+    const summary = `<div class="e3-ph"><ha-icon icon="mdi:monitor-dashboard"></ha-icon><span><strong>${e3esc(name || template?.title || "Šablona")}</strong><small>${shape.width} × ${shape.height} px · ${count ? `${count} ${count === 1 ? "vlastní prvek" : count < 5 ? "vlastní prvky" : "vlastních prvků"}` : "bez vlastních prvků"}</small></span></div>`;
+    return `${summary}<div class="e3-tip"><ha-icon icon="mdi:cursor-default-click-outline"></ha-icon><span>${e3esc(this._e3Tr("Klepněte na prvek na plátně a upravte ho přímo u něj, nebo přidejte nový."))}</span></div>
       <div class="e3-act-row"><button type="button" class="e3-btn is-primary" data-e3-act="add"><ha-icon icon="mdi:plus"></ha-icon>Přidat prvek</button><button type="button" class="e3-btn" data-e3-act="keys"><ha-icon icon="mdi:keyboard-outline"></ha-icon>Zkratky</button></div>
-      ${this._e3Sec("data", "Zdroje dat a nastavení šablony", `<div class="e3-tset e3-legacy">${settings || "<p class=\"e3-empty-note\">Tato šablona nemá žádná nastavení.</p>"}</div>`, { open: true })}
-      ${this._e3Sec("layers", "Prvky a vrstvy", this._e3LayersHtml(), { open: count > 0, hint: count ? String(count) : "" })}`;
+      ${this._e3Sec("tpl", this._e3Tr("Šablona a displej"), `${nameField}${this._e3DisplayControls()}<p class="e3-empty-note">${e3esc(this._e3Tr("Prvky se při změně přeskupí. Přesný náhled je dostupný ve velikosti vašeho displeje."))}</p>`, { open: true })}
+      ${settings ? this._e3Sec("data", this._e3Tr("Zdroje dat šablony"), `<div class="e3-tset e3-legacy">${settings}</div>`, { open: true }) : ""}
+      ${this._e3Sec("layers", "Prvky a vrstvy", this._e3LayersHtml(), { open: count > 0 && count <= 6, hint: count ? String(count) : "" })}`;
   },
 
   _e3PartPanel(template, adj) {
@@ -358,21 +373,25 @@ export const editorV3ViewsMixin = {
     const input = (prop, label, ph = "", rows = 0) => this._e3Field(label, rows
       ? `<textarea rows="${rows}" data-e3-prop="${prop}" placeholder="${e3esc(ph)}">${e3esc(item[prop] || "")}</textarea>`
       : `<input type="text" data-e3-prop="${prop}" placeholder="${e3esc(ph)}" value="${e3esc(item[prop] ?? "")}">`);
-    const source = ENTITY_TYPES.includes(type)
-      ? `${this._e3Field("Zdroj hodnoty z Home Assistantu", `<ha-selector data-e3-entity="${e3esc(item.id)}"></ha-selector>`)}${item.entityId ? input("entityAttribute", "Atribut (nepovinné)", "např. temperature") : ""}`
+    // Jedno místo pro zdroj dat: výběr entity z Home Assistantu (u prvků, které umí zobrazit hodnotu).
+    const bound = ENTITY_TYPES.includes(type)
+      ? `${this._e3Field(this._e3Tr("Zdroj dat (entita z Home Assistantu)"), `<ha-selector data-e3-entity="${e3esc(item.id)}"></ha-selector>`)}${item.entityId ? input("entityAttribute", "Atribut (nepovinné)", "např. temperature") : `<p class="e3-empty-note">${e3esc(this._e3Tr("Bez entity se zobrazuje ukázková hodnota."))}</p>`}`
       : "";
-    let look = "";
+    // content = co prvek říká a odkud bere data; look = jak vypadá
+    let content = "", look = "";
     if (type === "text" || type === "button") {
-      look = `${input("text", type === "text" ? "Text" : "Popisek", "Napište text", type === "text" ? 2 : 0)}${type === "text" ? source : ""}
-        ${this._e3Field("Velikost písma", this._e3Slider("fontSize", item.fontSize, { min: 6, max: 72, suffix: "px" }))}
+      content = `${input("text", type === "text" ? "Text" : "Popisek", "Napište text", type === "text" ? 2 : 0)}${type === "text" ? bound : ""}`;
+      look = `${this._e3Field("Velikost písma", this._e3Slider("fontSize", item.fontSize, { min: 6, max: 72, suffix: "px" }))}
         <div class="e3-row">${this._e3Field("Řez písma", this._e3Seg("weight", [["400", '<span style="font-weight:400">Aa</span>', "", "Běžný"], ["700", '<span style="font-weight:700">Aa</span>', "", "Tučný"], ["900", '<span style="font-weight:700">Aa</span>', "", "Černý"]], String(item.fontWeight)))}
           ${type === "text" ? this._e3Field("Zarovnání", this._e3Seg("align", [["left", "", "format-align-left", "Vlevo"], ["center", "", "format-align-center", "Na střed"], ["right", "", "format-align-right", "Vpravo"]], item.textAlign || "center")) : ""}</div>
         ${this._e3Field("Barva", colors("color"))}
         ${this._e3Field(type === "button" ? "Výplň rámečku" : "Podklad", colors("fill", { none: true }))}`;
     } else if (type === "signal") {
-      look = `${input("text", "Popisek", "Stav")}${source}${this._e3Field("Barva", colors("color"))}`;
+      content = `${input("text", "Popisek", "Stav")}${bound}`;
+      look = this._e3Field("Barva", colors("color"));
     } else if (type === "icon") {
-      look = `${this._e3Field("Ikona", `<button type="button" class="e3-btn e3-iconpick" data-e3-act="pop-icon"><ha-icon icon="mdi:${e3esc(item.icon || "star")}"></ha-icon><span>${e3esc(item.icon || "star")}</span><ha-icon icon="mdi:chevron-down"></ha-icon></button>`)}${this._e3Field("Barva", colors("color"))}`;
+      content = this._e3Field("Ikona", `<button type="button" class="e3-btn e3-iconpick" data-e3-act="pop-icon"><ha-icon icon="mdi:${e3esc(item.icon || "star")}"></ha-icon><span>${e3esc(item.icon || "star")}</span><ha-icon icon="mdi:chevron-down"></ha-icon></button>`);
+      look = this._e3Field("Barva", colors("color"));
     } else if (type === "rect" || type === "circle") {
       look = `${this._e3Field("Výplň", colors("fill", { none: true }))}${this._e3Field("Okraj", colors("stroke"))}
         ${this._e3Field("Tloušťka okraje", this._e3Slider("strokeWidth", item.strokeWidth, { min: 0, max: 12, suffix: "px" }))}
@@ -380,22 +399,25 @@ export const editorV3ViewsMixin = {
     } else if (type === "line") {
       look = this._e3Field("Barva čáry", colors("color"));
     } else if (type === "image") {
-      look = `<button type="button" class="e3-btn" data-e3-act="pop-image"><ha-icon icon="mdi:image-sync-outline"></ha-icon>Nahradit obrázek</button>`;
+      content = `<button type="button" class="e3-btn" data-e3-act="pop-image"><ha-icon icon="mdi:image-sync-outline"></ha-icon>Nahradit obrázek</button>`;
     } else if (type === "qr" || type === "barcode") {
-      look = `${input("text", type === "qr" ? "Obsah (text, odkaz nebo Wi-Fi)" : "Číslice (12 nebo 13)", "", type === "qr" ? 2 : 0)}${this._e3Field("Barva", colors("color"))}`;
+      content = input("text", type === "qr" ? "Obsah (text, odkaz nebo Wi-Fi)" : "Číslice (12 nebo 13)", "", type === "qr" ? 2 : 0);
+      look = this._e3Field("Barva", colors("color"));
     } else if (type === "chart") {
-      look = `${source}${this._e3Field("Typ grafu", this._e3Seg("variant", [["bars", "Sloupce"], ["spark", "Trend"]], item.variant))}${input("chartTitle", "Nadpis", "např. Teplota")}${this._e3Field("Barva", colors("color"))}`;
+      content = `${bound}${input("chartTitle", "Nadpis", "např. Teplota")}`;
+      look = `${this._e3Field("Typ grafu", this._e3Seg("variant", [["bars", "Sloupce"], ["spark", "Trend"]], item.variant))}${this._e3Field("Barva", colors("color"))}`;
     } else if (type === "gauge") {
-      look = `${source}${this._e3Field("Typ ukazatele", this._e3Seg("variant", [["ring", "Kruh"], ["dial", "Půlkruh"]], item.variant))}
-        <div class="e3-row">${input("text", "Popisek", "Hodnota")}${input("unit", "Jednotka", "%")}</div>
-        ${this._e3Field("Ukázková hodnota", this._e3Slider("value", item.value, { min: 0, max: 100, suffix: "%" }))}${this._e3Field("Barva", colors("color"))}`;
+      content = `${bound}<div class="e3-row">${input("text", "Popisek", "Hodnota")}${input("unit", "Jednotka", "%")}</div>
+        ${this._e3Field("Ukázková hodnota", this._e3Slider("value", item.value, { min: 0, max: 100, suffix: "%" }))}`;
+      look = `${this._e3Field("Typ ukazatele", this._e3Seg("variant", [["ring", "Kruh"], ["dial", "Půlkruh"]], item.variant))}${this._e3Field("Barva", colors("color"))}`;
     } else if (type === "slider") {
-      look = `${source}<div class="e3-row">${input("text", "Popisek", "Průběh")}${input("unit", "Jednotka", "%")}</div>
-        ${this._e3Field("Ukázková hodnota", this._e3Slider("value", item.value, { min: 0, max: 100, suffix: "%" }))}${this._e3Field("Barva", colors("color"))}`;
+      content = `${bound}<div class="e3-row">${input("text", "Popisek", "Průběh")}${input("unit", "Jednotka", "%")}</div>
+        ${this._e3Field("Ukázková hodnota", this._e3Slider("value", item.value, { min: 0, max: 100, suffix: "%" }))}`;
+      look = this._e3Field("Barva", colors("color"));
     } else if (type === "block") {
-      look = `<p class="e3-empty-note">Hotový blok se nastavuje v části „Pokročilé“ níže (text, ikona, barvy, hodnoty).</p>`;
+      content = `<p class="e3-empty-note">Hotový blok se nastavuje v části „Pokročilé“ níže (text, ikona, barvy, hodnoty).</p>`;
     }
-    if (type === "widget") look = "";
+    if (type === "widget") { content = ""; look = ""; }
     const W = shape.width, H = shape.height;
     const geo = `<div class="e3-geo">
         ${[["x", "X", (item.x * W) / 100, W], ["y", "Y", (item.y * H) / 100, H], ["w", "Š", (item.w * W) / 100, W], ["h", "V", (item.h * H) / 100, H]].map(([p, l, v, max]) => `<label class="e3-geo-f"><span title="${{ x: "Vzdálenost zleva", y: "Vzdálenost shora", w: "Šířka", h: "Výška" }[p]}">${l}</span>${this._e3Num(p, v, { min: p === "w" || p === "h" ? 1 : 0, max, attr: "data-e3-geo", label: { x: "Zleva", y: "Shora", w: "Šířka", h: "Výška" }[p] })}</label>`).join("")}
@@ -417,9 +439,10 @@ export const editorV3ViewsMixin = {
       return `${header}${this._e3wSections(item)}${this._e3Sec("geo", "Zarovnání a pořadí", arrange)}${this._e3Sec("layers", "Prvky a vrstvy", this._e3LayersHtml(), { hint: count ? String(count) : "" })}`;
     }
     return `${header}
+      ${content ? this._e3Sec("content", this._e3Tr(ENTITY_TYPES.includes(type) ? "Obsah a zdroj dat" : "Obsah"), content, { open: true }) : ""}
       ${look ? this._e3Sec("look", "Vzhled", look, { open: type !== "block" }) : ""}
       ${this._e3Sec("geo", "Poloha a velikost", geo)}
-      ${this._e3Sec("all", "Pokročilé (všechny vlastnosti)", `<div class="e3-legacy">${legacy}</div>`, { open: type === "block" })}
+      ${this._e3Sec("all", "Pokročilé (původní nastavení)", `<p class="e3-empty-note">${e3esc(this._e3Tr("Úplný seznam vlastností. Většinu věcí nastavíte výše; sem sahejte jen pro vzácné volby."))}</p><div class="e3-legacy">${legacy}</div>`, { open: type === "block" })}
       ${this._e3Sec("layers", "Prvky a vrstvy", this._e3LayersHtml(), { hint: count ? String(count) : "" })}`;
   },
 };

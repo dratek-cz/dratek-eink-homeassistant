@@ -25,7 +25,10 @@ const esc = (value) => String(value ?? "").replace(/&/g, "&amp;").replace(/</g, 
 export const VARIANT_STYLE = `
 .e3-vars{flex:0 0 auto;display:flex;align-items:center;gap:8px;min-width:0;padding:6px 12px;background:var(--e3-surface);border-bottom:1px solid var(--e3-line);position:relative;z-index:29}
 .e3-vars-label{font-size:13px;color:var(--e3-text2);white-space:nowrap}
-.e3-vars-tabs{display:flex;gap:6px;overflow-x:auto;min-width:0;flex:1 1 auto;scrollbar-width:thin;padding:2px}
+.e3-vars-tabs{position:absolute;left:12px;top:calc(100% + 4px);z-index:60;display:grid;gap:4px;min-width:220px;max-width:calc(100vw - 24px);padding:8px;border:1px solid var(--e3-line);border-radius:14px;background:var(--e3-surface);box-shadow:0 14px 40px rgba(0,0,0,.25)}
+.e3-vars-tabs[hidden]{display:none}
+.e3-vars-tabs .e3-var{justify-content:flex-start;border-radius:10px}
+.e3-var-current{flex:0 1 auto;min-height:36px;padding:0 10px}
 .e3-var{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;min-height:44px;padding:0 12px;border:1px solid var(--e3-line);border-radius:999px;background:var(--e3-surface);color:var(--e3-text);font:600 13px/1.2 inherit;cursor:pointer;white-space:nowrap}
 .e3-var:hover{border-color:var(--e3-primary)}
 .e3-var.is-on{border-color:var(--e3-primary);box-shadow:0 0 0 2px var(--e3-primary);background:var(--e3-soft)}
@@ -42,7 +45,7 @@ export const VARIANT_STYLE = `
 .e3-vars-menu label{display:grid;gap:4px;font-size:13px;color:var(--e3-text2)}
 .e3-vars-menu p{margin:0;font-size:13px;color:var(--e3-text2);line-height:1.4}
 .e3-vars-menu[hidden]{display:none}
-@media(max-width:699px){.e3-vars{padding:4px 6px}.e3-vars-label{display:none}.e3-vars-note{padding:4px 8px}.e3-vars-note span{flex-basis:140px}}
+@media(max-width:699px){.e3-vars-tabs{left:6px}.e3-vars{padding:4px 6px}.e3-vars-label{display:none}.e3-vars-note{padding:4px 8px}.e3-vars-note span{flex-basis:140px}}
 `;
 
 export const editorVariantsMixin = {
@@ -221,6 +224,7 @@ export const editorVariantsMixin = {
       this._variantEnter(view);
     } else return;
     this._variantMenuOpen = false;
+    this._variantListOpen = false;
     this._templateSaveResult = null;
     this._e3PreciseCache = null;
     this._render();
@@ -268,8 +272,14 @@ export const editorVariantsMixin = {
     if (view && template && !template.user_created && template.id !== "blank") {
       note += ` ${L({ cs: "Úpravy hotové šablony platí pro tento displej. Pro další displeje ji uložte jako vlastní šablonu (Uložit).", en: "Changes to a ready-made template apply to this display. Save it as your own template (Save) to use it on others." })}`;
     }
-    return `<div class="e3-vars" data-variant-bar><style>${VARIANT_STYLE}</style><span class="e3-vars-label">${esc(L({ cs: "Barevná varianta", en: "Colour variant" }))}</span>
-        <div class="e3-vars-tabs" data-scroll-key="e3-vars" role="group" aria-label="${esc(L({ cs: "Barevná varianta", en: "Colour variant" }))}">${["base", ...VARIANT_KEYS].map(tab).join("")}</div>
+    const curKey = view || "base";
+    const listOpen = Boolean(this._variantListOpen);
+    const curLabel = L(NAMES[curKey].s);
+    const label = L({ cs: "Barevná varianta", en: "Colour variant" });
+    const toggle = `<button type="button" class="e3-var e3-var-current ${view ? "is-on" : ""}" data-variant-act="list" aria-haspopup="listbox" aria-expanded="${listOpen}" title="${esc(L({ cs: "Barevná varianta: změnit, jak se šablona vykreslí pro jiné barevnosti displeje", en: "Colour variant: change how the template looks on other display colour sets" }))}">${DOTS[curKey] ? `<span class="e3-var-dots" aria-hidden="true">${DOTS[curKey].map((c) => `<i style="--c:${c}"></i>`).join("")}</span>` : ""}<span>${esc(curLabel)}</span>${modified ? `<span class="e3-var-mark">${esc(L({ cs: "upraveno", en: "edited" }))}</span>` : ""}<ha-icon icon="mdi:chevron-down" aria-hidden="true"></ha-icon></button>`;
+    return `<div class="e3-vars" data-variant-bar><style>${VARIANT_STYLE}</style><span class="e3-vars-label">${esc(label)}</span>
+        ${toggle}
+        <div class="e3-vars-tabs" data-scroll-key="e3-vars" role="group" aria-label="${esc(label)}" ${listOpen ? "" : "hidden"}>${["base", ...VARIANT_KEYS].map(tab).join("")}</div>
         ${view ? `<button type="button" class="e3-var e3-var-more" data-variant-act="menu" aria-haspopup="menu" aria-expanded="${Boolean(this._variantMenuOpen)}" title="${esc(L({ cs: "Možnosti varianty", en: "Variant options" }))}" aria-label="${esc(L({ cs: "Možnosti varianty", en: "Variant options" }))}"><ha-icon icon="mdi:dots-vertical"></ha-icon></button>` : ""}
         ${menu}</div>${note ? `<div class="e3-vars-note" role="status"><span>${esc(note)}</span>${view && view !== mine && mine ? `<button type="button" data-variant="${mine}">${esc(L({ cs: "Přejít na variantu displeje", en: "Go to this display's variant" }))}</button>` : ""}</div>` : ""}`;
   },
@@ -279,16 +289,27 @@ export const editorVariantsMixin = {
     shell.dataset.variantBound = "1";
     shell.addEventListener("click", (event) => {
       const tab = event.target.closest?.("[data-variant]");
-      if (tab) { this._variantAction("switch", tab.dataset.variant); return; }
+      if (tab) { this._variantListOpen = false; this._variantAction("switch", tab.dataset.variant); return; }
       const act = event.target.closest?.("[data-variant-act]");
       if (act) {
-        if (act.dataset.variantAct === "menu") {
+        if (act.dataset.variantAct === "list") {
+          this._variantListOpen = !this._variantListOpen;
+          const list = shell.querySelector(".e3-vars-tabs");
+          if (list) list.hidden = !this._variantListOpen;
+          act.setAttribute("aria-expanded", String(this._variantListOpen));
+        } else if (act.dataset.variantAct === "menu") {
           this._variantMenuOpen = !this._variantMenuOpen;
           const menu = shell.querySelector("[data-variant-menu]");
           if (menu) menu.hidden = !this._variantMenuOpen;
           act.setAttribute("aria-expanded", String(this._variantMenuOpen));
         } else this._variantAction(act.dataset.variantAct);
         return;
+      }
+      if (this._variantListOpen && !event.target.closest?.(".e3-vars-tabs")) {
+        this._variantListOpen = false;
+        const list = shell.querySelector(".e3-vars-tabs");
+        if (list) list.hidden = true;
+        shell.querySelector('[data-variant-act="list"]')?.setAttribute("aria-expanded", "false");
       }
       if (this._variantMenuOpen && !event.target.closest?.("[data-variant-menu]")) {
         this._variantMenuOpen = false;

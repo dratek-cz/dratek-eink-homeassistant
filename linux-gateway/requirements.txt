@@ -1,0 +1,6 @@
+# Runtime dependencies of the service (installed into its own virtualenv).
+# Ranges, not pins: the Raspberry Pi OS (Debian 13) ships bleak 0.22.3 and the
+# integration was exercised with that line only.
+aiohttp>=3.9,<4
+bleak>=0.22,<1
+zeroconf>=0.130,<1

@@ -1,5 +1,10 @@
 import { batteryChip, signalChip, batteryState, signalState, batteryIcon, signalIcon } from "./panel-status-icons.js?v=redesign-22";
-import { CURRENT_GATEWAY_FIRMWARES } from "./panel-constants.js?v=1.1.0";
+import { CURRENT_GATEWAY_FIRMWARES } from "./panel-constants.js?v=1.1.1-beta.1";
+import { registerRedesignStrings } from "./panel-i18n-redesign.js?v=redesign-22-cp1";
+
+// Klíč čipu, pod kterým se hlásí DRATEK Gateway PRO (Raspberry Pi). Stejný jako
+// PRO_CHIP v routing.py. Není v GATEWAY_BOARDS: PRO se neflashuje přes USB.
+export const PRO_CHIP = "dratekpro";
 
 // Desky, na které umíme nahrát gateway firmware. Klíč `chip` musí sedět
 // s FLASH_PROFILES v gateway.py, jinak backend flash odmítne.
@@ -58,6 +63,21 @@ const BOARD_PREVIEWS = {
       <text x="58" y="161" text-anchor="middle" font-size="11" font-weight="700" fill="#3b4045" font-family="Arial,sans-serif" transform="rotate(90 58 157)">ESP32-S3</text>
     </g>
   </svg>`,
+  // DRATEK Gateway PRO: statická důvěryhodná šablona z gateway-pro.svg. Nikdy se
+  // nebere z odpovědi gatewaye.
+  dratekpro: `<svg xmlns="http://www.w3.org/2000/svg" class="board-preview" viewBox="0 0 200 116" role="img" aria-label="DRATEK Gateway PRO na Raspberry Pi 3">
+ <rect x="17" y="9" width="161" height="99" rx="8" fill="#132f2b" opacity=".18"/>
+ <rect x="17" y="6" width="161" height="99" rx="8" fill="#197757" stroke="#11513c"/>
+ <g stroke="#70b58e" stroke-width=".8" fill="none"><path d="M37 24v11l15 15v20l16 16h37l9-9h37M45 24v10l13 13v20l13 13h31l11-11h38M128 25v14l-10 10v12h34M132 25v14l-8 9v9h28M30 43v18l15 15v19"/></g>
+ <g fill="#18312d" stroke="#dfc889" stroke-width="2"><circle cx="25" cy="14" r="3.3"/><circle cx="25" cy="97" r="3.3"/><circle cx="134" cy="14" r="3.3"/><circle cx="134" cy="97" r="3.3"/></g>
+ <rect x="32" y="9" width="96" height="13" rx="1" fill="#18252b"/>
+ <path d="M34 13h94M34 18h94" stroke="#edc667" stroke-width="2.6" stroke-dasharray="2.3 2.4"/>
+ <g fill="#202c33" stroke="#9ba99d"><rect x="65" y="32" width="36" height="36" rx="2"/><rect x="34" y="36" width="16" height="20"/><rect x="116" y="36" width="16" height="17"/></g>
+ <g fill="#d2dce0" stroke="#63737d"><rect x="149" y="9" width="35" height="26" rx="2"/><rect x="149" y="40" width="35" height="26" rx="2"/><rect x="144" y="72" width="40" height="29" rx="2"/><rect x="29" y="94" width="17" height="13"/><rect x="59" y="89" width="31" height="18"/><rect x="13" y="59" width="13" height="21"/></g>
+ <path d="M179 11v22m0 9v22m0 10v25" stroke="#82929e" stroke-width="4"/>
+ <g font-family="Arial,sans-serif" text-anchor="middle" fill="white" font-weight="700"><text x="83" y="54" font-size="12">PRO</text><text x="87" y="82" font-size="9" letter-spacing="1">DRATEK</text></g>
+ <circle cx="25" cy="27" r="2" fill="#d4fc65"/><circle cx="25" cy="33" r="2" fill="#ff976b"/>
+</svg>`,
 };
 
 // Pojistka proti zaseknuté gatewayi (gateway_watchdog.py). Klíčem je česká věta,
@@ -509,6 +529,7 @@ export const gatewayMixin = {
         type: "dratek_eink/gateways/add",
         name: this._gatewayForm.name,
         host: this._gatewayForm.host,
+        ...(this._gatewayForm.token ? { token: this._gatewayForm.token } : {}),
       });
       await this._loadGateways(false);
       this._gatewayResult = { ok: true, message: `Gateway ${result.gateway.name} uložena.` };
@@ -551,11 +572,38 @@ export const gatewayMixin = {
   async _addDiscoveredGateway(index) {
     const discovered = this._gatewayDiscovery[Number(index)];
     if (!discovered || this._matchingStoredGateway(discovered)) return;
+    // Nalezená gateway nemusí poslouchat na portu 80 (DRATEK Gateway PRO: 8080).
+    const base = discovered.host || discovered.server;
+    const port = Number(discovered.port);
+    const token = (this.shadowRoot.querySelector(`[data-gw-found-token="${Number(index)}"]`)?.value || "").trim();
     this._gatewayForm = {
       name: discovered.name || "DRATEK eInk gateway",
-      host: discovered.host || discovered.server,
+      host: Number.isFinite(port) && port > 0 && port !== 80 ? `${base}:${port}` : base,
+      token,
     };
     await this._addGateway();
+  },
+
+  // Spárování DRATEK Gateway PRO: token se jen odešle do HA a uloží se tam. Zpět
+  // do panelu se nevrací nikdy (gatewaye mají jen příznak has_token).
+  async _setGatewayToken(gatewayId) {
+    const input = this.shadowRoot.querySelector(`[data-gateway-token-input="${gatewayId}"]`);
+    const token = (input?.value || "").trim();
+    if (!this._hass || !gatewayId || !token || this._gatewayBusy) return;
+    this._gatewayBusy = true;
+    this._render();
+    try {
+      const result = await this._hass.callWS({ type: "dratek_eink/gateways/set_token", gateway_id: gatewayId, token });
+      this._gateways = this._gateways.map((gateway) => gateway.id === gatewayId ? result.gateway : gateway);
+      this._gatewayResult = { ok: true, message: "Gateway byla spárována." };
+    } catch (err) {
+      this._gatewayResult = { ok: false, error: this._message(err) };
+    } finally {
+      if (input) input.value = "";
+      this._gatewayBusy = false;
+      this._render();
+      this._paint();
+    }
   },
 
   async _loadSerialPorts() {
@@ -837,8 +885,84 @@ export const gatewayMixin = {
 
   // "Obnovit stav" sits at the right of the page head (Připojení), like in the mockup.
   _boardPreviewFor(chip) {
-    const key = String(chip || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+    const key = this._gatewayChipKey(chip);
     return BOARD_PREVIEWS[key] || BOARD_PREVIEWS.esp32;
+  },
+
+  // Jeden způsob, jak z čehokoli (řetězec, uložená gateway, nalezená gateway,
+  // status) získat klíč čipu: malá písmena bez interpunkce, takže "DRATEK-PRO"
+  // i "dratek_pro" dají `dratekpro`. Starší uložená gateway bez čipu je ESP.
+  _gatewayChipKey(source) {
+    const raw = source && typeof source === "object"
+      ? (source.status?.chip || source.chip || source.board || source.discovery?.chip || "")
+      : source;
+    return String(raw || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+  },
+
+  _isProGateway(source) {
+    return this._gatewayChipKey(source) === PRO_CHIP;
+  },
+
+  _gatewayProductName(source) {
+    return this._isProGateway(source) ? "DRATEK Gateway PRO" : "DRATEK eInk gateway";
+  },
+
+  // Úlohy fronty, které nesou práci této gatewaye. Zdroj pravdy o frontě je
+  // fronta v HA (resource je `gateway@<adresa>`, u starších tras `gateway:<id>`).
+  _gatewayJobs(gateway) {
+    const status = gateway?.status || {};
+    const keys = new Set([`gateway:${String(gateway?.id || "")}`]);
+    [gateway?.host, status.ip].forEach((value) => {
+      const host = this._normalizeGatewayIdentity(value);
+      if (!host) return;
+      keys.add(`gateway@${host}`);
+      keys.add(`gateway@${host.split(":")[0]}`);
+    });
+    return (this._queue?.jobs || []).filter((job) =>
+      keys.has(String(job.resource || "").toLowerCase()) && ["queued", "writing"].includes(job.status)
+    );
+  },
+
+  // Čísla pro kartu DRATEK Gateway PRO. Co Pi hlásí (active_transfers, queued) je
+  // pravda o jejích slotech; z fronty v HA se přičítají jen úlohy, které ještě
+  // nejsou na Pi (stav "queued"), aby se nic nepočítalo dvakrát.
+  _gatewayProInfo(gateway) {
+    const status = gateway?.status || {};
+    const adapters = Array.isArray(status.adapters) ? status.adapters : [];
+    const num = (value) => (value === null || value === undefined || value === "" ? NaN : Number(value));
+    let max = num(status.current_capacity);
+    if (!(max > 0)) max = num(status.max_parallel);
+    if (!(max > 0)) {
+      const sum = adapters.filter((item) => item.powered).reduce((total, item) => total + (Number(item.capacity) || 0), 0);
+      max = sum > 0 ? sum : NaN;
+    }
+    max = Number.isFinite(max) ? Math.min(10, max) : null;
+    const jobs = this._gatewayJobs(gateway);
+    const running = jobs.filter((job) => job.status === "writing");
+    const haWaiting = jobs.filter((job) => job.status === "queued").length;
+    const connecting = running.filter((job) => job.progress?.phase === "connect" && !(Number(job.progress?.blocks_done) > 0)).length;
+    const piActive = num(status.active_transfers);
+    const piQueued = num(status.queued);
+    const active = Number.isFinite(piActive) ? piActive : running.length;
+    const waiting = (Number.isFinite(piQueued) ? piQueued : 0) + haWaiting;
+    const connectingShown = Math.min(connecting, active);
+    const radioDown = status.ok === true && (status.radio_state === "unavailable" || status.ble_initialized === false || (adapters.length > 0 && !adapters.some((item) => item.powered)));
+    const checked = Number(status.checked_at);
+    return {
+      max,
+      active,
+      transferring: Math.max(0, active - connectingShown),
+      connecting: connectingShown,
+      waiting,
+      radioDown,
+      radioDegraded: status.radio_state === "degraded",
+      capacityReduced: status.capacity_reduced === true && Number.isFinite(max),
+      lastError: String(status.last_error || "").trim(),
+      adapterText: adapters.map((item) => String(item.id || "")).filter(Boolean).join(", "),
+      model: String(status.model || "Raspberry Pi"),
+      version: String(status.service_version || status.firmware || "").trim(),
+      updated: Number.isFinite(checked) && checked > 0 ? new Date(checked * 1000).toLocaleTimeString(this._language === "en" ? "en-GB" : "cs-CZ") : "",
+    };
   },
 
   _renderGatewayRefreshButton() {
@@ -1043,8 +1167,9 @@ export const gatewayMixin = {
       const detail = local ? "Integrované Bluetooth / proxy" : gateway ? (path.host || "Wi-Fi gateway") : "Displej momentálně nemá známou cestu";
       // Hlavička gateway skupiny ukazuje přímo desku, na které gateway běží.
       const hubGateway = gateway ? (this._gateways || []).find((item) => String(item.id) === gatewayId) : null;
-      const hubChip = String(hubGateway?.status?.chip || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+      const hubChip = this._gatewayChipKey(hubGateway);
       const hubBoardPreview = BOARD_PREVIEWS[hubChip] || BOARD_PREVIEWS.esp32;
+      const hubPro = hubChip === PRO_CHIP;
       // Hlavička nese stav trasy, ne návod. Výzva k přetažení se ukáže až při
       // vlastním tažení (.is-drag-over) a v prázdné skupině, kde má co dělat.
       // Skupina může vzniknout i z trasy, kterou hlásí displej, aniž by ta gateway
@@ -1067,7 +1192,7 @@ export const gatewayMixin = {
       return `<section class="connection-group ${gateway ? "is-gateway" : local ? "is-local" : "is-unavailable"}" ${gatewayId ? `data-topology-gateway="${this._escape(gatewayId)}"` : ""}>
         <div class="connection-hub">
           <span class="connection-hub-icon ${gateway ? "is-board" : ""}">${gateway ? hubBoardPreview : `<ha-icon icon="${local ? "mdi:home-assistant" : "mdi:lan-disconnect"}"></ha-icon>`}</span>
-          <div class="connection-hub-copy"><small>${gateway ? "DRATEK gateway" : local ? "Home Assistant" : "Nedostupné"}</small><strong>${this._escape(name)}</strong><span class="connection-hub-meta">${hubMeta}</span>${gatewayId ? `<span class="connection-hub-drop"><ha-icon icon="mdi:tray-arrow-down"></ha-icon>Pustit sem displej</span>` : ""}</div>
+          <div class="connection-hub-copy"><small>${gateway ? (hubPro ? "DRATEK Gateway PRO" : "DRATEK gateway") : local ? "Home Assistant" : "Nedostupné"}</small><strong>${this._escape(name)}</strong><span class="connection-hub-meta">${hubMeta}</span>${gatewayId ? `<span class="connection-hub-drop"><ha-icon icon="mdi:tray-arrow-down"></ha-icon>Pustit sem displej</span>` : ""}</div>
           <span class="connection-count" title="${hubCountLabel}">${group.devices.length}</span>
         </div>
         <div class="connection-bus" aria-hidden="true"><span></span></div>
@@ -1299,7 +1424,7 @@ export const gatewayMixin = {
       const count = group.devices.length;
       // Gateway ukazuje skutecny nahled desky (stejny jako karta v Gatewaye),
       // lokalni BLE nema desku, ta zustava na ikonce Home Assistantu.
-      const hubChip = String(gatewayObj?.status?.chip || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+      const hubChip = this._gatewayChipKey(gatewayObj);
       const hubBoardArt = local ? "" : (BOARD_PREVIEWS[hubChip] || BOARD_PREVIEWS.esp32);
       const hubVisual = local
         ? `<foreignObject class="gwmap-hub-icon-slot" x="-16" y="-16" width="32" height="32"><div xmlns="http://www.w3.org/1999/xhtml" class="gwmap-hub-icon"><ha-icon icon="mdi:home-assistant"></ha-icon></div></foreignObject>`
@@ -1604,9 +1729,17 @@ export const gatewayMixin = {
       const otaLabel = currentFirmware ? "Aktuální" : otaReady ? "Aktualizovat" : "Vyžaduje USB";
       const editing = this._editingGatewayId === gateway.id;
       const wifiRssi = Number(status.wifi_rssi);
-      const chip = String(status.chip || "ESP32").toUpperCase().replace("ESP32S3", "ESP32-S3");
-      // Náhled desky se řídí čipem hlášeným firmwarem; neznámý čip spadne na ESP32.
-      const boardChip = String(status.chip || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+      const pro = this._isProGateway(gateway);
+      const proInfo = pro ? this._gatewayProInfo(gateway) : null;
+      // Bez (správného) tokenu služba na Pi odpovídá jen identitou a nic neprovede.
+      const proNeedsToken = pro && (status.unauthorized === true || (online && status.auth_required === true && status.authorized === false));
+      const proTokenForm = proNeedsToken
+        ? `<div class="gw-pro-pair"><p class="gateway-note is-warn"><ha-icon icon="mdi:key-outline"></ha-icon><span><b>${status.unauthorized ? "Párovací token nesedí." : "Gateway čeká na spárování."}</b> Zadejte token ze služby na Raspberry Pi.</span></p><div class="gw-rename-row"><input type="password" autocomplete="off" data-gateway-token-input="${this._escape(gateway.id)}" placeholder="Párovací token" aria-label="Párovací token"><button type="button" class="studio-btn is-primary-soft" data-gateway-token-save="${this._escape(gateway.id)}" ${this._gatewayBusy ? "disabled" : ""}>Spárovat</button></div></div>`
+        : "";
+      const chip = pro ? "DRATEK Gateway PRO" : String(status.chip || "ESP32").toUpperCase().replace("ESP32S3", "ESP32-S3");
+      // Náhled desky se řídí čipem hlášeným firmwarem (nebo nalezeným čipem);
+      // neznámý čip spadne na ESP32.
+      const boardChip = this._gatewayChipKey(gateway);
       const boardPreview = BOARD_PREVIEWS[boardChip] || BOARD_PREVIEWS.esp32;
       const webUrl = this._gatewayWebUrl(gateway);
       const displays = this._gatewayConnectedDisplays(gateway);
@@ -1648,16 +1781,22 @@ export const gatewayMixin = {
           <span class="gw-ico"><ha-icon icon="mdi:router-wireless"></ha-icon></span>
           <div class="gw-name">${editing
             ? `<div class="gateway-name-edit"><input data-gateway-name-input="${this._escape(gateway.id)}" value="${this._escape(this._gatewayNameDraft)}"><button class="icon-btn" data-gateway-name-save="${this._escape(gateway.id)}" title="Uložit název"><ha-icon icon="mdi:check"></ha-icon></button><button class="icon-btn secondary" data-gateway-name-cancel title="Zrušit"><ha-icon icon="mdi:close"></ha-icon></button></div>`
+            : pro
+            ? `<h3>${this._escape(chip)}</h3><span>${this._escape(gateway.name)} · ${this._escape(proInfo.model)}</span><span class="gw-pro-line">${this._escape([status.ip || gateway.host || status.hostname || "", proInfo.adapterText].filter(Boolean).join(" · "))}</span>`
             : `<h3>${this._escape(gateway.name)}</h3><span>${this._escape(chip)} · ${this._escape(status.ip || gateway.host || status.hostname || "")}</span>`}</div>
           <span class="studio-chip ${chipTone}"><ha-icon icon="mdi:${chipIcon}"></ha-icon>${stateText}</span>
         </header>
-        ${this._renderGatewayWatchdogNote(watch)}
-        ${!online && !unknown && !restarting
+        ${pro ? "" : this._renderGatewayWatchdogNote(watch)}
+        ${pro && !online && !unknown
+          ? `<p class="gateway-note is-bad"><ha-icon icon="mdi:router-wireless-off"></ha-icon><span><b>Služba na Raspberry Pi se nehlásí.</b> Zkontrolujte, že Pi běží, je v síti a že je spuštěná služba DRATEK Gateway.</span></p>`
+          : pro
+          ? `<div class="gw-meta gw-pro-meta"><span><ha-icon icon="mdi:progress-upload"></ha-icon>${proInfo.max ? `Přenáší ${proInfo.transferring} z ${proInfo.max}` : `Přenáší ${proInfo.transferring}`}</span><span><ha-icon icon="mdi:timer-sand"></ha-icon>Čeká ${proInfo.waiting}</span>${proInfo.connecting ? `<span><ha-icon icon="mdi:bluetooth-connect"></ha-icon>Připojuje ${proInfo.connecting}</span>` : ""}${proInfo.radioDown ? `<span class="gw-pro-bad"><ha-icon icon="mdi:bluetooth-off"></ha-icon>Rádio nedostupné</span>` : proInfo.radioDegraded ? `<span class="gw-pro-warn"><ha-icon icon="mdi:bluetooth-audio"></ha-icon>Rádio zpomalené</span>` : ""}${proInfo.capacityReduced ? `<span class="gw-pro-warn"><ha-icon icon="mdi:arrow-collapse-down"></ha-icon>Kapacita snížena na ${proInfo.max}</span>` : ""}${proInfo.lastError ? `<span class="gw-pro-bad" title="${this._escape(proInfo.lastError)}"><ha-icon icon="mdi:alert-outline"></ha-icon>Chyba: ${this._escape(proInfo.lastError.slice(0, 60))}</span>` : ""}${proInfo.updated ? `<span><ha-icon icon="mdi:clock-outline"></ha-icon>Aktualizováno ${this._escape(proInfo.updated)}</span>` : ""}${proInfo.version ? `<span><ha-icon icon="mdi:tag-outline"></ha-icon>Verze služby ${this._escape(proInfo.version)}</span>` : ""}</div>${proTokenForm}${online && !proNeedsToken ? `<div class="gw-pro-actions"><button type="button" class="studio-btn is-primary-soft" data-gateway-scan="${this._escape(gateway.id)}" ${this._gatewayBusy ? "disabled" : ""}><ha-icon icon="mdi:radar"></ha-icon>Vyhledat displeje</button></div>` : ""}`
+          : !online && !unknown && !restarting
           ? `<p class="gateway-note is-bad"><ha-icon icon="mdi:router-wireless-off"></ha-icon><span><b>Gateway se nehlásí.</b> Zkontrolujte, že je zapojená do napájení (svítí LED). Po zapojení se připojí sama do 1 minuty.</span></p>`
           : `<div class="gw-meta"><span><ha-icon icon="mdi:monitor"></ha-icon>Obsluhuje ${metaDisplays}</span><span class="gw-meta-st">${signalChip(wifiRssi)}</span>${this._formatGatewayUptime(status.uptime_ms) === "-" ? "" : `<span><ha-icon icon="mdi:clock-outline"></ha-icon>Běží ${this._escape(this._formatGatewayUptime(status.uptime_ms))}</span>`}${activeJob ? `<span class="gw-busy"><ha-icon icon="mdi:progress-upload"></ha-icon>${this._escape(routingText)}</span>` : ""}</div>`}${online && displayNames ? `<p class="gw-names"><ha-icon icon="mdi:tablet-dashboard"></ha-icon>${this._escape(displayNames)}${displays.length > 3 ? ` +${displays.length - 3}` : ""}</p>` : ""}
-        ${needsUpdate ? `<div class="gw-update"><span><b>Je dostupná aktualizace</b><small>Verze ${this._escape(updateFrom)} → ${this._escape(updateTo)}</small></span><button type="button" class="studio-btn" data-gateway-ota="${this._escape(gateway.id)}" ${this._gatewayBusy || !otaReady ? "disabled" : ""}>${otaReady ? "Aktualizovat" : "Vyžaduje USB"}</button></div>` : ""}
-        ${this._renderGatewayWatchdog(gateway, watch)}
-        <details class="gateway-diagnostics"><summary><ha-icon icon="mdi:information-outline"></ha-icon>Technické informace<ha-icon class="gateway-diagnostics-caret" icon="mdi:chevron-down"></ha-icon></summary><div class="gateway-diagnostic-grid"><span class="${webUrl ? "has-action" : ""}"><ha-icon icon="mdi:ip-network-outline"></ha-icon><div><small>IP adresa</small><strong>${this._escape(status.ip || gateway.host || "-")}</strong></div>${webUrl ? `<button class="gateway-fact-open" data-gateway-open="${this._escape(webUrl)}" title="Otevřít web gatewaye" aria-label="Otevřít web gatewaye"><ha-icon icon="mdi:open-in-new"></ha-icon></button>` : ""}</span><span><ha-icon icon="mdi:memory"></ha-icon><div><small>Firmware</small><strong>${this._escape(status.firmware || "-")}${currentFirmware ? `<ha-icon class="gateway-fact-ok" icon="mdi:check-decagram" title="Aktuální firmware"></ha-icon>` : ""}</strong></div></span><span><ha-icon icon="mdi:timer-outline"></ha-icon><div><small>Doba běhu</small><strong>${this._formatGatewayUptime(status.uptime_ms)}</strong></div></span><span><ha-icon icon="mdi:bluetooth"></ha-icon><div><small>BLE</small><strong>${status.ble_initialized === true ? "Aktivní" : status.ble_initialized === false ? "Čeká" : "-"}</strong></div></span><span><ha-icon icon="mdi:wifi-alert"></ha-icon><div><small>Výpadky Wi-Fi</small><strong>${this._escape(status.wifi_disconnect_count ?? "-")}</strong></div></span><span><ha-icon icon="mdi:chip"></ha-icon><div><small>Volná paměť</small><strong>${this._escape(status.free_heap ?? "-")}</strong></div></span><span><ha-icon icon="mdi:restart"></ha-icon><div><small>Restart</small><strong>${this._escape(status.reset_reason || "-")}</strong></div></span></div><div class="gateway-icon-actions">
+        ${needsUpdate && !pro ? `<div class="gw-update"><span><b>Je dostupná aktualizace</b><small>Verze ${this._escape(updateFrom)} → ${this._escape(updateTo)}</small></span><button type="button" class="studio-btn" data-gateway-ota="${this._escape(gateway.id)}" ${this._gatewayBusy || !otaReady ? "disabled" : ""}>${otaReady ? "Aktualizovat" : "Vyžaduje USB"}</button></div>` : ""}
+        ${pro ? "" : this._renderGatewayWatchdog(gateway, watch)}
+        <details class="gateway-diagnostics"><summary><ha-icon icon="mdi:information-outline"></ha-icon>${pro ? "Diagnostika" : "Technické informace"}<ha-icon class="gateway-diagnostics-caret" icon="mdi:chevron-down"></ha-icon></summary>${pro ? `<div class="gateway-diagnostic-grid"><span class="${webUrl ? "has-action" : ""}"><ha-icon icon="mdi:ip-network-outline"></ha-icon><div><small>IP adresa</small><strong>${this._escape(status.ip || gateway.host || "-")}</strong></div></span><span><ha-icon icon="mdi:tag-outline"></ha-icon><div><small>Verze služby</small><strong>${this._escape(proInfo.version || "-")}</strong></div></span><span><ha-icon icon="mdi:timer-outline"></ha-icon><div><small>Doba běhu</small><strong>${this._formatGatewayUptime(status.uptime_ms)}</strong></div></span><span><ha-icon icon="mdi:bluetooth"></ha-icon><div><small>Rádio</small><strong>${proInfo.radioDown ? "Nedostupné" : status.ble_initialized === true ? "Aktivní" : "-"}</strong></div></span><span><ha-icon icon="mdi:raspberry-pi"></ha-icon><div><small>Model</small><strong>${this._escape(proInfo.model)}</strong></div></span><span><ha-icon icon="mdi:swap-horizontal"></ha-icon><div><small>Souběžné přenosy</small><strong>${proInfo.max ? `${proInfo.active} / ${proInfo.max}` : "-"}</strong></div></span></div>` : `<div class="gateway-diagnostic-grid"><span class="${webUrl ? "has-action" : ""}"><ha-icon icon="mdi:ip-network-outline"></ha-icon><div><small>IP adresa</small><strong>${this._escape(status.ip || gateway.host || "-")}</strong></div>${webUrl ? `<button class="gateway-fact-open" data-gateway-open="${this._escape(webUrl)}" title="Otevřít web gatewaye" aria-label="Otevřít web gatewaye"><ha-icon icon="mdi:open-in-new"></ha-icon></button>` : ""}</span><span><ha-icon icon="mdi:memory"></ha-icon><div><small>Firmware</small><strong>${this._escape(status.firmware || "-")}${currentFirmware ? `<ha-icon class="gateway-fact-ok" icon="mdi:check-decagram" title="Aktuální firmware"></ha-icon>` : ""}</strong></div></span><span><ha-icon icon="mdi:timer-outline"></ha-icon><div><small>Doba běhu</small><strong>${this._formatGatewayUptime(status.uptime_ms)}</strong></div></span><span><ha-icon icon="mdi:bluetooth"></ha-icon><div><small>BLE</small><strong>${status.ble_initialized === true ? "Aktivní" : status.ble_initialized === false ? "Čeká" : "-"}</strong></div></span><span><ha-icon icon="mdi:wifi-alert"></ha-icon><div><small>Výpadky Wi-Fi</small><strong>${this._escape(status.wifi_disconnect_count ?? "-")}</strong></div></span><span><ha-icon icon="mdi:chip"></ha-icon><div><small>Volná paměť</small><strong>${this._escape(status.free_heap ?? "-")}</strong></div></span><span><ha-icon icon="mdi:restart"></ha-icon><div><small>Restart</small><strong>${this._escape(status.reset_reason || "-")}</strong></div></span></div>`}<div class="gateway-icon-actions">
             ${iconAction("scan", "mdi:radar", "Spustit BLE scan", "", this._gatewayBusy)}
             ${iconAction("rename", "mdi:pencil-outline", "Přejmenovat gateway", "", this._gatewayBusy || editing)}
             ${iconAction("refresh", "mdi:refresh", "Načíst stav gatewaye", "", this._gatewayBusy)}
@@ -1678,3 +1817,46 @@ export const gatewayMixin = {
     return `<table><thead><tr><th>Adresa</th><th>Nazev</th><th>RSSI</th><th>DRATEK</th></tr></thead><tbody>${devices.map((device) => `<tr><td>${this._escape(device.address || "")}</td><td>${this._escape(device.name || "")}</td><td>${this._escape(device.rssi ?? "")}</td><td>${device.dratek ? "ano" : "ne"}</td></tr>`).join("")}</tbody></table>`;
   },
 };
+
+// Texty karty a průvodce pro DRATEK Gateway PRO (Raspberry Pi). Panel je psaný
+// česky; anglicky se vykresluje přes tyto slovníky.
+registerRedesignStrings({
+  "DRATEK Gateway PRO": "DRATEK Gateway PRO",
+  "DRATEK Gateway PRO · Raspberry Pi": "DRATEK Gateway PRO · Raspberry Pi",
+  "Diagnostika": "Diagnostics",
+  "Vyhledat displeje": "Find displays",
+  "Rádio nedostupné": "Radio unavailable",
+  "Rádio zpomalené": "Radio degraded",
+  "Vyhledat v síti": "Find on the network",
+  "Token ze služby na Raspberry Pi": "Token from the service on the Raspberry Pi",
+  "Párovací token nesedí.": "The pairing token does not match.",
+  "Gateway čeká na spárování.": "The gateway is waiting to be paired.",
+  "Zadejte token ze služby na Raspberry Pi.": "Enter the token from the service on the Raspberry Pi.",
+  "Párovací token": "Pairing token",
+  "Spárovat": "Pair",
+  "Gateway byla spárována.": "The gateway has been paired.",
+  "Souběžné přenosy": "Concurrent transfers",
+  "Verze služby": "Service version",
+  "Rádio": "Radio",
+  "Aktivní": "Active",
+  "Nedostupné": "Unavailable",
+  "Služba na Raspberry Pi se nehlásí.": "The service on the Raspberry Pi is not answering.",
+  "Zkontrolujte, že Pi běží, je v síti a že je spuštěná služba DRATEK Gateway.": "Check that the Pi is running, is on the network and that the DRATEK Gateway service is started.",
+  "Samostatná brána na Raspberry Pi s ethernetem. Zapisuje na více displejů současně a nahrazuje ruční rozdělování.": "A standalone gateway on a Raspberry Pi with Ethernet. It writes to several displays at once, so there is no manual splitting.",
+  "Nainstalujte službu na Raspberry Pi podle návodu.": "Install the service on the Raspberry Pi following the guide.",
+  "Pi musí být ve stejné síti jako Home Assistant.": "The Pi must be on the same network as Home Assistant.",
+  "Pak ji vyhledejte v síti, nebo zadejte adresu ručně.": "Then find it on the network or enter its address by hand.",
+  "Přidat ručně": "Add manually",
+  "Návod instalace služby": "Service installation guide",
+  "Bez USB a bez Wi-Fi nastavení: nahrávání firmwaru ani Web Serial se u této brány nepoužívá.": "No USB and no Wi-Fi setup: firmware flashing and Web Serial are not used for this gateway.",
+  "Brána na Raspberry Pi pro dávky displejů. Službu instalujete na Pi, ne přes USB.": "A Raspberry Pi gateway for batches of displays. You install the service on the Pi, not over USB.",
+}, [
+  [/^Přenáší (\d+) z (\d+)$/, (_m, a, b) => `Transferring ${a} of ${b}`],
+  [/^Přenáší (\d+)$/, (_m, a) => `Transferring ${a}`],
+  [/^Čeká (\d+)$/, (_m, n) => `Waiting ${n}`],
+  [/^Připojuje (\d+)$/, (_m, n) => `Connecting ${n}`],
+  [/^Kapacita snížena na (\d+)$/, (_m, n) => `Capacity reduced to ${n}`],
+  [/^Chyba: (.+)$/, (_m, e) => `Error: ${e}`],
+  [/^Aktualizováno (.+)$/, (_m, t) => `Updated ${t}`],
+  [/^Verze služby (.+)$/, (_m, v) => `Service version ${v}`],
+]);

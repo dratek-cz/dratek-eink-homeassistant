@@ -1,6 +1,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
+// _templateBaseDefinition uses resolveTemplateId (an ES import of templates/index.js, introduced in the 1.1.0 line);
+// the methods are cut out of the module source here, so give them the same name. None of the ids below is an alias.
+globalThis.resolveTemplateId = (id) => id;
 const panel = path.join(__dirname, '../custom_components/dratek_eink/frontend/panel');
 function method(file, name) {
   const source = fs.readFileSync(path.join(panel, file), 'utf8');
@@ -21,6 +24,10 @@ const ctx = {
   _displayTemplateCards() { return [...this._userDisplayTemplates, {id:'shopping', title:'Shopping'}].map(t => ({...t})); },
   _templateBaseDefinition: base,
   _rememberActiveTemplateEditorState() {},
+  _variantRename(variants) { return variants; },
+  _variantSwitch() {},
+  _assignedDisplayTemplates() { return []; },
+  _device() { return { address: 'AA' }; },
   _templateSvgSpecs() { return {shopping: () => [{text: 'real content'}]}; },
   _fourColorTemplateRows(r) { return r; },
 };
@@ -44,4 +51,10 @@ ctx._userDisplayTemplates = [{...user, base_template_id:'user-2'}, {...user, id:
 assert.deepEqual(rows.call(ctx, ctx._userDisplayTemplates[0], 296, 128), []);
 ctx._userDisplayTemplates[1].base_template_id = 'shopping';
 assert.equal(rows.call(ctx, ctx._userDisplayTemplates[0], 296, 128)[0].text, 'real content');
+// A new name typed in the editor header wins over the stored title and is used up by the save.
+ctx._userDisplayTemplates = [{...user}];
+ctx._e3PendingTitle = '  Prejmenovana   sablona ';
+assert.equal(save.call(ctx, {}).title, 'Prejmenovana sablona');
+assert.equal(ctx._e3PendingTitle, '');
+assert.equal(save.call(ctx, {}).title, 'Prejmenovana sablona'); // the rename sticks
 console.log('User template save, legacy cycles, stale previews and derived bases: OK');

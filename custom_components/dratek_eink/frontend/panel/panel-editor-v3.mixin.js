@@ -81,6 +81,12 @@ export const editorV3Mixin = {
     this._templateHistoryLimit = Math.max(Number(this._templateHistoryLimit) || 0, 100);
     this._e3SavedSig = "";
     this._e3ListSig = "";
+    this._e3SaveError = false;
+    this._e3SaveFail = null;
+    this._e3RetryCount = 0;
+    this._e3PendingTitle = "";
+    this._e3Sending = false;
+    this._e3Address = String(this._selectedDeviceAddress || "").toUpperCase();
     this._variantMenuOpen = false;
     this._variantOwner = String(this._activeTemplateEditorStateId?.() || this._selectedDisplayTemplateId || "");
     this._variantOnEditorOpen?.();
@@ -95,15 +101,35 @@ export const editorV3Mixin = {
       return JSON.stringify([
         data.elements, data.adjustments, data.variants, this._templateDesignerViewport,
         this._displayTemplateBindings, this._displayTemplateOptions, this._displayTemplateConfig,
+        String(this._e3PendingTitle || ""),
       ], replacer);
     } catch (_e) { return String(Date.now()); }
   },
 
+  // Stav ukládání: chyba / ukládá se / neuložené změny / koncept uložen / uloženo do Moje šablony.
   _e3StatusInfo() {
-    if (this._e3SaveError) return ["is-bad", "Uložení se nepodařilo – zkuste Uložit"];
-    if (this._e3Saving) return ["is-saving", "Ukládám…"];
+    if (this._e3SaveError) return ["is-bad", "Uložení se nepodařilo – zkusím to znovu"];
+    if (this._e3Sending || this._templateSending) return ["is-saving", "Odesílám na displej…"];
+    if (this._e3Saving || this._e3SavingList) return ["is-saving", "Ukládám…"];
     if (this._e3SavedSig !== undefined && this._e3Sig() !== this._e3SavedSig) return ["is-dirty", "Neuložené změny"];
-    return ["", "Uloženo"];
+    const template = this._e3Template();
+    if (this._e3ListDirty()) return ["is-dirty", "Koncept uložen, šablona ještě není v Moje šablony"];
+    if (this._e3IsBuiltin() && String(this._e3PendingTitle || "").trim()) return ["is-dirty", "Nový název se zapíše po uložení (vznikne vlastní šablona)"];
+    if (template?.user_created) return ["", "Uloženo do Moje šablony"];
+    return ["", "Koncept uložen"];
+  },
+
+  // Něco, co by se zavřením ztratilo (koncept se neuložil, nebo šablona čeká na uložení do seznamu).
+  _e3HasUnsaved() {
+    if (!this._e3Open) return false;
+    if (this._e3SaveError || this._e3Saving || this._e3SavingList) return true;
+    if (this._e3SavedSig !== undefined && this._e3Sig() !== this._e3SavedSig) return true;
+    return this._e3NeedsListSave();
+  },
+
+  // Šablona čeká na zápis do Moje šablony: změněná vlastní, nebo vestavěná s novým názvem (uloží se jako kopie).
+  _e3NeedsListSave() {
+    return this._e3ListDirty() || (this._e3IsBuiltin() && !!String(this._e3PendingTitle || "").trim());
   },
 
   _e3SetStatus() {
@@ -112,9 +138,12 @@ export const editorV3Mixin = {
     const [cls, text] = this._e3StatusInfo();
     node.className = cls;
     node.textContent = this._e3Tr(text);
+    if (this._e3SaveError) node.title = String(this._e3SaveError === true ? "" : this._e3SaveError);
+    else node.removeAttribute("title");
+    this._e3("[data-e3-shell] .e3-title")?.classList.toggle("is-unsaved", this._e3HasUnsaved());
     const dev = this._e3("[data-e3-device-name]");
     if (dev) dev.hidden = false;
-    this._e3("[data-e3-act=save]")?.classList.toggle("is-attn", this._e3ListDirty());
+    this._e3("[data-e3-act=save]")?.classList.toggle("is-attn", this._e3NeedsListSave());
   },
 
   _e3ListDirty() {
@@ -132,38 +161,108 @@ export const editorV3Mixin = {
     this._e3Timer = window.setTimeout(() => this._e3Autosave(), 2000);
   },
 
+  _e3ErrText(err) {
+    try { return String((this._message ? this._message(err) : (err?.message || err)) || "") || "?"; } catch (_e) { return "?"; }
+  },
+
+  // Zapíše koncept a vyhodí chybu, pokud se neuložil (false z _saveDisplayTemplateDraft = nic se neodeslalo).
+  async _e3PersistDraft() {
+    this._rememberActiveTemplateEditorState?.();
+    const result = await this._saveDisplayTemplateDraft?.();
+    if (result === false) throw new Error(this._e3Tr("Koncept se nepodařilo odeslat (chybí spojení s Home Assistantem nebo displej)."));
+    return true;
+  },
+
+  // Po chybě zkus uložit znovu (2 s, 4 s, 8 s … nejvýše 30 s), dokud je editor otevřený.
+  _e3ScheduleRetry() {
+    if (!this._e3Open) return;
+    window.clearTimeout(this._e3Timer);
+    const attempt = Math.min(Number(this._e3RetryCount) || 0, 4);
+    this._e3RetryCount = (Number(this._e3RetryCount) || 0) + 1;
+    this._e3Timer = window.setTimeout(() => this._e3Autosave(), Math.min(30000, 2000 * 2 ** attempt));
+  },
+
   async _e3Autosave() {
     window.clearTimeout(this._e3Timer);
     this._e3Timer = null;
     if (!this._e3Open || this._e3Saving) return;
     if (this._e3Drag) { this._e3Timer = window.setTimeout(() => this._e3Autosave(), 1000); return; }
     const sig = this._e3Sig();
-    if (sig === this._e3SavedSig) return;
+    if (sig === this._e3SavedSig && !this._e3SaveError) return;
     this._e3Saving = true;
     this._e3SetStatus();
+    let failure = null;
     try {
-      this._rememberActiveTemplateEditorState?.();
-      await this._saveDisplayTemplateDraft?.();
-      this._e3SavedSig = sig;
-      this._e3SaveError = false;
-    } catch (_err) {
-      this._e3SaveError = true;
+      await this._e3PersistDraft();
+    } catch (err) {
+      failure = err;
     }
     this._e3Saving = false;
+    if (failure) {
+      this._e3SaveError = this._e3ErrText(failure);
+      this._e3ScheduleRetry();
+    } else {
+      this._e3SavedSig = sig;
+      this._e3SaveError = false;
+      this._e3RetryCount = 0;
+    }
     this._e3SetStatus();
-    if (this._e3Open && !this._e3SaveError && this._e3Sig() !== this._e3SavedSig) this._e3Timer = window.setTimeout(() => this._e3Autosave(), 1500);
+    if (!failure && this._e3Open && this._e3Sig() !== this._e3SavedSig) this._e3Timer = window.setTimeout(() => this._e3Autosave(), 1500);
   },
 
-  // Zapíše koncept hned (Zpět / Hotovo / zavření); nikdy nevyhodí chybu.
-  async _e3FlushDraft() {
+  // Zapíše koncept hned (Zpět / Hotovo / zavření / opuštění stránky). Nevyhazuje chybu, vrací true jen při skutečném uložení.
+  async _e3FlushDraft({ onlyIfDirty = false } = {}) {
     window.clearTimeout(this._e3Timer);
     this._e3Timer = null;
+    const sig = this._e3Sig();
+    if (onlyIfDirty && sig === this._e3SavedSig && !this._e3SaveError) return true;
     try {
-      this._rememberActiveTemplateEditorState?.();
-      await this._saveDisplayTemplateDraft?.();
-      this._e3SavedSig = this._e3Sig();
+      await this._e3PersistDraft();
+      this._e3SavedSig = sig;
       this._e3SaveError = false;
-    } catch (_e) { /* koncept se uloží při další změně */ }
+      this._e3RetryCount = 0;
+      return true;
+    } catch (err) {
+      this._e3SaveError = this._e3ErrText(err);
+      this._e3ScheduleRetry();
+      return false;
+    }
+  },
+
+  // Opuštění stránky / skrytí záložky / zavření editoru jinudy: odešli rozpracovaný koncept (WS se odešle ihned, odpověď se nečeká).
+  _e3FlushOnLeave() {
+    if (!this._e3Open) return;
+    if (this._e3Sig() === this._e3SavedSig && !this._e3SaveError) return;
+    const address = String(this._e3Address || "").toUpperCase();
+    if (address && address !== String(this._selectedDeviceAddress || "").toUpperCase()) return;
+    if (this._draftIsLoadedForSelectedDevice && !this._draftIsLoadedForSelectedDevice()) return;
+    this._e3FlushDraft();
+  },
+
+  _e3BindLifecycle() {
+    if (this._e3Lifecycle) return;
+    const hide = () => this._e3FlushOnLeave();
+    const visibility = () => { if (document.visibilityState === "hidden") this._e3FlushOnLeave(); };
+    const before = (event) => {
+      if (!this._e3HasUnsaved()) return;
+      this._e3FlushOnLeave();
+      event.preventDefault();
+      event.returnValue = "";
+      return "";
+    };
+    this._e3Lifecycle = { hide, visibility, before };
+    window.addEventListener("pagehide", hide);
+    window.addEventListener("beforeunload", before);
+    document.addEventListener("visibilitychange", visibility);
+  },
+
+  _e3UnbindLifecycle() {
+    const l = this._e3Lifecycle;
+    if (!l) return;
+    window.removeEventListener("pagehide", l.hide);
+    window.removeEventListener("beforeunload", l.before);
+    document.removeEventListener("visibilitychange", l.visibility);
+    this._e3Lifecycle = null;
   },
 
   // --------------------------------------------------------- vykreslení ---
@@ -189,7 +288,7 @@ export const editorV3Mixin = {
     this._e3LastSel = selKey;
     const sheetOpen = !!this._e3SheetOpen;
     const precise = !!this._e3Precise;
-    const title = template?.title || "Vlastní šablona";
+    const title = String(this._e3PendingTitle || "").trim() || template?.title || "Vlastní šablona";
     const deviceName = this._deviceTitle?.(device) || "";
     const [statusCls, statusText] = this._e3StatusInfo();
     const toast = this._templateSaveResult
@@ -201,16 +300,17 @@ export const editorV3Mixin = {
     return `<section class="e3-shell ${sheetOpen ? "is-sheet-open" : ""} ${hasSel ? "has-sel" : ""} ${multi ? "has-multi" : ""} ${this._e3MultiMode ? "is-multimode" : ""} ${precise ? "is-precise" : ""}" data-e3-shell role="dialog" aria-label="Editor šablony ${e3esc(title)}">
       <style>${E3_STYLE}${E3W_STYLE}${DS_EDITOR_CSS}</style>
       <header class="e3-top">
-        <button type="button" class="e3-btn is-ghost" data-e3-act="exit" title="Zpět na detail displeje (koncept se uloží)"><ha-icon icon="mdi:chevron-left"></ha-icon><span class="e3-lbl">Zpět</span></button>
-        <div class="e3-title"><strong>${e3esc(title)}</strong><small class="${statusCls}" data-e3-status role="status">${e3esc(statusText)}</small></div>
+        <button type="button" class="e3-btn is-ghost" data-e3-act="exit" title="${e3esc(this._e3Tr("Zavřít editor a vrátit se na detail displeje (změny se uloží)"))}" aria-label="${e3esc(this._e3Tr("Zavřít editor"))}"><ha-icon icon="mdi:close"></ha-icon><span class="e3-lbl">Zavřít</span></button>
+        <div class="e3-title ${this._e3HasUnsaved() ? "is-unsaved" : ""}"><input type="text" class="e3-name" data-e3-title maxlength="80" value="${e3esc(title)}" aria-label="${e3esc(this._e3Tr("Název šablony"))}" title="${e3esc(this._e3Tr("Název šablony (klepnutím ho přejmenujete)"))}" autocomplete="off" spellcheck="false"><small class="${statusCls}" data-e3-status role="status">${e3esc(statusText)}</small></div>
         <div class="e3-top-actions">
-          <button type="button" class="e3-ib" data-e3-act="undo" title="Zpět (Ctrl+Z)" aria-label="Vrátit krok (Ctrl+Z)" ${this._templateUndoStack?.length ? "" : "disabled"}><ha-icon icon="mdi:undo"></ha-icon></button>
-          <button type="button" class="e3-ib" data-e3-act="redo" title="Znovu (Ctrl+Y)" aria-label="Znovu (Ctrl+Y)" ${this._templateRedoStack?.length ? "" : "disabled"}><ha-icon icon="mdi:redo"></ha-icon></button>
-          <button type="button" class="e3-btn e3-hide-sm ${this._e3ListDirty() ? "is-attn" : ""}" data-e3-act="save" title="Uložit šablonu (Ctrl+S)"><ha-icon icon="mdi:content-save-outline"></ha-icon><span class="e3-lbl">Uložit</span></button>
+          <button type="button" class="e3-ib e3-undo" data-e3-act="undo" title="${e3esc(this._e3Tr("Vrátit poslední úpravu (Ctrl+Z)"))}" aria-label="${e3esc(this._e3Tr("Vrátit poslední úpravu (Ctrl+Z)"))}" ${this._templateUndoStack?.length ? "" : "disabled"}><ha-icon icon="mdi:undo"></ha-icon></button>
+          <button type="button" class="e3-ib e3-redo" data-e3-act="redo" title="${e3esc(this._e3Tr("Znovu provést úpravu (Ctrl+Y)"))}" aria-label="${e3esc(this._e3Tr("Znovu provést úpravu (Ctrl+Y)"))}" ${this._templateRedoStack?.length ? "" : "disabled"}><ha-icon icon="mdi:redo"></ha-icon></button>
+          <button type="button" class="e3-btn e3-keep-lbl ${this._e3NeedsListSave() ? "is-attn" : ""}" data-e3-act="save" title="${e3esc(this._e3Tr("Uložit šablonu (Ctrl+S)"))}"><ha-icon icon="mdi:content-save-outline"></ha-icon><span class="e3-lbl">Uložit</span></button>
+          <button type="button" class="e3-btn is-primary e3-keep-lbl ${this._e3Sending ? "is-busy" : ""}" data-e3-act="send" ${this._e3Sending ? "disabled" : ""} title="${e3esc(this._e3Tr("Uložit a poslat šablonu na displej"))}"><ha-icon icon="mdi:${this._e3Sending ? "loading" : "send-outline"}" ${this._e3Sending ? 'class="spin"' : ""}></ha-icon><span class="e3-lbl">${this._e3Sending ? "Odesílám…" : "Poslat na displej"}</span></button>
           <div class="e3-menu-wrap">
             <button type="button" class="e3-ib" data-e3-act="menu" aria-haspopup="menu" aria-expanded="false" title="Více" aria-label="Více"><ha-icon icon="mdi:dots-horizontal"></ha-icon></button>
             <div class="e3-menu" role="menu" data-e3-menu hidden>
-              <button type="button" role="menuitem" data-e3-act="save"><ha-icon icon="mdi:content-save-outline"></ha-icon>Uložit šablonu<kbd>Ctrl+S</kbd></button>
+              ${this._e3IsBuiltin() ? `<button type="button" role="menuitem" data-e3-act="save-copy"><ha-icon icon="mdi:content-copy"></ha-icon>Uložit jako Moje šablonu</button>` : ""}
               <button type="button" role="menuitem" data-e3-act="open-data"><ha-icon icon="mdi:database-cog-outline"></ha-icon>Zdroje dat a nastavení šablony</button>
               <button type="button" role="menuitem" data-e3-act="open-layers"><ha-icon icon="mdi:layers-outline"></ha-icon>Vrstvy a pořadí prvků</button>
               <hr>
@@ -224,7 +324,6 @@ export const editorV3Mixin = {
             </div>
             <input type="file" id="e3ImportFile" accept="application/json,.json" hidden>
           </div>
-          <button type="button" class="e3-btn is-primary" data-e3-act="done" title="Uložit a zavřít editor"><ha-icon icon="mdi:check"></ha-icon><span class="e3-lbl">Hotovo</span></button>
         </div>
       </header>
       ${this._variantBarHtml?.() || ""}
@@ -261,7 +360,7 @@ export const editorV3Mixin = {
           <button type="button" class="e3-handle" data-e3-act="sheet" aria-label="Rozbalit nebo sbalit vlastnosti"><i></i></button>
           <div class="e3-panel" data-e3-panel data-scroll-key="e3-panel">${this._e3PanelHtml(template, item, partAdj)}</div>
         </aside>
-        ${toast}
+        ${toast}${this._e3SaveFailHtml()}
       </div>
     </section>`;
   },
@@ -298,6 +397,10 @@ export const editorV3Mixin = {
     this._e3Groups = [];
     this._e3MultiMode = false;
     this._e3Drag = null;
+    this._e3SaveFail = null;
+    this._e3SaveError = false;
+    this._e3PendingTitle = "";
+    this._e3Sending = false;
     this._templateSaveResult = null;
     this._displaySettingsView = "templates";
     this._e3Teardown();
@@ -307,18 +410,45 @@ export const editorV3Mixin = {
     this.shadowRoot.querySelector(".page")?.scrollIntoView({ block: "start" });
   },
 
+  // Zpět: koncept se musí opravdu uložit; při chybě editor zůstane otevřený a nabídne Zkusit znovu / Zavřít bez uložení.
   async _e3Exit() {
-    await this._e3FlushDraft();
-    this._e3Leave();
+    if (this._e3Closing) return;
+    this._e3Closing = true;
+    try {
+      this._e3SaveFail = null;
+      if (await this._e3FlushDraft()) { this._e3Leave(); return; }
+    } finally { this._e3Closing = false; }
+    this._e3ShowSaveFail("exit");
   },
 
-  // Hotovo: rozpracovanou vlastní/novou šablonu uloží do seznamu, u hotové šablony uloží úpravy pro tento displej.
+  // Hotovo = totéž co Uložit a pak zavřít; při chybě zůstane editor otevřený.
   async _e3Done() {
+    if (this._e3Closing) return;
+    this._e3Closing = true;
+    let ok = false;
+    try {
+      this._e3SaveFail = null;
+      ok = await this._e3Save({ leave: true });
+    } finally { this._e3Closing = false; }
+    if (ok === false && this._e3Open) this._e3ShowSaveFail("done");
+  },
+
+  _e3IsBuiltin() {
     const template = this._e3Template();
-    const own = !!template && (template.user_created || template.id === "blank");
-    if (own && this._e3ListDirty()) { await this._e3Save({ leave: true }); return; }
-    await this._e3FlushDraft();
-    this._e3Leave();
+    return !!template && !template.user_created && template.id !== "blank";
+  },
+
+  _e3ShowSaveFail(kind) {
+    this._e3SaveFail = { kind, message: String(this._e3SaveError || this._templateSaveResult?.message || "") };
+    this._render();
+    this._paint();
+  },
+
+  _e3SaveFailHtml() {
+    const fail = this._e3SaveFail;
+    if (!fail) return "";
+    const detail = fail.message ? `<small>${e3esc(fail.message)}</small>` : "";
+    return `<div class="e3-savefail" role="alertdialog" aria-label="${e3esc(this._e3Tr("Uložení se nepodařilo"))}" data-e3-savefail><strong>${e3esc(this._e3Tr("Uložení se nepodařilo"))}</strong>${detail}<div class="e3-act-row"><button type="button" class="e3-btn is-primary" data-e3-act="fail-retry">${e3esc(this._e3Tr("Zkusit znovu"))}</button><button type="button" class="e3-btn" data-e3-act="fail-discard">${e3esc(this._e3Tr("Zavřít bez uložení"))}</button></div></div>`;
   },
 
   // Totéž, co posílá _renderCurrentDisplayTemplateImage, ale i pro rozpracovanou šablonu, která zatím není přiřazená displeji.
@@ -342,48 +472,132 @@ export const editorV3Mixin = {
     }
   },
 
-  async _e3Save({ leave = false } = {}) {
-    if (this._e3SavingList) return;
+  // Uložit i Hotovo: koncept displeje se uloží vždy; vlastní šablona (nebo nová) se uloží i do seznamu Moje šablony.
+  // Vestavěná šablona se nekopíruje a přiřazení displeje se nemění (kopii dělá jen výslovně „Uložit jako Moje šablonu“).
+  // Vrací true jen při skutečném uložení. Při leave a úspěchu editor zavře.
+  async _e3Save({ leave = false, asCopy = false } = {}) {
+    if (this._e3SavingList) return null;
+    // Vestavěná šablona s novým názvem se uloží jako vlastní kopie (jinak by se název nikam nezapsal).
+    if (!asCopy && this._e3IsBuiltin() && String(this._e3PendingTitle || "").trim()) asCopy = true;
     this._e3SavingList = true;
     window.clearTimeout(this._e3Timer);
+    let ok = false;
     try {
-      const savedUserTemplate = this._storeCurrentUserDisplayTemplate();
-      if (savedUserTemplate) {
-        try {
-          const preview = await this._e3RenderImageForCurrent(this._device());
-          const previewSize = this._devicePreviewSize(this._device());
-          const landscape = this._displayTemplateOrientation === "landscape";
-          savedUserTemplate.preview_image = preview;
-          savedUserTemplate.preview_template_id = savedUserTemplate.id;
-          savedUserTemplate.preview_palette = this._variantKeyForDevice?.(this._device()) || "";
-          savedUserTemplate.preview_width = landscape ? Math.max(previewSize.width, previewSize.height) : Math.min(previewSize.width, previewSize.height);
-          savedUserTemplate.preview_height = landscape ? Math.min(previewSize.width, previewSize.height) : Math.max(previewSize.width, previewSize.height);
-          savedUserTemplate.preview_orientation = this._displayTemplateOrientation;
-          savedUserTemplate.updated_at = new Date().toISOString();
-          this._userDisplayTemplates = (this._userDisplayTemplates || []).map((t) => (t.id === savedUserTemplate.id ? savedUserTemplate : t));
-        } catch (_previewError) {
-          // Data šablony jsou rozhodující, náhled se dopočítá z katalogu.
+      const template = this._e3Template();
+      const own = !!template && (template.user_created || template.id === "blank");
+      const toList = asCopy || (own && (!leave || this._e3ListDirty()));
+      let sig = this._e3Sig();
+      let savedUserTemplate = null;
+      let assignedNote = "";
+      if (toList) {
+        const before = JSON.stringify(this._assignedDisplayTemplates?.(this._device()) || []);
+        const wasBlank = String(this._selectedDisplayTemplateId || "") === "blank";
+        savedUserTemplate = this._storeCurrentUserDisplayTemplate();
+        sig = this._e3Sig(); // název se tím uložil a čekající název se vymazal
+        if (savedUserTemplate) {
+          if (wasBlank || asCopy) {
+            const after = JSON.stringify(this._assignedDisplayTemplates?.(this._device()) || []);
+            if (after !== before) assignedNote = " Displej nyní používá tuto šablonu.";
+          }
+          try {
+            const preview = await this._e3RenderImageForCurrent(this._device());
+            const previewSize = this._devicePreviewSize(this._device());
+            const landscape = this._displayTemplateOrientation === "landscape";
+            savedUserTemplate.preview_image = preview;
+            savedUserTemplate.preview_template_id = savedUserTemplate.id;
+            savedUserTemplate.preview_palette = this._variantKeyForDevice?.(this._device()) || "";
+            savedUserTemplate.preview_width = landscape ? Math.max(previewSize.width, previewSize.height) : Math.min(previewSize.width, previewSize.height);
+            savedUserTemplate.preview_height = landscape ? Math.min(previewSize.width, previewSize.height) : Math.max(previewSize.width, previewSize.height);
+            savedUserTemplate.preview_orientation = this._displayTemplateOrientation;
+            savedUserTemplate.updated_at = new Date().toISOString();
+            this._userDisplayTemplates = (this._userDisplayTemplates || []).map((t) => (t.id === savedUserTemplate.id ? savedUserTemplate : t));
+          } catch (_previewError) {
+            // Data šablony jsou rozhodující, náhled se dopočítá z katalogu.
+          }
+          await this._saveUserDisplayTemplate(savedUserTemplate);
         }
-        await this._saveUserDisplayTemplate(savedUserTemplate);
       }
-      await this._saveDisplayTemplateDraft();
-      this._e3SavedSig = this._e3ListSig = this._e3Sig();
+      await this._e3PersistDraft();
+      this._e3SavedSig = sig;
+      if (savedUserTemplate) this._e3ListSig = sig;
       this._e3SaveError = false;
+      this._e3RetryCount = 0;
       this._templateSaveResult = savedUserTemplate
-        ? { ok: true, message: `Šablona „${savedUserTemplate.title}“ byla uložena do seznamu.` }
-        : { ok: true, message: "Šablona a její úpravy byly uloženy pro tento displej." };
+        ? { ok: true, message: asCopy || !own ? `Uloženo jako Moje šablona „${savedUserTemplate.title}“.${assignedNote}` : `Šablona „${savedUserTemplate.title}“ byla uložena do seznamu.${assignedNote}` }
+        : (own
+          ? { ok: true, message: "Šablona a její úpravy byly uloženy pro tento displej." }
+          : { ok: true, message: "Úpravy jsou uloženy pro tento displej, vestavěná šablona se nemění." });
+      ok = true;
     } catch (err) {
-      this._templateSaveResult = { ok: false, message: `Uložení selhalo: ${this._message ? this._message(err) : err}` };
+      const detail = this._e3ErrText(err);
+      this._e3SaveError = detail;
+      this._templateSaveResult = { ok: false, message: `Uložení selhalo: ${detail}` };
+      this._e3ScheduleRetry();
     } finally {
       this._e3SavingList = false;
     }
-    if (leave && this._templateSaveResult?.ok) { this._e3Leave(); return; }
+    if (ok && leave) { this._e3Leave(); return true; }
     this._render();
     this._paint();
     window.clearTimeout(this._e3ToastTimer);
     this._e3ToastTimer = window.setTimeout(() => {
       if (this._templateSaveResult) { this._templateSaveResult = null; this._e3("[data-e3-toast]")?.remove(); }
-    }, 4500);
+    }, ok ? 4500 : 9000);
+    return ok;
+  },
+
+  // ------------------------------------------------ název a odeslání ---
+  // Přejmenování šablony v záhlaví: název čeká v _e3PendingTitle a zapíše se při uložení (do seznamu Moje šablony).
+  _e3SetTitle(raw, { revert = false } = {}) {
+    const template = this._e3Template();
+    const current = String(template?.title || "");
+    const value = revert ? "" : String(raw ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+    this._e3PendingTitle = value && value !== current ? value : "";
+    const shown = this._e3PendingTitle || current;
+    this.shadowRoot?.querySelectorAll("[data-e3-title]").forEach((input) => { if (input.value !== shown) input.value = shown; });
+    this._e3Touch();
+  },
+
+  // Poslat na displej: nejdřív se uloží koncept (a vlastní šablona do seznamu), pak se použije stávající odesílání.
+  // Chyba uložení i odeslání se ukáže v záhlaví a hlášce; editor zůstává otevřený.
+  async _e3Send() {
+    if (this._e3Sending || this._templateSending || this._e3SavingList || this._e3Closing) return;
+    const device = this._device?.();
+    if (!device || !this._hass) {
+      this._e3Toast(false, "Displej není vybraný nebo chybí spojení s Home Assistantem.");
+      return;
+    }
+    this._e3Sending = true;
+    this._e3SaveFail = null;
+    this._e3SetStatus();
+    this._render(); this._paint();
+    let outcome = null;
+    try {
+      const saved = await this._e3Save();
+      if (saved !== true) return;
+      // Šablona rozpracovaná mimo přiřazení displeje se pro odeslání stane aktivní (stejně jako po uložení nové šablony).
+      const id = String(this._selectedDisplayTemplateId || "");
+      const address = String(device.address || this._selectedDeviceAddress || "").toUpperCase();
+      if (id && address && !(this._assignedDisplayTemplates?.(device) || []).includes(id)) {
+        this._displayTemplateAssignments ||= {};
+        this._displayTemplateAssignments[address] = [id];
+        this._selectedDisplayTemplateSecondaryId = "";
+        this._selectedTemplateCanvasSlot = "primary";
+        this._displayTemplateLargeLayout = "single";
+        await this._e3PersistDraft();
+      }
+      this._templateSendResult = null;
+      await this._sendDisplayTemplatePreview();
+      outcome = this._templateSendResult;
+      this._templateSendResult = null;
+    } catch (err) {
+      outcome = { ok: false, message: `Odeslání selhalo: ${this._e3ErrText(err)}` };
+    } finally {
+      this._e3Sending = false;
+    }
+    if (!this._e3Open) return;
+    if (outcome) this._e3Toast(!!outcome.ok, outcome.message);
+    else { this._render(); this._paint(); }
   },
 
   _e3Toast(ok, message) {
@@ -524,6 +738,9 @@ export const editorV3Mixin = {
   // Volá se po každém vykreslení stránky (panel-render-ui.mixin.js, hned po _bind()).
 
   _e3Teardown() {
+    // Odchod z panelu s rozpracovaným konceptem (disconnectedCallback): odešli ho, dokud je příznak editoru ještě nastaven.
+    if (this._e3Open) this._e3FlushOnLeave();
+    this._e3UnbindLifecycle();
     if (this._e3KeyHandler) { window.removeEventListener("keydown", this._e3KeyHandler, true); this._e3KeyHandler = null; }
     this._e3Resize?.disconnect?.();
     this._e3Resize = null;
@@ -540,7 +757,8 @@ export const editorV3Mixin = {
     const shell = root.querySelector("[data-e3-shell]");
     if (this._activeTab !== "display-settings" || this._displaySettingsView !== "designer" || !shell) {
       if (this._e3Open && !shell) {
-        // Editor se zavřel jinudy (např. přepnutím záložky): úklid bez ztráty konceptu.
+        // Editor se zavřel jinudy (např. přepnutím záložky): odešli rozpracovaný koncept a ukliď.
+        this._e3FlushOnLeave();
         this._variantSwitch?.(null);
         this._e3Open = false;
         this._e3Teardown();
@@ -557,6 +775,7 @@ export const editorV3Mixin = {
     }
     this._e3SetStatus();
 
+    this._e3BindLifecycle();
     if (!this._e3KeyHandler) {
       this._e3KeyHandler = (event) => this._e3OnKey(event);
       window.addEventListener("keydown", this._e3KeyHandler, true);
@@ -588,8 +807,17 @@ export const editorV3Mixin = {
     shell.addEventListener("click", (event) => {
       const tile = event.target.closest?.("[data-template-editor-tool]");
       if (!tile) return;
-      this._e3AfterAdd = tile.dataset.e3After || (["text", "button", "qr"].includes(tile.dataset.templateEditorTool) ? "text" : "");
+      const tool = tile.dataset.templateEditorTool;
+      // Text: rovnou psát; prvky, které zobrazují hodnotu (graf, ukazatel, signalizace, průběh): rovnou vybrat entitu.
+      this._e3AfterAdd = tile.dataset.e3After || (["text", "button", "qr"].includes(tool) ? "text" : ["chart", "gauge", "signal", "slider"].includes(tool) ? "entity" : "");
     }, true);
+    shell.addEventListener("change", (event) => { if (event.target.matches?.("[data-e3-title]")) { this._e3SetTitle(event.target.value); event.stopPropagation(); } }, true);
+    shell.addEventListener("keydown", (event) => {
+      if (!event.target.matches?.("[data-e3-title]")) return;
+      if (event.key === "Enter") { event.preventDefault(); event.target.blur(); }
+      else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); this._e3SetTitle("", { revert: true }); event.target.blur(); }
+      event.stopPropagation();
+    });
     shell.addEventListener("input", (event) => this._e3OnInput(event, false));
     shell.addEventListener("change", (event) => this._e3OnInput(event, true));
     shell.addEventListener("focusin", (event) => { if (event.target.closest?.("[data-e3-text]")) shell.classList.add("is-text-edit"); });
@@ -647,9 +875,18 @@ export const editorV3Mixin = {
     if (!["pop-color", "pop-icon", "pop-entity", "pop-mcolor", "pop-malign", "display", "add-search"].includes(act) && !el.closest("[data-e3-pop]")) this._e3ClosePop();
     const sel = this._templateEditorElement?.();
     switch (act) {
-      case "exit": this._e3Exit(); break;
+      case "exit": if (this._e3NeedsListSave()) this._e3Done(); else this._e3Exit(); break;
+      case "send": this._e3Send(); break;
       case "done": this._e3Done(); break;
       case "save": this._e3Save(); break;
+      case "save-copy": this._e3Save({ asCopy: true }); break;
+      case "fail-retry": {
+        const kind = this._e3SaveFail?.kind;
+        this._e3SaveFail = null;
+        if (kind === "done") this._e3Done(); else this._e3Exit();
+        break;
+      }
+      case "fail-discard": this._e3SaveFail = null; window.clearTimeout(this._e3Timer); this._e3Leave(); break;
       case "undo": this._undoTemplateHistory?.(); break;
       case "redo": this._redoTemplateHistory?.(); break;
       case "menu": {
@@ -707,7 +944,7 @@ export const editorV3Mixin = {
     this._e3Pop = null;
     this._render();
     this._paint();
-    this._saveDisplayTemplateDraft?.().then(() => { this._e3SavedSig = this._e3Sig(); this._e3SetStatus(); }).catch(() => {});
+    this._e3FlushDraft().then(() => this._e3SetStatus());
   },
 
   // Klepnutí na prvek ve Vrstvách; se Shiftem / Ctrl přidá nebo odebere prvek z výběru.

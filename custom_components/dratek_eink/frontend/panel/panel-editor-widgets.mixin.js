@@ -326,7 +326,7 @@ export const editorWidgetsMixin = {
     const section = (id, title, html, open) => { if (html) sections.push(this._e3Sec(`w-${id}`, title, html, { open })); };
     const note = slotKeys.length && !bound && !typed ? `<p class="e3w-note">${e3esc(this._e3wT("Zatím se zobrazují ukázková data. Vyberte entitu z Home Assistantu, widget se pak sám aktualizuje."))}</p>` : "";
     const slots = slotKeys.map((k) => this._e3wSlotHtml(spec, k, spec.slots[k], item)).join("");
-    section("data", L("Odkud se berou data", "Where the data comes from"), slots || fields("content") ? note + slots + fields("content") : "", true);
+    section("data", L("Zdroj dat", "Data source"), slots || fields("content") ? note + slots + fields("content") : "", true);
     section("texts", L("Texty", "Texts"), this._e3wTextsHtml(spec, item, groups.texts || []), true);
     const icons = (groups.icons || []).filter(([, d]) => d.type === "icon" && this._e3wVisible(d, item, spec)).map(([k, d]) => this._e3wIconField(spec, k, d, item)).join("");
     section("icons", L("Ikony", "Icons"), icons, true);
@@ -512,6 +512,9 @@ export const editorWidgetsMixin = {
     window.setTimeout(() => {
       const sec = this._e3?.("#e3-sec-data");
       if (sec) { sec.open = true; sec.scrollIntoView?.({ block: "nearest" }); }
+      // hned nabídnout výběr entity (první zdroj dat widgetu)
+      const field = this._e3?.("[data-e3-panel] [data-e3w-entity]");
+      if (field && !this._e3IsDock?.()) this._e3OpenEntityField?.(field);
     }, 80);
   },
 

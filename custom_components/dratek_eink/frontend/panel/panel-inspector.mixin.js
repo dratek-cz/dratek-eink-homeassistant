@@ -268,6 +268,7 @@ export const inspectorMixin = {
       }
     }));
     this.shadowRoot.querySelectorAll("[data-gateway-delete]").forEach((button) => button.addEventListener("click", () => this._deleteGateway(button.dataset.gatewayDelete)));
+    this.shadowRoot.querySelectorAll("[data-gateway-token-save]").forEach((button) => button.addEventListener("click", () => this._setGatewayToken(button.dataset.gatewayTokenSave)));
     this._bindGatewayWatchdog?.();
     this.shadowRoot.querySelectorAll("[data-gateway-rename]").forEach((button) => button.addEventListener("click", () => {
       const gateway = this._gateways.find((item) => item.id === button.dataset.gatewayRename);
@@ -471,7 +472,7 @@ export const inspectorMixin = {
       this._displayTemplateLayoutMenuOpen = false;
       this._render();
       this._paint();
-      this._saveDisplayTemplateDraft?.().catch(() => {});
+      this._saveDisplayTemplateDraft?.().catch((err) => this._reportDraftSaveFailure?.(err));
     }));
     // `placement` is the explicit choice from either the drop-zone cross or the
     // placement dialog: "full" replaces everything with just this template;
@@ -984,6 +985,7 @@ export const inspectorMixin = {
     // Built-in weather (Open-Meteo): one click binds the slot to builtin:weather, a second one lets go of it.
     this.shadowRoot.querySelectorAll("[data-template-builtin-weather]").forEach((button) => button.addEventListener("click", () => {
       const bindingKey = button.dataset.templateBuiltinWeather;
+      this._pushTemplateHistory?.();
       this._displayTemplateBindings ||= {};
       this._displayTemplateBindings[bindingKey] = this._isBuiltinWeather(this._displayTemplateBindings[bindingKey]) ? "" : "builtin:weather";
       this._render();
@@ -997,6 +999,7 @@ export const inspectorMixin = {
       picker.value = String(storedBinding).startsWith("literal:") || this._isBuiltinWeather(storedBinding) ? "" : storedBinding;
       picker.required = false;
       picker.addEventListener("value-changed", (event) => {
+        if (String(this._displayTemplateBindings?.[bindingKey] || "") !== String(event.detail?.value || "")) this._pushTemplateHistory?.();
         this._displayTemplateBindings ||= {};
         this._displayTemplateBindings[bindingKey] = String(event.detail?.value || "");
         this._render();
@@ -1029,6 +1032,7 @@ export const inspectorMixin = {
     this.shadowRoot.querySelectorAll("[data-template-icon-choice]").forEach((button) => button.addEventListener("click", () => {
       const [bindingKey, icon] = String(button.dataset.templateIconChoice).split("|");
       if (!bindingKey || !icon) return;
+      this._pushTemplateHistory?.();
       this._displayTemplateBindings ||= {};
       // Stored exactly like a typed name: the gallery is a way of writing the
       // value, not a second kind of value the rest of the panel has to know about.
@@ -1040,12 +1044,16 @@ export const inspectorMixin = {
     this.shadowRoot.querySelectorAll("[data-template-literal-value]").forEach((input) => {
       const bindingKey = input.dataset.templateLiteralValue;
       input.addEventListener("input", () => {
+        // jeden krok zpět na celé psaní do jednoho pole
+        const historyKey = `binding:${bindingKey}`;
+        if (this._templatePropertyHistoryKey !== historyKey) { this._pushTemplateHistory?.(); this._templatePropertyHistoryKey = historyKey; }
         this._displayTemplateBindings ||= {};
         const value = String(input.value || "");
         this._displayTemplateBindings[bindingKey] = value ? `literal:${value}` : "";
         this._paint();
       });
       input.addEventListener("change", () => {
+        this._templatePropertyHistoryKey = "";
         this._render();
         this._paint();
       });
@@ -1146,7 +1154,7 @@ export const inspectorMixin = {
       this._templateImageLibrary = (this._templateImageLibrary || []).filter((asset) => asset.id !== button.dataset.templateLibraryRemove);
       this._render();
       this._paint();
-      this._saveDisplayTemplateDraft?.().catch(() => {});
+      this._saveDisplayTemplateDraft?.().catch((err) => this._reportDraftSaveFailure?.(err));
     }));
     this.shadowRoot.querySelectorAll("[data-template-editor-remove]").forEach((button) => button.addEventListener("click", () => {
       this._pushTemplateHistory?.();
@@ -1248,7 +1256,7 @@ export const inspectorMixin = {
       item.historyUpdatedAt = Date.now();
       this._templateSaveResult = null;
       this._render(); this._paint();
-      this._saveDisplayTemplateDraft?.().catch(() => {});
+      this._saveDisplayTemplateDraft?.().catch((err) => this._reportDraftSaveFailure?.(err));
     });
     this.shadowRoot.querySelectorAll("[data-template-element-toggle]").forEach((input) => input.addEventListener("change", () => {
       this._pushTemplateHistory?.();
@@ -1267,7 +1275,7 @@ export const inspectorMixin = {
       item.resolvedActive = undefined;
       this._refreshTemplateEntityElements?.();
       this._render(); this._paint();
-      this._saveDisplayTemplateDraft?.().catch(() => {});
+      this._saveDisplayTemplateDraft?.().catch((err) => this._reportDraftSaveFailure?.(err));
     };
     this.shadowRoot.querySelectorAll("[data-template-element-entity-picker]").forEach((picker) => {
       const item = this._templateEditorElement?.();
@@ -1288,7 +1296,7 @@ export const inspectorMixin = {
       this._pushTemplateHistory?.();
       item.historyValues = []; item.historyUpdatedAt = 0; item.historyResetAt = Date.now();
       this._render(); this._paint();
-      this._saveDisplayTemplateDraft?.().catch(() => {});
+      this._saveDisplayTemplateDraft?.().catch((err) => this._reportDraftSaveFailure?.(err));
     });
     this.shadowRoot.querySelectorAll("[data-template-element-color]").forEach((button) => button.addEventListener("click", () => {
       const [prop, value] = String(button.dataset.templateElementColor || "").split(":");
@@ -1621,6 +1629,7 @@ export const inspectorMixin = {
       element.addEventListener("click", (event) => {
         event.stopPropagation();
         const country = element.dataset.meteoradarCountry || "cz";
+        this._pushTemplateHistory?.();
         this._meteoradarCountry = country;
         if (!this._displayTemplateConfig) this._displayTemplateConfig = {};
         this._displayTemplateConfig.meteoradar_country = country;
@@ -1642,6 +1651,7 @@ export const inspectorMixin = {
       element.addEventListener("click", (event) => {
         event.stopPropagation();
         const rangeKm = [50, 100, 200].includes(Number(element.dataset.meteoradarRange)) ? Number(element.dataset.meteoradarRange) : 100;
+        this._pushTemplateHistory?.();
         if (!this._displayTemplateConfig) this._displayTemplateConfig = {};
         this._displayTemplateConfig.meteoradar_range_km = rangeKm;
         const upperAddr = String(element.dataset.deviceAddress || this._selectedDeviceAddress || "").toUpperCase();
@@ -1661,6 +1671,7 @@ export const inspectorMixin = {
       element.addEventListener("click", (event) => {
         event.stopPropagation();
         const density = this._meteoradarFlowDensity({ meteoradar_flow_density: element.dataset.meteoradarFlowDensity });
+        this._pushTemplateHistory?.();
         if (!this._displayTemplateConfig) this._displayTemplateConfig = {};
         this._displayTemplateConfig.meteoradar_flow_density = density;
         const upperAddr = String(element.dataset.deviceAddress || this._selectedDeviceAddress || "").toUpperCase();
@@ -1762,19 +1773,19 @@ export const inspectorMixin = {
       if (this._customImageCycleIds.length < 2) this._customImageCycleEnabled = false;
       this._render();
       this._paint();
-      this._saveDisplayTemplateDraft?.().catch(() => {});
+      this._saveDisplayTemplateDraft?.().catch((err) => this._reportDraftSaveFailure?.(err));
     }));
     this.shadowRoot.querySelector("[data-custom-image-cycle-enabled]")?.addEventListener("change", (event) => {
       this._customImageCycleEnabled = event.target.checked && (this._customImageCycleIds || []).length > 1;
       this._render();
       this._paint();
-      this._saveDisplayTemplateDraft?.().catch(() => {});
+      this._saveDisplayTemplateDraft?.().catch((err) => this._reportDraftSaveFailure?.(err));
     });
     this.shadowRoot.querySelector("[data-custom-image-cycle-minutes]")?.addEventListener("change", (event) => {
       this._customImageCycleMinutes = Math.max(1, Math.min(1440, Number(event.target.value) || 10));
       this._render();
       this._paint();
-      this._saveDisplayTemplateDraft?.().catch(() => {});
+      this._saveDisplayTemplateDraft?.().catch((err) => this._reportDraftSaveFailure?.(err));
     });
     this.shadowRoot.querySelector("[data-custom-image-fit-mode]")?.addEventListener("change", async (event) => {
       this._customImageFitMode = ["cover", "contain", "stretch"].includes(event.target.value)
@@ -1879,6 +1890,7 @@ export const inspectorMixin = {
       if (input) {
         input.addEventListener("change", () => {
           const checked = input.checked;
+          this._pushTemplateHistory?.();
           if (!this._displayTemplateConfig) this._displayTemplateConfig = {};
           this._displayTemplateConfig[key] = checked;
           const address = input.dataset.deviceAddress || this._selectedDeviceAddress;

@@ -41,11 +41,12 @@ from .gateway import (
     async_load_gateways,
     async_scan_gateway,
     async_send_gateway_payload,
+    gateway_route_fields,
     gateway_send_endpoint,
 )
 from .gateway_preferences import async_load_gateway_preferences
 from .queue import gateway_resource, get_transfer_queue
-from .routing import route_preference_key
+from .routing import route_capacity, route_preference_key
 from . import weather_source, widget_data, widget_specs
 from .render import (
     BWRY_CODES,
@@ -2984,6 +2985,7 @@ class EntityAutoUpdateManager:
                     address=address,
                     operation="entity_update",
                     runner=gateway_runner_factory(manual_gateway_route),
+                    capacity=route_capacity(manual_gateway_route),
                 )
                 if result and result.get("ok") is not False:
                     return result
@@ -3185,6 +3187,9 @@ class EntityAutoUpdateManager:
                         # record - see TransferQueue._gateway_resource.
                         "endpoint": gateway_send_endpoint(gateway),
                         "rssi": rssi,
+                        # Chip and slot count, so the queue knows how many
+                        # writes this gateway may carry at once.
+                        **gateway_route_fields(gateway),
                     })
 
             # BLE advertisements are intentionally intermittent.  A three-second
@@ -3240,6 +3245,7 @@ class EntityAutoUpdateManager:
                             # the live scan and some from here.
                             "endpoint": gateway_send_endpoint(gateway),
                             "rssi": rssi,
+                            **gateway_route_fields(gateway),
                             "temporarily_unseen": True,
                         }
                     )
@@ -3278,6 +3284,7 @@ class EntityAutoUpdateManager:
                         # older build carries no endpoint, and the gateway may
                         # since have moved anyway.
                         "endpoint": gateway_send_endpoint(gateway),
+                        **gateway_route_fields(gateway),
                         "temporarily_unseen": True,
                     })
                     live_ids.add(gateway_id)

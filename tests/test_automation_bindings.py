@@ -94,6 +94,8 @@ def _load_automation_module():
             # stamps it onto every route so the queue can serialise per radio
             # rather than per stored gateway record.
             "gateway_send_endpoint": lambda gateway: str(gateway.get("host") or ""),
+            # Chip and slot count stamped on every route (DRATEK Gateway PRO).
+            "gateway_route_fields": lambda gateway: {},
         },
         "gateway_preferences": {
             "async_load_gateway_preferences": _async_gateway_preferences,

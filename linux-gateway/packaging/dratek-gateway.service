@@ -1,0 +1,42 @@
+[Unit]
+Description=DRATEK Gateway PRO (BLE gateway for DRATEK eInk displays)
+Documentation=file:///opt/dratek-gateway/current/README.md
+After=network-online.target bluetooth.service
+Wants=network-online.target bluetooth.service
+
+[Service]
+Type=simple
+User=dratek-gateway
+Group=dratek-gateway
+# "bluetooth" is the group D-Bus policy lets talk to org.bluez; no root needed.
+SupplementaryGroups=bluetooth
+EnvironmentFile=-/etc/dratek-gateway/gateway.env
+Environment=DRATEK_GATEWAY_STATE_DIR=/var/lib/dratek-gateway
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/dratek-gateway/current/venv/bin/python -m dratek_gateway run
+WorkingDirectory=/opt/dratek-gateway/current
+Environment=PYTHONPATH=/opt/dratek-gateway/current
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+StateDirectory=dratek-gateway
+StateDirectoryMode=0750
+
+# Hardening. Bluetooth is reached over the system D-Bus socket, so the process
+# needs neither capabilities nor access to /dev or to home directories.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSuidSgid=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

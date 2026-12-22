@@ -7,13 +7,17 @@
 // Nothing here talks to the backend in a new way: it drives the commands the panel always used
 // (gateways/discover, gateways/add, gateways/rename, gateways/list) through the existing helpers.
 
-import { CURRENT_GATEWAY_FIRMWARES } from "./panel-constants.js?v=1.1.0";
+import { CURRENT_GATEWAY_FIRMWARES } from "./panel-constants.js?v=1.1.1-beta.1";
 
 const ART = {
   find: `<svg viewBox="0 0 120 80" aria-hidden="true"><circle cx="60" cy="40" r="10" fill="currentColor"/><circle cx="60" cy="40" r="22" fill="none" stroke="currentColor" stroke-width="3" opacity=".6"/><circle cx="60" cy="40" r="34" fill="none" stroke="currentColor" stroke-width="3" opacity=".3"/><path d="M60 40 L92 18" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg>`,
   manual: `<svg viewBox="0 0 120 80" aria-hidden="true"><rect x="10" y="14" width="100" height="30" rx="8" fill="none" stroke="currentColor" stroke-width="3"/><path d="M22 29h6M34 29h6M46 29h6M58 29h14" stroke="currentColor" stroke-width="4" stroke-linecap="round"/><path d="M20 60h80" stroke="currentColor" stroke-width="3" stroke-linecap="round" opacity=".45"/><path d="M20 70h50" stroke="currentColor" stroke-width="3" stroke-linecap="round" opacity=".3"/></svg>`,
+  pro: `<svg viewBox="0 0 120 80" aria-hidden="true"><rect x="14" y="12" width="92" height="56" rx="8" fill="none" stroke="currentColor" stroke-width="3"/><rect x="52" y="26" width="26" height="26" rx="2" fill="currentColor" opacity=".75"/><path d="M22 22h22M22 30h14M84 24h14M84 32h14M84 40h14" stroke="currentColor" stroke-width="3" stroke-linecap="round" opacity=".5"/><circle cx="24" cy="56" r="3" fill="currentColor"/><circle cx="34" cy="56" r="3" fill="currentColor" opacity=".5"/></svg>`,
   usb: `<svg viewBox="0 0 120 80" aria-hidden="true"><rect x="8" y="26" width="64" height="28" rx="4" fill="none" stroke="currentColor" stroke-width="3"/><rect x="72" y="33" width="26" height="14" rx="2" fill="currentColor"/><path d="M98 40h12" stroke="currentColor" stroke-width="4" stroke-linecap="round"/><circle cx="22" cy="40" r="4" fill="currentColor"/><path d="M34 34h28M34 40h28M34 46h20" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" opacity=".6"/></svg>`,
 };
+
+// Návod k instalaci služby DRATEK Gateway PRO na Raspberry Pi leží v repozitáři integrace.
+export const PRO_GUIDE_URL = "https://github.com/dratek-cz/dratek-eink-homeassistant/blob/main/linux-gateway/README.md";
 
 export const gatewayWizardMixin = {
   _gwFirmwareLabel(firmware) {
@@ -30,6 +34,7 @@ export const gatewayWizardMixin = {
   },
 
   _gwChipLabel(item) {
+    if (this._isProGateway?.(item)) return "DRATEK Gateway PRO";
     const raw = String(item?.chip || item?.board || item?.status?.chip || "ESP32").toUpperCase().replace("ESP32S3", "ESP32-S3");
     return raw;
   },
@@ -40,6 +45,7 @@ export const gatewayWizardMixin = {
     if (step === "find") return this._renderGwFind(head);
     if (step === "manual") return this._renderGwManual(head);
     if (step === "done") return this._renderGwDone(head);
+    if (step === "pro") return this._renderGwPro(head);
     const card = (id, art, title, text, tag) => `<button type="button" class="gw-choice" data-gw-step="${id}"><span class="gw-choice-art">${art}</span><strong>${title}${tag ? `<em>${tag}</em>` : ""}</strong><small>${text}</small></button>`;
     return `<div class="gw-wiz">
       ${head("Jak chcete gateway přidat?", "Gateway je malá krabička, která posílá obsah na displeje i přes zdi.")}
@@ -47,12 +53,27 @@ export const gatewayWizardMixin = {
         ${card("find", ART.find, "Najít v síti", "Gateway je zapojená do napájení a připojená k Wi‑Fi. Najdeme ji sami.", "Doporučeno")}
         ${card("manual", ART.manual, "Zadat adresu ručně", "Znáte adresu gatewaye (například 192.168.1.40)? Zadejte ji a spojení vyzkoušíme.", "")}
         ${card("usb", ART.usb, "Nastavit novou přes USB", "Nová nebo vymazaná deska. Nahrajeme do ní program a údaje o Wi‑Fi.", "")}
+        ${card("pro", ART.pro, "DRATEK Gateway PRO · Raspberry Pi", "Brána na Raspberry Pi pro dávky displejů. Službu instalujete na Pi, ne přes USB.", "")}
       </div>
     </div>`;
   },
 
   _renderGwBack(target = "choose") {
     return `<button type="button" class="gw-wiz-back" data-gw-step="${target}"><ha-icon icon="mdi:arrow-left"></ha-icon>${target === "choose" ? "Jiný způsob přidání" : "Zpět"}</button>`;
+  },
+
+  // DRATEK Gateway PRO je služba na Raspberry Pi, ne deska k flashování: tady není
+  // USB, Web Serial ani Wi-Fi nastavení, jen nalezení nebo ruční přidání a návod.
+  _renderGwPro(head) {
+    return `<div class="gw-wiz">${this._renderGwBack()}${head("DRATEK Gateway PRO · Raspberry Pi", "Samostatná brána na Raspberry Pi s ethernetem. Zapisuje na více displejů současně a nahrazuje ruční rozdělování.")}
+      <article class="gw-found is-single gw-pro-intro">
+        <div class="gw-art">${this._boardPreviewFor?.("dratekpro") || ""}</div>
+        <ul class="gw-checklist">
+          <li><ha-icon icon="mdi:download-box-outline"></ha-icon><span><b>Nainstalujte službu na Raspberry Pi podle návodu.</b><small>Bez USB a bez Wi-Fi nastavení: nahrávání firmwaru ani Web Serial se u této brány nepoužívá.</small></span></li>
+          <li><ha-icon icon="mdi:lan-connect"></ha-icon><span><b>Pi musí být ve stejné síti jako Home Assistant.</b><small>Pak ji vyhledejte v síti, nebo zadejte adresu ručně.</small></span></li>
+        </ul>
+      </article>
+      <div class="gw-actions"><button type="button" class="studio-btn is-primary-soft" data-gw-step="find"><ha-icon icon="mdi:radar"></ha-icon>Vyhledat v síti</button><button type="button" class="studio-btn" data-gw-step="manual"><ha-icon icon="mdi:form-textbox"></ha-icon>Přidat ručně</button><a class="studio-btn" href="${PRO_GUIDE_URL}" target="_blank" rel="noopener noreferrer"><ha-icon icon="mdi:book-open-variant"></ha-icon>Návod instalace služby</a></div></div>`;
   },
 
   _renderGwFind(head) {
@@ -89,6 +110,7 @@ export const gatewayWizardMixin = {
         <div class="gw-art">${this._gwBoard(item)}</div>
         <div class="gw-found-top"><h3>${this._escape(stored?.name || item.name || "DRATEK eInk gateway")}</h3>${state}</div>
         <div class="gw-meta"><span><ha-icon icon="mdi:chip"></ha-icon>${this._escape(this._gwChipLabel(item))}</span><span><ha-icon icon="mdi:ip-network-outline"></ha-icon>${this._escape(item.host || item.server || "-")}</span><span><ha-icon icon="mdi:memory"></ha-icon>Verze ${this._escape(this._gwFirmwareLabel(item.firmware))}</span>${signal ? `<span><ha-icon icon="mdi:wifi"></ha-icon>${signal}</span>` : ""}</div>
+        ${!stored && (item.auth_required || this._isProGateway?.(item)) ? `<input type="password" class="gw-token-input" autocomplete="off" data-gw-found-token="${index}" placeholder="Párovací token" aria-label="Párovací token">` : ""}
         ${stored ? "" : `<button type="button" class="studio-btn is-primary-soft" data-add-discovered-gateway="${index}" ${this._gatewayBusy ? "disabled" : ""}><ha-icon icon="mdi:plus"></ha-icon>Přidat</button>`}
       </article>`;
     }).join("");
@@ -103,6 +125,7 @@ export const gatewayWizardMixin = {
       <form class="gw-manual" data-gw-manual-form>
         <div class="field"><label for="gwManualHost">Adresa (IP nebo název)</label><input id="gwManualHost" placeholder="např. 192.168.1.40" value="${this._escape(this._gwManualHost || "")}" autocomplete="off"></div>
         <div class="field"><label for="gwManualName">Název (nepovinné)</label><input id="gwManualName" placeholder="např. Gateway dílna" value="${this._escape(this._gwManualName || "")}" autocomplete="off"></div>
+        ${this._gwProFlow ? `<div class="field"><label for="gwManualToken">Párovací token</label><input id="gwManualToken" type="password" placeholder="Token ze služby na Raspberry Pi" value="" autocomplete="off"></div>` : ""}
         ${error}
         <div class="gw-actions"><button type="submit" class="studio-btn is-primary-soft" ${this._gatewayBusy ? "disabled aria-live=\"polite\"" : ""}><ha-icon icon="mdi:${this._gatewayBusy ? "loading" : "lan-connect"}"></ha-icon>${this._gatewayBusy ? "Zkouším spojení…" : "Vyzkoušet a přidat"}</button></div>
       </form></div>`;
@@ -150,7 +173,10 @@ export const gatewayWizardMixin = {
     this._gwManualHost = host;
     this._gwManualName = name;
     if (!host) return;
-    this._gatewayForm = { name: name || "DRATEK eInk gateway", host };
+    const token = (this.shadowRoot.querySelector("#gwManualToken")?.value || "").trim();
+    // Služba DRATEK Gateway PRO poslouchá na portu 8080, pokud adresa port nenese.
+    const withPort = this._gwProFlow && !/:\d+$/.test(host) && !host.startsWith("[") ? `${host}:8080` : host;
+    this._gatewayForm = { name: name || (this._gwProFlow ? "DRATEK Gateway PRO" : "DRATEK eInk gateway"), host: withPort, token };
     await this._addGateway();
   },
 
@@ -166,6 +192,9 @@ export const gatewayWizardMixin = {
         return;
       }
       this._gatewaySubtab = "discover";
+      // Zapamatuje, že průvodce začal volbou PRO (výchozí port, pole pro token).
+      if (step === "pro") this._gwProFlow = true;
+      else if (step === "choose") this._gwProFlow = false;
       this._gwStep = step;
       this._gatewayResult = null;
       if (step === "find") { this._gwSearch(); return; }
@@ -258,6 +287,15 @@ export const GATEWAY_WIZARD_CSS = `
 .gw-rename{display:grid;gap:6px;width:100%;max-width:520px}
 .gw-rename-row{display:flex;gap:var(--s2);flex-wrap:wrap}
 .gw-rename-row input{flex:1 1 220px}
+.gw-pro-intro{max-width:560px}
+.gw-actions a.studio-btn{text-decoration:none;display:inline-flex;align-items:center;gap:var(--s2)}
+.gw-token-input{height:44px;padding:0 var(--s3);border:1px solid var(--line);border-radius:var(--r-s);background:var(--surface);color:var(--text);font:inherit;min-width:0;width:100%;box-sizing:border-box}
+.gw-pro-meta .gw-pro-warn{color:var(--accent-ink);font-weight:700}
+.gw-pro-pair{display:grid;gap:var(--s2)}
+.gw-pro-pair input{height:44px;padding:0 var(--s3);border:1px solid var(--line);border-radius:var(--r-s);background:var(--surface);color:var(--text);font:inherit;flex:1 1 180px;min-width:0}
+.gw-pro-line{display:block;font-variant-numeric:tabular-nums}
+.gw-pro-meta .gw-pro-bad{color:var(--bad);font-weight:700}
+.gw-pro-actions{display:flex;flex-wrap:wrap;gap:var(--s2);margin-top:var(--s2)}
 :host([data-w~="m760"]) .gw-choice{min-height:0}
 :host([data-w~="m760"]) .gw-actions .studio-btn{flex:1 1 100%}
 `;

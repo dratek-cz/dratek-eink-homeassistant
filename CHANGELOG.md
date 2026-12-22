@@ -2,6 +2,30 @@
 
 Všechny významné změny a historie verzí v projektu DRATEK eInk.
 
+## [1.1.1-beta.1] - 2026-12-22
+
+Předběžné vydání (pre-release). Po aktualizaci restartujte Home Assistant a v prohlížeči obnovte panel (Ctrl+F5). Data se nemigrují.
+
+### Přidáno
+
+- **DRATEK Gateway PRO (Raspberry Pi).** Samostatná linuxová brána s párováním tokenem a až 10 současnými zápisy na bránu. Služba je ve složce `linux-gateway/` (návod v `README.md` a `INSTALL.md`). V panelu je nová karta, obrázek, volba v průvodci přidáním a nastavení tokenu. ESP32, ESP32-S3 a přímý Bluetooth fungují beze změny. **Brána PRO není ověřená na skutečném hardwaru**, testy běží proti simulaci.
+- **Designér šablon.** Název šablony a jedno tlačítko Uložit v záhlaví, Poslat na displej přímo v editoru, jednodušší panel prvku, starší kategorie pod „Více“, kompaktní barevné varianty.
+
+### Opraveno
+
+- Ukládání v designéru: chyby uložení se už neukrývají (editor se nezavře a nabídne Zkusit znovu), automatické opakování, uložení při zavření stránky, Uložit a Zavřít jednají stejně, mazání šablony nejdřív na serveru, undo i pro zdroje dat.
+- Validace HACS a hassfest: odstraněn `pyserial` z `manifest.json`, přidána závislost `network`, obrázky značky mají předepsané rozměry.
+
+## [1.1.0] - 2026-12-15
+
+První stabilní vydání řady 1.1. Obsahem totožné s 1.1.0-beta.2 a navíc opravy nutné pro validaci HACS a hassfest.
+
+### Opraveno
+
+- `manifest.json`: odstraněna závislost `pyserial`, kterou dodává sám Home Assistant (hassfest ji v custom integraci nepřijímá). Do `dependencies` přidána komponenta `network`, kterou integrace používá.
+- Obrázky značky: `icon.png` a `dark_icon.png` mají nově 256×256, `icon@2x.png` a `dark_icon@2x.png` 512×512 podle pravidel Home Assistantu.
+- Test hlídá, aby se do manifestu nevrátily závislosti jádra HA a aby importované komponenty HA byly deklarované.
+
 ## [1.1.0-beta.2] - 2026-12-14
 
 Předběžné vydání (pre-release). Nová hlavní řada 1.1 s přepracovaným panelem. HACS ji nabídne jen těm, kdo mají u tohoto repozitáře zapnuté beta verze. Po aktualizaci restartujte Home Assistant a v prohlížeči obnovte panel (Ctrl+F5). Data se nemigrují.

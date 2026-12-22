@@ -250,7 +250,7 @@ export const editorV3PropsMixin = {
       window.setTimeout(() => {
         if (!this._e3Open) return;
         if (after === "text") { const f = this._e3("[data-e3-text]"); if (f && !this._e3IsDock()) { f.focus({ preventScroll: true }); f.select?.(); } else if (f) { f.focus({ preventScroll: true }); f.select?.(); } }
-        else if (after === "entity") this._e3ToggleCtxPick();
+        else if (after === "entity") this._e3AskEntity();
         else if (after === "widget") this._e3wWizard?.();
       }, 60);
     }
@@ -282,6 +282,28 @@ export const editorV3PropsMixin = {
     this._templateSaveResult = null;
     this._e3ClosePop();
     this._render(); this._paint();
+  },
+
+  // Po přidání prvku s hodnotou: rovnou nabídnout výběr entity. Na počítači v panelu „Zdroj dat“, jinak (mobil) v liště u prvku.
+  _e3AskEntity() {
+    const field = !this._e3IsDock() ? this._e3("[data-e3-panel] [data-e3-entity]") : null;
+    if (field) {
+      field.scrollIntoView?.({ block: "nearest" });
+      this._e3OpenEntityField(field);
+      return;
+    }
+    this._e3ToggleCtxPick();
+  },
+
+  // Zaměří výběr entity a pokusí se otevřít jeho seznam (ha-selector skrývá ha-entity-picker uvnitř).
+  _e3OpenEntityField(field) {
+    try {
+      field.focus?.({ preventScroll: true });
+      const picker = field.shadowRoot?.querySelector?.("ha-entity-picker") || field.querySelector?.("ha-entity-picker");
+      picker?.focus?.();
+      if (picker && typeof picker.open === "function") picker.open();
+      else picker?.shadowRoot?.querySelector?.("input,ha-combo-box")?.click?.();
+    } catch (_e) { /* bez otevření seznamu zůstane pole aspoň zaměřené */ }
   },
 
   // Výběr entity přímo v liště u prvku (ne ve velkém okně přes plátno).

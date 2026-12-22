@@ -32,7 +32,10 @@ from .gateway import (
     async_serial_gateway_wifi,
     async_start_flash_gateway,
     async_start_gateway_ota,
+    async_set_gateway_token,
+    gateway_capacity,
     gateway_send_endpoint,
+    public_gateway,
 )
 from .queue import gateway_resource, get_transfer_queue
 from .virtual_displays import VIRTUAL_TRANSPORT_NAME, is_virtual_address
@@ -59,7 +62,7 @@ async def websocket_list_gateways(
     msg: dict[str, Any],
 ) -> None:
     gateways = await async_load_gateways(hass)
-    connection.send_result(msg["id"], {"gateways": gateways})
+    connection.send_result(msg["id"], {"gateways": [public_gateway(item) for item in gateways]})
 
 
 @websocket_api.require_admin
@@ -68,6 +71,7 @@ async def websocket_list_gateways(
         "type": "dratek_eink/gateways/add",
         "name": str,
         "host": str,
+        vol.Optional("token"): str,
     }
 )
 @websocket_api.async_response
@@ -77,14 +81,41 @@ async def websocket_add_gateway(
     msg: dict[str, Any],
 ) -> None:
     try:
-        gateway = await async_add_gateway(hass, msg["name"], msg["host"])
+        gateway = await async_add_gateway(hass, msg["name"], msg["host"], msg.get("token", ""))
     except ValueError as exc:
         # An address the user typed that is not a host name or IP: say so
         # instead of leaving Home Assistant to log a traceback as unknown_error.
         connection.send_error(msg["id"], "invalid_host", str(exc))
         return
     gateway = await async_refresh_gateway(hass, gateway["id"]) or gateway
-    connection.send_result(msg["id"], {"gateway": gateway})
+    connection.send_result(msg["id"], {"gateway": public_gateway(gateway)})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        "type": "dratek_eink/gateways/set_token",
+        "gateway_id": str,
+        "token": str,
+    }
+)
+@websocket_api.async_response
+async def websocket_set_gateway_token(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Pair a DRATEK Gateway PRO. The token is stored, never echoed back."""
+    try:
+        gateway = await async_set_gateway_token(hass, msg["gateway_id"], msg["token"])
+    except ValueError as exc:
+        connection.send_error(msg["id"], "invalid_token", str(exc))
+        return
+    if gateway is None:
+        connection.send_error(msg["id"], "not_found", "Gateway was not found.")
+        return
+    gateway = await async_refresh_gateway(hass, msg["gateway_id"]) or gateway
+    connection.send_result(msg["id"], {"gateway": public_gateway(gateway)})
 
 
 @websocket_api.require_admin
@@ -142,7 +173,7 @@ async def websocket_rename_gateway(
     if not gateway:
         connection.send_error(msg["id"], "not_found", "Gateway was not found.")
         return
-    connection.send_result(msg["id"], {"gateway": gateway})
+    connection.send_result(msg["id"], {"gateway": public_gateway(gateway)})
 
 
 @websocket_api.require_admin
@@ -164,10 +195,10 @@ async def websocket_refresh_gateway(
         if not gateway:
             connection.send_error(msg["id"], "not_found", "Gateway was not found.")
             return
-        connection.send_result(msg["id"], {"gateways": [gateway]})
+        connection.send_result(msg["id"], {"gateways": [public_gateway(gateway)]})
         return
     gateways = await async_refresh_all_gateways(hass)
-    connection.send_result(msg["id"], {"gateways": gateways})
+    connection.send_result(msg["id"], {"gateways": [public_gateway(item) for item in gateways]})
 
 
 @websocket_api.require_admin
@@ -295,6 +326,7 @@ async def websocket_send_gateway_design(
                 "id": msg["gateway_id"],
                 "endpoint": "" if virtual_send else gateway_send_endpoint(gateway),
             }),
+            capacity=gateway_capacity(gateway),
             transport_type="gateway",
             transport_name=str(gateway.get("name") or gateway.get("host") or "DRATEK eInk gateway"),
             address=msg["address"],
@@ -369,7 +401,7 @@ async def websocket_gateway_serial_ports(
         "ssid": str,
         "password": str,
         vol.Optional("hostname", default="dratek-eink-gateway"): str,
-        vol.Optional("chip", default="esp32"): vol.In(["esp32", "esp32s3"]),
+        vol.Optional("chip", default="esp32"): vol.In(["esp32", "esp32s3", "dratekpro"]),
     }
 )
 @websocket_api.async_response
@@ -378,14 +410,18 @@ async def websocket_flash_gateway(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    result = await async_flash_gateway(
-        hass,
-        msg["port"],
-        msg["ssid"],
-        msg["password"],
-        msg.get("hostname", "dratek-eink-gateway"),
-        msg.get("chip", "esp32"),
-    )
+    try:
+        result = await async_flash_gateway(
+            hass,
+            msg["port"],
+            msg["ssid"],
+            msg["password"],
+            msg.get("hostname", "dratek-eink-gateway"),
+            msg.get("chip", "esp32"),
+        )
+    except ValueError as exc:
+        connection.send_error(msg["id"], "not_supported", str(exc))
+        return
     connection.send_result(msg["id"], result)
 
 
@@ -397,7 +433,7 @@ async def websocket_flash_gateway(
         "ssid": str,
         "password": str,
         vol.Optional("hostname", default="dratek-eink-gateway"): str,
-        vol.Optional("chip", default="esp32"): vol.In(["esp32", "esp32s3"]),
+        vol.Optional("chip", default="esp32"): vol.In(["esp32", "esp32s3", "dratekpro"]),
     }
 )
 @websocket_api.async_response
@@ -406,14 +442,18 @@ async def websocket_start_flash_gateway(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    job = await async_start_flash_gateway(
-        hass,
-        msg["port"],
-        msg["ssid"],
-        msg["password"],
-        msg.get("hostname", "dratek-eink-gateway"),
-        msg.get("chip", "esp32"),
-    )
+    try:
+        job = await async_start_flash_gateway(
+            hass,
+            msg["port"],
+            msg["ssid"],
+            msg["password"],
+            msg.get("hostname", "dratek-eink-gateway"),
+            msg.get("chip", "esp32"),
+        )
+    except ValueError as exc:
+        connection.send_error(msg["id"], "not_supported", str(exc))
+        return
     connection.send_result(msg["id"], {"job": job})
 
 
@@ -493,11 +533,15 @@ async def websocket_start_gateway_ota(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    job = await async_start_gateway_ota(
-        hass,
-        msg["gateway_id"],
-        GATEWAY_FIRMWARE_VERSION,
-    )
+    try:
+        job = await async_start_gateway_ota(
+            hass,
+            msg["gateway_id"],
+            GATEWAY_FIRMWARE_VERSION,
+        )
+    except ValueError as exc:
+        connection.send_error(msg["id"], "not_supported", str(exc))
+        return
     if job is None:
         connection.send_error(msg["id"], "not_found", "Gateway was not found.")
         return

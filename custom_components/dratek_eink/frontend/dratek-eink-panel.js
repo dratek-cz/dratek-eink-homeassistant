@@ -1,6 +1,6 @@
 import { navigationMixin } from "./panel/panel-navigation.mixin.js?v=virtual-1";
 import { parityMixin } from "./panel/panel-parity.mixin.js?v=redesign-14";
-import { gatewayWizardMixin } from "./panel/panel-gateway-wizard.mixin.js?v=redesign-21";
+import { gatewayWizardMixin } from "./panel/panel-gateway-wizard.mixin.js?v=redesign-21-pro2";
 import { displayDetailMixin } from "./panel/panel-display-detail.mixin.js?v=virtual-1-tpl2-cp1-lk1";
 import { sendingMixin } from "./panel/panel-sending.mixin.js?v=redesign-22";
 import { wizardMixin } from "./panel/panel-wizard.mixin.js?v=redesign-11";
@@ -10,7 +10,7 @@ import { storageMixin } from "./panel/panel-storage.mixin.js?v=virtual-1";
 import { queueMixin } from "./panel/panel-queue.mixin.js?v=waiting-for-display-1-lk1";
 import { automationsMixin } from "./panel/panel-automations.mixin.js?v=redesign-22-lk1";
 import { mapMixin } from "./panel/panel-map.mixin.js?v=redesign-22";
-import { gatewayMixin } from "./panel/panel-gateway.mixin.js?v=redesign-22-wd2";
+import { gatewayMixin } from "./panel/panel-gateway.mixin.js?v=redesign-22-wd2-pro2";
 import { devicesMixin } from "./panel/panel-devices.mixin.js?v=redesign-22-tpl2-cp1-bz1-mr1-w1-lk1-pv1-g1-tw1";
 import { projectsMixin } from "./panel/panel-projects.mixin.js?v=per-display-isolation-1-tpl2";
 import { canvasInteractionMixin } from "./panel/panel-canvas-interaction.mixin.js";
@@ -18,9 +18,9 @@ import { historyMixin } from "./panel/panel-history.mixin.js?v=template-history-
 import { templatesMixin } from "./panel/panel-templates.mixin.js?v=radar-direct-dither-1";
 import { variablesMixin } from "./panel/panel-variables.mixin.js?v=readable-chart-type-2";
 import { previewMixin } from "./panel/panel-preview.mixin.js?v=device-preview-quality-1-cp1";
-import { renderUiMixin } from "./panel/panel-render-ui.mixin.js?v=redesign-22-cp1-bz1-lk1-wd2";
+import { renderUiMixin } from "./panel/panel-render-ui.mixin.js?v=redesign-22-cp1-bz1-lk1-wd2-pro2";
 import { i18nMixin } from "./panel/panel-i18n.mixin.js?v=redesign-13";
-import { inspectorMixin } from "./panel/panel-inspector.mixin.js?v=redesign-21-cp1-mr1-lk1-pv1-wd1";
+import { inspectorMixin } from "./panel/panel-inspector.mixin.js?v=redesign-21-cp1-mr1-lk1-pv1-wd1-pro2";
 import { drawBasicMixin } from "./panel/panel-draw-basic.mixin.js?v=templates-4c-1";
 import { templateSvgMixin } from "./panel/panel-template-svg.mixin.js?v=radar-cache-per-display-1-tpl2-mr1-tw1";
 import { widgetsMixin } from "./panel/panel-widgets.mixin.js?v=w3-pv1-tw1";
@@ -43,7 +43,7 @@ import { dratekSendMixin } from "./panel/panel-dratek-send.mixin.js?v=lock-1";
 import { devToolsMixin } from "./panel/panel-devtools.mixin.js?v=devtools-1";
 import { galleryMixin } from "./panel/panel-gallery.mixin.js?v=gal-1-lk1";
 
-import { DRATEK_EINK_VERSION, CURRENT_GATEWAY_FIRMWARES } from "./panel/panel-constants.js?v=1.1.0";
+import { DRATEK_EINK_VERSION, CURRENT_GATEWAY_FIRMWARES } from "./panel/panel-constants.js?v=1.1.1-beta.1";
 
 class DratekEinkPanel extends HTMLElement {
   constructor() {

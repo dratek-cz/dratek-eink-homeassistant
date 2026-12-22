@@ -33,6 +33,7 @@ from .http_session import (
     mdns_available,
 )
 from .render import pack_bwr_image, pack_bwr_region, packing_description
+from .routing import GATEWAY_MAX_SLOTS, PRO_CHIP, is_pro_chip, normalize_chip, route_capacity
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -48,6 +49,21 @@ GATEWAY_BUSY_WAIT_SECONDS = 3
 # the monitor sweep does not visibly stall.
 GATEWAY_RETRY_DELAY_SECONDS = 1.5
 DISCOVERY_SERVICE = "_dratek-eink-gateway._tcp.local."
+# A DRATEK Gateway PRO that is holding all the jobs it accepts answers 429/503
+# to an upload; wait for a slot rather than failing the display.
+PRO_NOT_FLASHABLE_MESSAGE = (
+    "DRATEK Gateway PRO is a service on a Raspberry Pi. It cannot be flashed over USB, "
+    "set up over Web Serial, given Wi-Fi settings or updated over the air like an ESP32; "
+    "update the service on the Pi instead."
+)
+PRO_QUEUE_FULL_RETRIES = 12
+PRO_QUEUE_FULL_WAIT_SECONDS = 5
+# A transfer through a Raspberry Pi gateway is judged by progress, not by one
+# fixed budget: scanning and connecting (several seconds per display, longer
+# when ten connect at once) count as progress, a transfer that reports nothing
+# new for this long is stalled, and nothing runs longer than the hard limit.
+PRO_STALL_SECONDS = 150
+PRO_MAX_TRANSFER_SECONDS = 600
 FIRMWARE_DIR = Path(__file__).parent / "firmware"
 FLASH_JOBS_KEY = "dratek_eink_flash_jobs"
 OTA_JOBS_KEY = "dratek_eink_ota_jobs"
@@ -148,6 +164,22 @@ def _gateway_probe_lock(hass: HomeAssistant) -> asyncio.Lock:
     )
 
 
+def _http_lock_key(base_url: str) -> str:
+    return str(base_url or "").strip().lower().removeprefix("http://").rstrip("/")
+
+
+def _note_gateway_http_kind(hass: HomeAssistant, base_url: str, chip: Any) -> None:
+    """Remember whether the box at this address may be asked several things at once."""
+    parallel: set[str] = hass.data.setdefault(DOMAIN, {}).setdefault(
+        "gateway_http_parallel", set()
+    )
+    key = _http_lock_key(base_url)
+    if is_pro_chip(chip):
+        parallel.add(key)
+    else:
+        parallel.discard(key)
+
+
 def _gateway_http_lock(hass: HomeAssistant, base_url: str) -> asyncio.Lock:
     """One HTTP request at a time, per gateway box.
 
@@ -179,6 +211,13 @@ def _gateway_http_lock(hass: HomeAssistant, base_url: str) -> asyncio.Lock:
         "gateway_http_locks", {}
     )
     key = str(base_url or "").strip().lower().removeprefix("http://").rstrip("/")
+    if key in hass.data[DOMAIN].get("gateway_http_parallel", ()):
+        # A DRATEK Gateway PRO is an aiohttp service on a Raspberry Pi, not the
+        # synchronous ESP32 WebServer: it answers several requests at once, and
+        # a status probe must never queue behind another request's upload. A
+        # private lock keeps every call site below unchanged while serialising
+        # nothing.
+        return asyncio.Lock()
     lock = locks.get(key)
     if lock is None:
         lock = asyncio.Lock()
@@ -274,6 +313,11 @@ def gateway_send_endpoint(gateway: dict[str, Any]) -> str:
         # Same address, or the probe is not older than the last time discovery
         # rewrote the host. Otherwise the stored host is the newer fact.
         if status_ip == host_without_port or probed_at >= moved_at:
+            # Keep the stored port: the Raspberry Pi gateway does not have to
+            # listen on 80, and the probed address is only an IP.
+            _name, _sep, port = host.partition(":")
+            if port and ":" not in status_ip:
+                return f"{status_ip}:{port}"
             return status_ip
     return host
 
@@ -300,6 +344,7 @@ async def async_gateway_route(hass: HomeAssistant, gateway_id: str) -> dict[str,
             "name": str(gateway.get("name") or gateway.get("host") or "DRATEK eInk gateway"),
             "endpoint": gateway_send_endpoint(gateway),
             "rssi": None,
+            **gateway_route_fields(gateway),
         }
     return None
 
@@ -308,7 +353,30 @@ def _gateway_send_base_url(gateway: dict[str, Any]) -> str:
     return f"http://{gateway_send_endpoint(gateway)}"
 
 
-async def async_add_gateway(hass: HomeAssistant, name: str, host: str) -> dict[str, Any]:
+async def async_set_gateway_token(
+    hass: HomeAssistant, gateway_id: str, token: str
+) -> dict[str, Any] | None:
+    """Store (or clear, with an empty string) the pairing token of one gateway."""
+    cleaned = str(token or "").strip()
+    if len(cleaned) > 256 or any(ch.isspace() or ord(ch) < 33 or ord(ch) > 126 for ch in cleaned):
+        raise ValueError("The pairing token must be one short line of printable characters.")
+    async with _gateway_store_lock(hass):
+        gateways = await async_load_gateways(hass)
+        gateway = next((item for item in gateways if item.get("id") == gateway_id), None)
+        if gateway is None:
+            return None
+        if cleaned:
+            gateway["token"] = cleaned
+        else:
+            gateway.pop("token", None)
+        gateway["updated_at"] = int(time.time())
+        await async_save_gateways(hass, gateways)
+        return gateway
+
+
+async def async_add_gateway(
+    hass: HomeAssistant, name: str, host: str, token: str = ""
+) -> dict[str, Any]:
     async with _gateway_store_lock(hass):
         gateways = await async_load_gateways(hass)
         normalized_host = _validated_host(host)
@@ -322,6 +390,11 @@ async def async_add_gateway(hass: HomeAssistant, name: str, host: str) -> dict[s
             "updated_at": now,
             "status": {"ok": None, "message": "Zatim neovereno."},
         }
+        cleaned_token = str(token or "").strip()
+        if cleaned_token:
+            if len(cleaned_token) > 256 or any(ord(ch) < 33 or ord(ch) > 126 for ch in cleaned_token):
+                raise ValueError("The pairing token must be one short line of printable characters.")
+            gateway["token"] = cleaned_token
         gateways = [item for item in gateways if item.get("host") != normalized_host]
         gateways.append(gateway)
         await async_save_gateways(hass, gateways)
@@ -337,6 +410,8 @@ async def async_upsert_discovered_gateway(
     port: int = 80,
     firmware: str = "",
     chip: str = "",
+    model: str = "",
+    auth: str = "",
 ) -> dict[str, Any]:
     """Insert an mDNS gateway or refresh its address without duplicating it."""
     stable_id = str(gateway_id or "").strip()
@@ -394,7 +469,9 @@ async def async_upsert_discovered_gateway(
         gateway["updated_at"] = now
         gateway["discovery"] = {
             "firmware": str(firmware or ""),
-            "chip": str(chip or ""),
+            "chip": normalize_chip(chip),
+            **({"model": str(model)[:80]} if model else {}),
+            **({"auth": str(auth)[:16]} if auth else {}),
         }
         await async_save_gateways(hass, gateways)
         return gateway
@@ -420,13 +497,18 @@ def async_register_gateway_device(
     host = _normalize_host(str(status.get("ip") or gateway.get("host") or ""))
     chip = str(status.get("chip") or discovery.get("chip") or "").upper()
     firmware = str(status.get("firmware") or discovery.get("firmware") or "")
+    pro = is_pro_gateway(gateway)
+    if pro:
+        chip = "DRATEKPRO"
     registry = dr.async_get(hass)
     registry.async_get_or_create(
         config_entry_id=config_entry_id,
         identifiers={(DOMAIN, f"gateway:{stable_id}")},
         name=str(gateway.get("name") or status.get("hostname") or stable_id),
         manufacturer="DRATEK.CZ",
-        model="DRATEK eInk Gateway",
+        model=(
+            str(status.get("model") or "DRATEK Gateway PRO") if pro else "DRATEK eInk Gateway"
+        ),
         hw_version=chip or None,
         sw_version=firmware or None,
         configuration_url=f"http://{host}" if host else None,
@@ -457,7 +539,69 @@ async def async_rename_gateway(hass: HomeAssistant, gateway_id: str, name: str) 
         return None
 
 
-async def _async_probe_gateway_url(hass: HomeAssistant, base_url: str) -> dict[str, Any]:
+def _count_or_none(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number >= 0 else None
+
+
+def _clean_adapters(value: Any) -> list[dict[str, Any]]:
+    """The adapter list a Raspberry Pi gateway reports, reduced to known fields."""
+    if not isinstance(value, list):
+        return []
+    adapters: list[dict[str, Any]] = []
+    for item in value[:8]:
+        if not isinstance(item, dict):
+            continue
+        adapter_id = str(item.get("id") or "").strip()[:32]
+        if not adapter_id:
+            continue
+        adapters.append(
+            {
+                "id": adapter_id,
+                "powered": bool(item.get("powered")),
+                "capacity": _count_or_none(item.get("capacity")),
+            }
+        )
+    return adapters
+
+
+def _probe_pro_fields(payload: dict[str, Any]) -> dict[str, Any]:
+    """Fields only a DRATEK Gateway PRO (Raspberry Pi service) reports.
+
+    Always present in a probe result, None / empty for an ESP32, so a stored
+    status has one shape whatever kind of box answered.
+    """
+    max_parallel = _count_or_none(payload.get("max_parallel"))
+    current = _count_or_none(payload.get("current_capacity"))
+    radio = str(payload.get("radio_state") or "").strip().lower()
+    return {
+        "service_version": str(payload.get("service_version") or "").strip()[:40] or None,
+        "current_capacity": min(current, GATEWAY_MAX_SLOTS) if current is not None else None,
+        "capacity_reduced": bool(payload.get("capacity_reduced")),
+        "max_pending": _count_or_none(payload.get("max_pending")),
+        "radio_state": radio if radio in ("ok", "degraded", "unavailable") else None,
+        "last_error": str(payload.get("last_error") or "").strip()[:200] or None,
+        "last_scan_age_seconds": _count_or_none(payload.get("last_scan_age_seconds")),
+        "auth_required": bool(payload.get("auth_required")),
+        # Without a token the service answers with its identity only.
+        "authorized": payload.get("authorized") if isinstance(payload.get("authorized"), bool) else None,
+        "platform": str(payload.get("platform") or "").strip().lower()[:24] or None,
+        "model": str(payload.get("model") or "").strip()[:80] or None,
+        "max_parallel": min(max_parallel, GATEWAY_MAX_SLOTS) if max_parallel else None,
+        "active_transfers": _count_or_none(payload.get("active_transfers")),
+        "queued": _count_or_none(payload.get("queued")),
+        "adapters": _clean_adapters(payload.get("adapters")),
+    }
+
+
+async def _async_probe_gateway_url(
+    hass: HomeAssistant, base_url: str, token: str = ""
+) -> dict[str, Any]:
     """Ask one exact address what it is.
 
     Split out of async_gateway_status so a caller that is about to write to a
@@ -484,9 +628,17 @@ async def _async_probe_gateway_url(hass: HomeAssistant, base_url: str) -> dict[s
             "message": "Gateway is busy with another request.",
             "checked_at": int(time.time()),
         }
+    headers = {"Authorization": f"Bearer {token}"} if token else None
     try:
-        async with session.get(url, timeout=DEFAULT_TIMEOUT) as response:
+        async with session.get(url, timeout=DEFAULT_TIMEOUT, headers=headers) as response:
             payload = await response.json(content_type=None)
+            if response.status == 401:
+                return {
+                    "ok": False,
+                    "unauthorized": True,
+                    "message": "Gateway rejected the pairing token.",
+                    "checked_at": int(time.time()),
+                }
             if response.status >= 400:
                 raise RuntimeError(f"HTTP {response.status}")
             if not isinstance(payload, dict):
@@ -510,6 +662,7 @@ async def _async_probe_gateway_url(hass: HomeAssistant, base_url: str) -> dict[s
     finally:
         lock.release()
 
+    _note_gateway_http_kind(hass, base_url, payload.get("chip"))
     return {
         "ok": True,
         "message": "Online",
@@ -518,6 +671,7 @@ async def _async_probe_gateway_url(hass: HomeAssistant, base_url: str) -> dict[s
         "hostname": payload.get("hostname"),
         "firmware": payload.get("firmware"),
         "chip": payload.get("chip"),
+        **_probe_pro_fields(payload),
         "ip": payload.get("ip"),
         "mac": payload.get("mac"),
         "wifi_rssi": payload.get("wifi_rssi"),
@@ -568,8 +722,15 @@ def _last_known_ip_base_url(gateway: dict[str, Any]) -> str | None:
 
 
 async def async_gateway_status(hass: HomeAssistant, gateway: dict[str, Any]) -> dict[str, Any]:
-    result = await _async_probe_gateway_url(hass, _gateway_base_url(gateway))
-    if result.get("ok") or result.get("busy"):
+    # Sent to the address stored for this very gateway, whatever its chip is
+    # known to be yet: an unpaired Pi only becomes known as one by answering.
+    token = str(gateway.get("token") or "").strip()
+    result = await (
+        _async_probe_gateway_url(hass, _gateway_base_url(gateway), token)
+        if token
+        else _async_probe_gateway_url(hass, _gateway_base_url(gateway))
+    )
+    if result.get("ok") or result.get("busy") or result.get("unauthorized"):
         return result
     # The host name did not answer (typically: it cannot be resolved without
     # mDNS). Try the last IP we saw it on - but only accept the answer if it is
@@ -577,12 +738,18 @@ async def async_gateway_status(hass: HomeAssistant, gateway: dict[str, Any]) -> 
     fallback_url = _last_known_ip_base_url(gateway)
     if fallback_url is None:
         return result
+    # Asked without the token: DHCP may have given that address to another box,
+    # and a pairing token is only ever shown to the gateway it belongs to.
     second = await _async_probe_gateway_url(hass, fallback_url)
     if not second.get("ok"):
         return result
     known_id = str(gateway.get("gateway_id") or "").strip()
     if known_id and str(second.get("gateway_id") or "").strip() not in ("", known_id):
         return result
+    if token and known_id and str(second.get("gateway_id") or "").strip() == known_id:
+        second = await _async_probe_gateway_url(hass, fallback_url, token)
+        if not second.get("ok"):
+            return result
     _LOGGER.debug(
         "Gateway %s answered on its last known address %s, not on %s.",
         gateway.get("id"), fallback_url, gateway.get("host"),
@@ -614,6 +781,7 @@ def _remember_gateway_status(gateway: dict[str, Any], status: dict[str, Any]) ->
         "ok": False,
         "message": status.get("message") or "Gateway is temporarily unavailable.",
         "checked_at": int(status.get("checked_at") or time.time()),
+        "unauthorized": bool(status.get("unauthorized")),
     }
     return False
 
@@ -829,6 +997,8 @@ async def async_start_gateway_ota(
     gateway = next((item for item in gateways if item.get("id") == gateway_id), None)
     if not gateway:
         return None
+    if is_pro_gateway(gateway):
+        raise ValueError(PRO_NOT_FLASHABLE_MESSAGE)
 
     jobs = hass.data.setdefault(OTA_JOBS_KEY, {})
     # Two firmware uploads to one gateway at once would corrupt the update
@@ -1098,6 +1268,9 @@ async def async_scan_gateway(hass: HomeAssistant, gateway_id: str, seconds: int 
 
     session = async_get_session(hass)
     seconds_n = max(1, min(30, int(seconds)))
+    # Pairing token of a Raspberry Pi gateway, as a header and nowhere else.
+    scan_token = str(gateway.get("token") or "").strip()
+    scan_headers = {"Authorization": f"Bearer {scan_token}"} if scan_token else None
     base_urls = [_gateway_base_url(gateway)]
     fallback_url = _last_known_ip_base_url(gateway)
     if fallback_url:
@@ -1111,7 +1284,10 @@ async def async_scan_gateway(hass: HomeAssistant, gateway_id: str, seconds: int 
                     # the lock is never mistaken for scanning.
                     started = time.monotonic()
                     async with session.get(
-                        url, timeout=max(DEFAULT_TIMEOUT, seconds_n + 5)
+                        url, timeout=max(DEFAULT_TIMEOUT, seconds_n + 5),
+                        # Only when there is a token to send, so an ESP32 request
+                        # is byte for byte what it always was.
+                        **({"headers": scan_headers} if scan_headers and index == 0 else {}),
                     ) as response:
                         if response.status == 409:
                             # The gateway is already scanning or transferring and
@@ -1187,6 +1363,12 @@ GATEWAY_SIDE_JOB_ERRORS = frozenset(
         "gateway_transfer_timeout",
         "transfer_watchdog_timeout",
         "transfer_cancelled",
+        # Raspberry Pi service: it, not the display, could not do the job.
+        "queue_timeout",
+        "radio_unavailable",
+        "gateway_unauthorized",
+        "gateway_locked_out",
+        "gateway_busy",
     }
 )
 
@@ -1208,7 +1390,83 @@ def gateway_chip(gateway: dict[str, Any]) -> str:
     Empty when neither has been seen yet.
     """
     status = gateway.get("status") if isinstance(gateway.get("status"), dict) else {}
-    return str(status.get("chip") or gateway.get("chip") or "").strip().lower()
+    discovery = gateway.get("discovery") if isinstance(gateway.get("discovery"), dict) else {}
+    chip = str(status.get("chip") or gateway.get("chip") or discovery.get("chip") or "").strip().lower()
+    # Every spelling of the Raspberry Pi gateway ("DRATEK-PRO", "dratek_pro")
+    # is one chip; ESP chips are only lower-cased.
+    if "".join(ch for ch in chip if ch.isalnum()) == "dratekpro":
+        return "dratekpro"
+    return chip
+
+
+def is_pro_gateway(gateway: dict[str, Any] | None) -> bool:
+    """True for a DRATEK Gateway PRO (Raspberry Pi service), false for any ESP32.
+
+    Also false for a record that has never been probed and carries no chip:
+    a stored gateway from an older release is an ESP32 until it says otherwise.
+    """
+    if not isinstance(gateway, dict):
+        return False
+    return gateway_chip(gateway) == PRO_CHIP
+
+
+def gateway_route_fields(gateway: dict[str, Any]) -> dict[str, Any]:
+    """The few facts about a gateway the queue needs on every route it is given."""
+    status = gateway.get("status") if isinstance(gateway.get("status"), dict) else {}
+    fields: dict[str, Any] = {"chip": gateway_chip(gateway)}
+    if is_pro_gateway(gateway):
+        fields["platform"] = str(status.get("platform") or "linux")
+        fields["max_parallel"] = _count_or_none(status.get("max_parallel")) or _adapter_slots(
+            status.get("adapters")
+        )
+    fields["capacity"] = gateway_capacity(gateway)
+    return fields
+
+
+def _adapter_slots(adapters: Any) -> int | None:
+    total = sum(
+        item.get("capacity") or 0
+        for item in adapters or ()
+        if isinstance(item, dict) and item.get("powered")
+    )
+    return total or None
+
+
+def gateway_auth_headers(gateway: dict[str, Any] | None) -> dict[str, str] | None:
+    """The pairing token of a DRATEK Gateway PRO as a request header.
+
+    Only ever a header: never part of a URL, an mDNS record or a log line. None
+    for an ESP32 and for a Pi that has not been paired.
+    """
+    if not isinstance(gateway, dict) or not is_pro_gateway(gateway):
+        return None
+    token = str(gateway.get("token") or "").strip()
+    return {"Authorization": f"Bearer {token}"} if token else None
+
+
+def public_gateway(gateway: dict[str, Any]) -> dict[str, Any]:
+    """A stored gateway as it may be shown to the panel: everything but the token."""
+    shown = {key: value for key, value in gateway.items() if key != "token"}
+    shown["has_token"] = bool(str(gateway.get("token") or "").strip())
+    return shown
+
+
+def gateway_capacity(gateway: dict[str, Any]) -> int:
+    """How many displays may be written through this gateway at once.
+
+    One for every ESP32 and for a record whose kind is unknown; for a DRATEK
+    Gateway PRO what it advertised, never more than GATEWAY_MAX_SLOTS.
+    """
+    if not is_pro_gateway(gateway):
+        return 1
+    status = gateway.get("status") if isinstance(gateway.get("status"), dict) else {}
+    advertised = _count_or_none(status.get("max_parallel")) or _adapter_slots(status.get("adapters"))
+    # The service lowers current_capacity itself after repeated timeouts and
+    # raises it again step by step; follow it rather than the nominal ceiling.
+    current = _count_or_none(status.get("current_capacity"))
+    if current and advertised:
+        advertised = min(advertised, current)
+    return route_capacity({"chip": PRO_CHIP, "max_parallel": advertised})
 
 
 def gateway_payload_limit(gateway_or_chip: dict[str, Any] | str | None) -> int | None:
@@ -1236,6 +1494,64 @@ def gateway_payload_limit(gateway_or_chip: dict[str, Any] | str | None) -> int |
     else:
         chip = str(gateway_or_chip or "").strip().lower()
     return GATEWAY_MAX_UPLOAD_BYTES.get(chip)
+
+
+def _cancel_pro_job_in_background(
+    hass: HomeAssistant, base_url: str, job_id: str, headers: dict[str, str] | None = None
+) -> None:
+    """Tell a Raspberry Pi gateway to drop one job whose waiter has been cancelled.
+
+    The transfer runs on the Pi, so cancelling the Home Assistant task alone
+    would leave it writing a display that nobody waits for - and holding one of
+    the Pi's slots. Fire and forget: the task being cancelled cannot await it.
+    Only that one job is cancelled; the Pi keeps serving the others.
+    """
+
+    async def cancel() -> None:
+        try:
+            session = async_get_session(hass)
+            async with _gateway_http_lock(hass, base_url), session.post(
+                f"{base_url}/api/transfer/cancel?id={quote(job_id, safe='')}", timeout=8,
+                headers=headers,
+            ) as response:
+                await response.read()
+        except Exception:  # the job may already be finished or the Pi gone
+            _LOGGER.debug("Cancelling Pi gateway job %s failed", job_id, exc_info=True)
+
+    try:
+        hass.async_create_task(cancel())
+    except Exception:  # never let cleanup replace the cancellation itself
+        _LOGGER.debug("Could not schedule the Pi gateway cancel", exc_info=True)
+
+
+_PRO_PHASE_TEXT = {
+    "queued": "Waiting on the gateway service for a free Bluetooth slot.",
+    "scanning": "Gateway service is refreshing its view of the display.",
+    "connecting": "Connecting to the display through the gateway service.",
+}
+
+
+def _log_pro_phase(add_log: Any, data: dict[str, Any], remote_logged: bool) -> None:
+    """Say once, in the job log, which phase a Pi gateway job entered.
+
+    Phrased to be recognised by transfer_progress (a "Connecting to ..." line is
+    the connect phase), so the panel shows progress before the first block.
+    """
+    phase = str(data.get("phase") or "").strip().lower()
+    text = _PRO_PHASE_TEXT.get(phase)
+    if text and not remote_logged:
+        add_log(text if phase != "connecting" else "Connecting to the display through the gateway service.")
+    elif phase in ("transferring", "writing_block") and not remote_logged:
+        _log_pro_blocks(add_log, data)
+
+
+def _log_pro_blocks(add_log: Any, data: dict[str, Any]) -> None:
+    done = _count_or_none(data.get("last_block"))
+    total = _count_or_none(data.get("total_blocks"))
+    if done is None or not total:
+        return
+    done = min(done, total)
+    add_log(f"Display accepted block {done}/{total} ({int(done * 100 / total)}%).")
 
 
 def _exception_message(exc: BaseException) -> str:
@@ -1290,6 +1606,7 @@ async def async_send_gateway_payload(
             *([image] if partial else [sdk_type, image, transform, orientation]),
         )
         raw_type = resolve_raw_type(hass, address)
+        vendor_framed = False
         # Which packer ran, on every send. A display given the wrong one still
         # accepts the payload and prints it, so the failure looks like a broken
         # panel rather than a mismatched type.
@@ -1310,6 +1627,7 @@ async def async_send_gateway_payload(
                 f"framing {len(payload)} bytes as the vendor stream ({len(framed)} bytes)."
             )
             payload = framed
+            vendor_framed = True
         add_log(f"Payload size: {len(payload)} bytes.")
 
         # Prefer the limit reported by current firmware. Legacy gateways fall
@@ -1332,6 +1650,12 @@ async def async_send_gateway_payload(
 
         session = async_get_session(hass)
         base_url = _gateway_send_base_url(gateway)
+        pro = is_pro_gateway(gateway)
+        headers = gateway_auth_headers(gateway)
+        # A Raspberry Pi gateway runs several transfers at once, so the
+        # one-request-at-a-time lock that protects an ESP32 must not be held
+        # against it (see _gateway_http_lock).
+        _note_gateway_http_kind(hass, base_url, chip)
         request_id = uuid.uuid4().hex[:16]
         start_url = (
             f"{base_url}/api/transfer/upload?address={quote(address, safe='')}"
@@ -1339,6 +1663,12 @@ async def async_send_gateway_payload(
             f"&software_version={int(software_version or 0)}"
             f"&size={len(payload)}"
         )
+        if pro:
+            # The service needs to know how the bytes were prepared; it must
+            # never guess and so never frames or converts them a second time.
+            start_url += f"&sdk_type={int(sdk_type)}&vendor_framed={1 if vendor_framed else 0}"
+            if raw_type is not None:
+                start_url += f"&raw_type={int(raw_type)}"
         if partial:
             x, y, width, height = partial
             start_url += f"&partial=1&x={x}&y={y}&width={width}&height={height}"
@@ -1346,7 +1676,12 @@ async def async_send_gateway_payload(
         data: dict[str, Any] = {}
         upload_error = ""
         upload_failed = False
-        for attempt in range(1, 3):
+        attempt = 0
+        queue_full_waits = 0
+        queue_full_wait = float(PRO_QUEUE_FULL_WAIT_SECONDS)
+        while attempt < 2:
+            attempt += 1
+            queue_full = False
             try:
                 form = FormData()
                 form.add_field(
@@ -1359,6 +1694,7 @@ async def async_send_gateway_payload(
                     start_url,
                     data=form,
                     timeout=30,
+                    headers=headers,
                 ) as response:
                     data = await response.json(content_type=None)
                     if response.status == 404:
@@ -1366,11 +1702,51 @@ async def async_send_gateway_payload(
                             "ok": False,
                             "error": "gateway_firmware_update_required",
                             "log": log
-                            + ["Gateway firmware 0.1.33 or newer is required. Reflash the ESP32 gateway."],
+                            + [
+                                "The gateway service does not support transfer uploads. "
+                                "Update the DRATEK Gateway PRO service on the Raspberry Pi."
+                                if pro
+                                else "Gateway firmware 0.1.33 or newer is required. Reflash the ESP32 gateway."
+                            ],
                             "raw": data,
                             "gateway_side": True,
                         }
-                    if response.status >= 400 or not data.get("job_id"):
+                    if pro and response.status == 401:
+                        return {
+                            "ok": False,
+                            "error": "gateway_unauthorized",
+                            "log": log + ["The gateway service rejected the pairing token."],
+                            "gateway_side": True,
+                        }
+                    if pro and response.status == 429:
+                        return {
+                            "ok": False,
+                            "error": "gateway_locked_out",
+                            "log": log + ["The gateway service is refusing requests after wrong tokens."],
+                            "gateway_side": True,
+                        }
+                    if (
+                        pro
+                        and response.status == 409
+                        and (data.get("queue_full") or data.get("error") == "gateway_busy")
+                        and queue_full_waits < PRO_QUEUE_FULL_RETRIES
+                    ):
+                        # The Pi is holding all the jobs it may hold. That is
+                        # not a failure of the gateway or of the display: wait
+                        # for a slot and offer the same job again.
+                        queue_full_waits += 1
+                        try:
+                            queue_full_wait = max(
+                                1.0, min(60.0, float(response.headers.get("Retry-After")))
+                            )
+                        except (AttributeError, TypeError, ValueError):
+                            queue_full_wait = float(PRO_QUEUE_FULL_WAIT_SECONDS)
+                        add_log(
+                            "Gateway service has no free transfer slot; "
+                            f"waiting ({queue_full_waits}/{PRO_QUEUE_FULL_RETRIES})."
+                        )
+                        queue_full = True
+                    elif response.status >= 400 or not data.get("job_id"):
                         error = data.get("error") or f"HTTP {response.status}"
                         return {
                             "ok": False,
@@ -1379,6 +1755,10 @@ async def async_send_gateway_payload(
                             "raw": data,
                             "gateway_side": True,
                         }
+                if queue_full:
+                    attempt -= 1
+                    await asyncio.sleep(queue_full_wait)
+                    continue
                 upload_error = ""
                 upload_failed = False
                 break
@@ -1390,7 +1770,7 @@ async def async_send_gateway_payload(
                     await asyncio.sleep(2)
                     try:
                         async with _gateway_http_lock(hass, base_url), session.get(
-                            f"{base_url}/api/status", timeout=8
+                            f"{base_url}/api/status", timeout=8, headers=headers
                         ) as status_response:
                             status_data = await status_response.json(content_type=None)
                         add_log(
@@ -1423,16 +1803,24 @@ async def async_send_gateway_payload(
             f"free heap {data.get('free_heap', '?')} bytes."
         )
         status_url = f"{base_url}/api/transfer/status?id={quote(job_id, safe='')}"
-        deadline = time.monotonic() + 180
+        started_polling = time.monotonic()
+        deadline = started_polling + (PRO_STALL_SECONDS if pro else 180)
+        hard_deadline = started_polling + PRO_MAX_TRANSFER_SECONDS
+        progress_mark: tuple[Any, ...] | None = None
         seen_log_lines = 0
         poll_errors = 0
         final_data: dict[str, Any] = {}
 
         while time.monotonic() < deadline:
-            await asyncio.sleep(1)
+            try:
+                await asyncio.sleep(1)
+            except asyncio.CancelledError:
+                if pro:
+                    _cancel_pro_job_in_background(hass, base_url, job_id, headers)
+                raise
             try:
                 async with _gateway_http_lock(hass, base_url), session.get(
-                    status_url, timeout=10
+                    status_url, timeout=10, headers=headers
                 ) as response:
                     final_data = await response.json(content_type=None)
                     if response.status == 404:
@@ -1447,6 +1835,10 @@ async def async_send_gateway_payload(
                     if response.status >= 400:
                         raise RuntimeError(final_data.get("error") or f"HTTP {response.status}")
                 poll_errors = 0
+            except asyncio.CancelledError:
+                if pro:
+                    _cancel_pro_job_in_background(hass, base_url, job_id, headers)
+                raise
             except Exception as exc:
                 poll_errors += 1
                 if poll_errors == 1 or poll_errors % 5 == 0:
@@ -1454,10 +1846,26 @@ async def async_send_gateway_payload(
                 continue
 
             remote_log = final_data.get("log", []) or []
-            for line in remote_log[seen_log_lines:]:
+            new_lines = remote_log[seen_log_lines:]
+            for line in new_lines:
                 add_log(str(line))
             seen_log_lines = len(remote_log)
             status = final_data.get("status")
+            if pro:
+                mark = (
+                    final_data.get("phase"), final_data.get("last_block"),
+                    status, len(remote_log),
+                )
+                if mark != progress_mark:
+                    if progress_mark is None or mark[0] != progress_mark[0]:
+                        _log_pro_phase(add_log, final_data, bool(new_lines))
+                    elif mark[1] != progress_mark[1] and not new_lines:
+                        _log_pro_blocks(add_log, final_data)
+                    progress_mark = mark
+                    # Any movement - queued, connecting, a block - restarts the
+                    # stall clock, so the connection phase is part of the budget
+                    # instead of silently eating it.
+                    deadline = min(hard_deadline, time.monotonic() + PRO_STALL_SECONDS)
             if status == "succeeded":
                 add_log("Gateway transfer job completed successfully.")
                 break
@@ -1496,15 +1904,21 @@ async def async_send_gateway_payload(
             )
             try:
                 async with _gateway_http_lock(hass, base_url), session.post(
-                    cancel_url, timeout=8
+                    cancel_url, timeout=8, headers=headers
                 ) as response:
                     cancel_data = await response.json(content_type=None)
                     if response.status in {200, 202} and cancel_data.get("ok") is not False:
-                        add_log(
-                            "Gateway accepted transfer cancellation; waiting for "
-                            "BLE disconnect and automatic recovery restart."
-                        )
-                        await asyncio.sleep(2)
+                        if pro:
+                            add_log(
+                                "Gateway accepted transfer cancellation; the Raspberry Pi "
+                                "service releases the Bluetooth slot without a restart."
+                            )
+                        else:
+                            add_log(
+                                "Gateway accepted transfer cancellation; waiting for "
+                                "BLE disconnect and automatic recovery restart."
+                            )
+                            await asyncio.sleep(2)
                     elif response.status == 404:
                         add_log(
                             "Gateway firmware does not support transfer cancellation; "
@@ -1642,6 +2056,8 @@ async def _async_discover_mdns(hass: HomeAssistant, seconds: int = 10) -> list[d
             "firmware": properties.get("fw", ""),
             "chip": properties.get("chip", ""),
             "ota_supported": properties.get("ota", "") == "1",
+            "auth_required": properties.get("auth", "") == "token",
+            "model": properties.get("model", ""),
             "server": str(info.server or "").rstrip("."),
         }
 
@@ -2113,6 +2529,8 @@ async def async_flash_gateway(
     hostname: str,
     chip: str = "esp32",
 ) -> dict[str, Any]:
+    if is_pro_chip(chip):
+        raise ValueError(PRO_NOT_FLASHABLE_MESSAGE)
     return await hass.async_add_executor_job(_flash_gateway_sync, port, ssid, password, hostname, chip)
 
 
@@ -2124,6 +2542,8 @@ async def async_start_flash_gateway(
     hostname: str,
     chip: str = "esp32",
 ) -> dict[str, Any]:
+    if is_pro_chip(chip):
+        raise ValueError(PRO_NOT_FLASHABLE_MESSAGE)
     jobs = hass.data.setdefault(FLASH_JOBS_KEY, {})
     _prune_jobs(jobs)
     job_id = str(uuid.uuid4())

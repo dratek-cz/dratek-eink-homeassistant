@@ -52,3 +52,58 @@ def route_preference_key(path: dict[str, Any]) -> tuple[bool, float]:
     actually carry the write.
     """
     return (not bool(path.get("temporarily_unseen")), route_rssi(path))
+
+
+# --- gateway kinds and slot capacity ----------------------------------------
+
+PRO_CHIP = "dratekpro"
+# The most writes one gateway may carry at once. Ten is the highest concurrency
+# measured on one Raspberry Pi 3 adapter, not a promise about every adapter.
+GATEWAY_MAX_SLOTS = 10
+
+
+def normalize_chip(value: Any) -> str:
+    """A gateway chip as one comparable key.
+
+    ESP gateways report "esp32" / "esp32s3" and are returned lower-cased and
+    otherwise untouched. Every spelling of the Raspberry Pi gateway
+    ("dratekpro", "DRATEK-PRO", "dratek_pro", "Dratek Pro") becomes
+    ``dratekpro``.
+    """
+    text = str(value or "").strip().lower()
+    squashed = "".join(ch for ch in text if ch.isalnum())
+    if squashed == PRO_CHIP:
+        return PRO_CHIP
+    return text
+
+
+def is_pro_chip(value: Any) -> bool:
+    return normalize_chip(value) == PRO_CHIP
+
+
+def _positive_int(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
+def route_capacity(route: dict[str, Any]) -> int:
+    """How many writes may run through this route at once.
+
+    An ESP32 gateway, a route that does not say what it is, and a Raspberry Pi
+    gateway that has not reported its ``max_parallel`` all stay at one. Only a
+    gateway that identified itself as DRATEK Gateway PRO *and* advertised a
+    number gets more, and never more than GATEWAY_MAX_SLOTS.
+    """
+    if not is_pro_chip(route.get("chip")):
+        return 1
+    advertised = _positive_int(route.get("max_parallel"))
+    if advertised is None:
+        advertised = _positive_int(route.get("capacity"))
+    if advertised is None:
+        return 1
+    return min(advertised, GATEWAY_MAX_SLOTS)

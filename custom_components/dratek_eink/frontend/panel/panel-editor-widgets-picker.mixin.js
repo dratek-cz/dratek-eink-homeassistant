@@ -116,11 +116,18 @@ export const editorWidgetsPickerMixin = {
   },
   _e3CatDef(id) { return this._e3Categories?.().find(([cid]) => cid === id); },
 
+  // Nabídka vlevo: nejčastější prvky nahoře (Nejpoužívanější, Základní prvky), pak kategorie widgetů;
+  // starší ukazatele a bloky jsou schované pod „Více“ (rozbalí se samy, když jsou právě otevřené).
   _e3pNavHtml(view, active) {
     const sections = this._e3pCategories();
-    const items = sections.map((s) => `<button type="button" class="e3p-nav-item ${view === "widgets" && s.id === active ? "is-on" : ""}" data-e3p-cat="${e3esc(s.id)}"><ha-icon icon="mdi:${e3esc(s.icon || "star-outline")}"></ha-icon><span>${e3esc(this._e3wL(s.title))}</span><small>${this._e3pCount(s)}</small></button>`).join("");
-    const extra = `<span class="e3p-nav-sep"></span><button type="button" class="e3p-nav-item is-minor ${view === "basic" ? "is-on" : ""}" data-e3p-view="basic"><ha-icon icon="mdi:shape-plus-outline"></ha-icon><span>${e3esc(this._e3Tr("Základní prvky"))}</span></button><button type="button" class="e3p-nav-item is-minor ${view === "legacy" ? "is-on" : ""}" data-e3p-view="legacy"><ha-icon icon="mdi:view-dashboard-variant-outline"></ha-icon><span>${e3esc(this._e3Tr("Starší bloky"))}</span></button>`;
-    return items + extra;
+    const item = (s) => `<button type="button" class="e3p-nav-item ${view === "widgets" && s.id === active ? "is-on" : ""}" data-e3p-cat="${e3esc(s.id)}"><ha-icon icon="mdi:${e3esc(s.icon || "star-outline")}"></ha-icon><span>${e3esc(this._e3wL(s.title))}</span><small>${this._e3pCount(s)}</small></button>`;
+    const basic = `<button type="button" class="e3p-nav-item ${view === "basic" ? "is-on" : ""}" data-e3p-view="basic"><ha-icon icon="mdi:shape-plus-outline"></ha-icon><span>${e3esc(this._e3Tr("Základní prvky"))}</span></button>`;
+    const featured = sections.filter((s) => s.id === "featured").map(item).join("");
+    const rest = sections.filter((s) => s.id !== "featured").map(item).join("");
+    const moreOpen = view === "legacy" || Boolean(this._e3Add?.more);
+    const more = `<span class="e3p-nav-sep"></span><button type="button" class="e3p-nav-item is-minor" data-e3p-more aria-expanded="${moreOpen}"><ha-icon icon="mdi:${moreOpen ? "chevron-up" : "chevron-down"}"></ha-icon><span>${e3esc(this._e3Tr("Více"))}</span></button>`
+      + `<button type="button" class="e3p-nav-item is-minor ${view === "legacy" ? "is-on" : ""}" data-e3p-view="legacy" ${moreOpen ? "" : "hidden"}><ha-icon icon="mdi:view-dashboard-variant-outline"></ha-icon><span>${e3esc(this._e3Tr("Starší ukazatele a bloky"))}</span></button>`;
+    return featured + basic + rest + more;
   },
 
   // Celé okno výběru (volá _e3AddHtml).
@@ -309,6 +316,16 @@ export const editorWidgetsPickerMixin = {
         if (root.dataset.view !== "widgets") { this._e3pShow("widgets", { q: "", active: id }); return; }
         if (this._e3Add?.q) { this._e3Add.q = ""; const input = root.querySelector("[data-e3p-search]"); if (input) input.value = ""; this._e3pFilter(""); }
         this._e3pScrollTo(id);
+        return;
+      }
+      const more = t.closest("[data-e3p-more]");
+      if (more) {
+        const open = more.getAttribute("aria-expanded") !== "true";
+        this._e3Add = { ...(this._e3Add || {}), more: open };
+        more.setAttribute("aria-expanded", String(open));
+        more.querySelector("ha-icon")?.setAttribute("icon", open ? "mdi:chevron-up" : "mdi:chevron-down");
+        const legacy = root.querySelector('[data-e3p-view="legacy"]');
+        if (legacy) legacy.hidden = !open && root.dataset.view !== "legacy";
         return;
       }
       const view = t.closest("[data-e3p-view]");

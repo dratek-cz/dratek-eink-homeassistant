@@ -883,7 +883,7 @@ export const templateBlocksMixin = {
     this._templateSaveResult = null;
     this._render();
     this._paint();
-    this._saveDisplayTemplateDraft?.().catch(() => {});
+    this._saveDisplayTemplateDraft?.().catch((err) => this._reportDraftSaveFailure?.(err));
   },
 
   _addTemplateBlockEntry(path) {
@@ -904,7 +904,7 @@ export const templateBlocksMixin = {
     this._templateSaveResult = null;
     this._render();
     this._paint();
-    this._saveDisplayTemplateDraft?.().catch(() => {});
+    this._saveDisplayTemplateDraft?.().catch((err) => this._reportDraftSaveFailure?.(err));
   },
 
   _removeTemplateBlockEntry(path, index) {
@@ -917,7 +917,7 @@ export const templateBlocksMixin = {
     this._templateSaveResult = null;
     this._render();
     this._paint();
-    this._saveDisplayTemplateDraft?.().catch(() => {});
+    this._saveDisplayTemplateDraft?.().catch((err) => this._reportDraftSaveFailure?.(err));
   },
 
   _setTemplateBlockDuoSide(side, kind) {
@@ -929,7 +929,7 @@ export const templateBlocksMixin = {
     this._templateSaveResult = null;
     this._render();
     this._paint();
-    this._saveDisplayTemplateDraft?.().catch(() => {});
+    this._saveDisplayTemplateDraft?.().catch((err) => this._reportDraftSaveFailure?.(err));
   },
 
   _bindTemplateBlockInspector() {

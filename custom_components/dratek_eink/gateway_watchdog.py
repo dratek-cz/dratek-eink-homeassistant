@@ -56,6 +56,7 @@ from datetime import timedelta
 from typing import Any
 
 from .const import DOMAIN
+from .routing import is_pro_chip
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -345,10 +346,26 @@ def judge_transfers(
     return "suspect"
 
 
+def is_pro_gateway(gateway: dict[str, Any] | None) -> bool:
+    """A DRATEK Gateway PRO (Raspberry Pi service): not restartable like an ESP32."""
+    if not isinstance(gateway, dict):
+        return False
+    status = gateway.get("status") if isinstance(gateway.get("status"), dict) else {}
+    discovery = gateway.get("discovery") if isinstance(gateway.get("discovery"), dict) else {}
+    return is_pro_chip(status.get("chip") or gateway.get("chip") or discovery.get("chip"))
+
+
 def busy_reason(status: dict[str, Any]) -> str:
     """Why this gateway must not be restarted right now, or ""."""
     if str(status.get("transfer_status") or "").strip().lower() not in IDLE_TRANSFER_STATES:
         return "transfer_running"
+    # A Raspberry Pi gateway carries several jobs at once and has no single
+    # transfer_status; anything it is writing or has accepted counts as running,
+    # connecting included.
+    for key in ("active_transfers", "queued"):
+        value = status.get(key)
+        if not isinstance(value, bool) and isinstance(value, (int, float)) and value > 0:
+            return "transfer_running"
     if str(status.get("ota_status") or "").strip().lower() not in IDLE_OTA_STATES:
         return "ota_running"
     return ""
@@ -886,6 +903,10 @@ class GatewayWatchdog:
             await self._restore_pending_plugs()
             await self._forget_removed()
             for gateway_id, gateway in self._gateways.items():
+                if is_pro_gateway(gateway):
+                    # The restart, plug and flash recovery below is an ESP32
+                    # procedure. A Raspberry Pi service is supervised by systemd.
+                    continue
                 try:
                     await self._evaluate(gateway_id, gateway)
                 except Exception:
@@ -1237,6 +1258,10 @@ class GatewayWatchdog:
         gateway = next((item for item in gateways if item.get("id") == gateway_id), None)
         if gateway is None:
             raise ManualRestartError("not_found")
+        if is_pro_gateway(gateway):
+            # The ESP restart path (POST /api/config, a smart plug) does not
+            # exist for a Raspberry Pi service; restarting it is a systemd job.
+            raise ManualRestartError("not_supported")
         self._gateways[gateway_id] = gateway
         runtime = self._run(gateway_id)
         if runtime.task is not None and not runtime.task.done():
@@ -1294,6 +1319,8 @@ class GatewayWatchdog:
         gateway = await self._gateway(gateway_id)
         if gateway is None:
             return "refused", "not_found"
+        if is_pro_gateway(gateway):
+            return "refused", "not_supported"
         if attempt.reason == "stuck":
             # One last look before anything is touched.
             verdict = await self._scan_once(gateway_id)

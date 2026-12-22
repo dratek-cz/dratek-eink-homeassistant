@@ -53,6 +53,8 @@ class DratekEinkConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             "port": int(getattr(discovery_info, "port", 80) or 80),
             "firmware": str(properties.get("fw") or ""),
             "chip": str(properties.get("chip") or ""),
+            "model": str(properties.get("model") or ""),
+            "auth": str(properties.get("auth") or ""),
         }
 
         entries = self._async_current_entries()

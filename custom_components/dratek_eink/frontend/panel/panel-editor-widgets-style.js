@@ -75,9 +75,11 @@ export const E3W_STYLE = `
 .e3p-disp{display:inline-flex;align-items:center;gap:6px;color:var(--e3-text2);font-size:14px;white-space:nowrap}
 .e3p-nav{grid-row:2/4;display:flex;flex-direction:column;gap:2px;overflow-y:auto;padding:10px;border-right:1px solid var(--e3-line);background:var(--e3-surface2)}
 .e3p-nav-item{display:flex;align-items:center;gap:10px;min-height:46px;padding:0 12px;border:0;border-radius:var(--r-s);background:transparent;color:var(--e3-text);font:inherit;font-size:15px;text-align:left;cursor:pointer}
+.e3p-nav-item{justify-content:flex-start}
 .e3p-nav-item small{margin-left:auto;color:var(--e3-text2);font-size:14px}
 .e3p-nav-item:hover{background:var(--e3-soft)}
 .e3p-nav-item.is-on{background:var(--e3-soft);color:var(--e3-primary);font-weight:700;box-shadow:inset 3px 0 0 var(--e3-primary)}
+.e3p-nav-item[hidden]{display:none}
 .e3p-nav-item.is-minor{font-size:14px;color:var(--e3-text2)}
 .e3p-nav-item.is-minor.is-on{color:var(--e3-primary)}
 .e3p-nav-sep{display:block;height:1px;margin:8px 4px;background:var(--e3-line)}

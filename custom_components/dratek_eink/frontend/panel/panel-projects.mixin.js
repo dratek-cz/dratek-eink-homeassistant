@@ -38,9 +38,23 @@ export const projectsMixin = {
     }
   },
 
+  // Největší uložená šablona (JSON, včetně náhledu a vložených obrázků). Server .storage by jinak bobtnal a seznam se načítal pomalu.
+  _userTemplateMaxBytes() { return 2 * 1024 * 1024; },
+
   async _saveUserDisplayTemplate(template) {
     if (!this._hass || !template) return template;
     const snapshot = structuredClone(template);
+    const limit = this._userTemplateMaxBytes();
+    let size = JSON.stringify(snapshot).length;
+    // Náhled se dopočítá z katalogu, takže při překročení jde obětovat jako první.
+    if (size > limit && snapshot.preview_image) {
+      delete snapshot.preview_image;
+      size = JSON.stringify(snapshot).length;
+    }
+    if (size > limit) {
+      const mb = (value) => (value / (1024 * 1024)).toFixed(1);
+      throw new Error(`Šablona je příliš velká (${mb(size)} MB, limit ${mb(limit)} MB). Odeberte velké obrázky.`);
+    }
     const save = async () => {
       const result = await this._hass.callWS({
         type: "dratek_eink/user_templates/save",
@@ -60,23 +74,31 @@ export const projectsMixin = {
     return queued;
   },
 
+  // Nejdřív smaž na serveru; při chybě šablona zůstane v UI a ukáže se chyba (jinak by se po obnovení vrátila).
+  // Starý backend bez sdílené knihovny (unknown_command) nemá co mazat, tam stačí lokální smazání.
   async _deleteUserDisplayTemplate(templateId) {
-    if (!templateId || !String(templateId).startsWith("user-template-")) return;
-    this._userDisplayTemplates = (this._userDisplayTemplates || []).filter((t) => t.id !== templateId);
-    if (this._selectedDisplayTemplateId === templateId) this._selectedDisplayTemplateId = "";
-    if (this._selectedDisplayTemplateSecondaryId === templateId) this._selectedDisplayTemplateSecondaryId = "";
-    this._render();
-    this._paint();
+    if (!templateId || !String(templateId).startsWith("user-template-")) return false;
     if (this._hass) {
       try {
         await this._hass.callWS({
           type: "dratek_eink/user_templates/delete",
           template_id: templateId,
         });
-      } catch (_err) {
-        // ignore fallback errors for offline/old backends
+      } catch (err) {
+        if (err?.code !== "unknown_command") {
+          this._error = `Šablonu se nepodařilo smazat: ${this._message ? this._message(err) : (err?.message || err)}`;
+          this._render();
+          this._paint();
+          return false;
+        }
       }
     }
+    this._userDisplayTemplates = (this._userDisplayTemplates || []).filter((t) => t.id !== templateId);
+    if (this._selectedDisplayTemplateId === templateId) this._selectedDisplayTemplateId = "";
+    if (this._selectedDisplayTemplateSecondaryId === templateId) this._selectedDisplayTemplateSecondaryId = "";
+    this._render();
+    this._paint();
+    return true;
   },
 
   _exportDisplayTemplate(templateId) {
@@ -446,7 +468,25 @@ export const projectsMixin = {
       await this._queueDeviceDraftSave(device, this._draftPayload(device));
     } catch (err) {
       this._draftDirty = true;
-      this._error = `Nepodarilo se ulozit pracovni navrh displeje: ${this._message(err)}`;
+      this._error = `Pracovní návrh displeje se nepodařilo uložit: ${this._message(err)}`;
+      // Bez dalšího zásahu uživatele zkusit znovu (data zůstávají v paměti panelu, dokud se nezapíšou).
+      window.clearTimeout(this._draftRetryTimer);
+      const attempt = Math.min(Number(this._draftRetryCount) || 0, 4);
+      this._draftRetryCount = (Number(this._draftRetryCount) || 0) + 1;
+      this._draftRetryTimer = window.setTimeout(() => this._saveCurrentDeviceDraft({ onlyIfDirty: true }), Math.min(30000, 3000 * 2 ** attempt));
+      return;
+    }
+    this._draftRetryCount = 0;
+  },
+
+  // Chyba uložení konceptu z vedlejších cest (inspektor, bloky): neztratit ji; v editoru se ukáže ve stavu a spustí se opakování.
+  _reportDraftSaveFailure(err) {
+    const detail = this._message ? this._message(err) : (err?.message || String(err));
+    this._error = `Pracovní návrh displeje se nepodařilo uložit: ${detail}`;
+    if (this._e3Open) {
+      this._e3SaveError = detail || "?";
+      this._e3ScheduleRetry?.();
+      this._e3SetStatus?.();
     }
   },
 

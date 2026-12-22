@@ -17,6 +17,8 @@ import re
 import socket
 from typing import Any
 
+from .routing import is_pro_chip
+
 _LOGGER = logging.getLogger(__name__)
 
 MAX_ADDRESSES = 1024
@@ -41,6 +43,17 @@ def is_gateway_status(payload: Any) -> bool:
     if not isinstance(payload, dict):
         return False
     gateway_id = payload.get("gateway_id")
+    if (
+        is_pro_chip(payload.get("chip"))
+        and str(payload.get("platform") or "").strip().lower() == "linux"
+    ):
+        # DRATEK Gateway PRO is a Raspberry Pi service: its id is not an ESP
+        # one and it reports no heap, but it names itself unambiguously.
+        return (
+            isinstance(gateway_id, str)
+            and bool(gateway_id.strip())
+            and isinstance(payload.get("firmware"), str)
+        )
     return (
         isinstance(gateway_id, str)
         and gateway_id.startswith(GATEWAY_ID_PREFIX)

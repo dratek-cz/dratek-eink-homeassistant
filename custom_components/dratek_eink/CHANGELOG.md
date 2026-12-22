@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.1-beta.1
+
+Předběžné vydání (pre-release). Po aktualizaci restartujte Home Assistant a v prohlížeči obnovte panel (Ctrl+F5). Data se nemigrují. Brána PRO nebyla ověřena na skutečném hardwaru.
+
+### Opraveno a změněno
+- **Designér šablon**: název šablony a jedno tlačítko Uložit v záhlaví, Poslat na displej přímo v editoru, jednodušší panel prvku, starší kategorie pod „Více“. Chyby ukládání se už neukrývají (editor se při neúspěchu nezavře), automatické opakování, uložení při zavření stránky, mazání šablony nejdřív na serveru, undo i pro zdroje dat.
+- **HACS a hassfest**: z `manifest.json` odstraněn `pyserial`, přidána závislost `network`, obrázky značky mají předepsané rozměry.
+
+
+### Nové
+- **DRATEK Gateway PRO (Raspberry Pi)**: samostatná linuxová brána s párováním tokenem (token se ukládá jen v HA a posílá se pouze v hlavičce). Až 10 současných zápisů na bránu podle `max_parallel`/`current_capacity`; ESP32 a neznámé brány zůstávají na jednom. Fronta má atomické sloty, zámek na MAC napříč branami, výběr trasy podle RSSI, preferované brány, backoffu a volných slotů. Připojování se počítá do hlídání přenosu. Karta, průvodce („DRATEK Gateway PRO · Raspberry Pi“), mapa a topologie mají vlastní obrázek. Pro PRO se nenabízí flashování, Web Serial, Wi-Fi ani OTA (backend je odmítne). Po aktualizaci restartujte Home Assistant.
+
 ## 1.1.0-beta.2
 
 Beta před stabilním vydáním 1.1.0 (nahrazuje 1.1.0-beta.1). Po aktualizaci restartujte Home Assistant a v prohlížeči obnovte panel (Ctrl+F5). Data se nemigrují, upgrade z beta verze nevyžaduje žádný zásah.

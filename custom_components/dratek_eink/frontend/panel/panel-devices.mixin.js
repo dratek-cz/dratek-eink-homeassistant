@@ -1,6 +1,6 @@
 import { batteryChip, signalChip, batteryState, signalState, batteryIcon, signalIcon } from "./panel-status-icons.js?v=redesign-22";
 import { extendedPaletteOf, isExtendedPalette, paletteColorList, INKS, PALETTES } from "./panel-palettes.js";
-import { DRATEK_EINK_VERSION } from "./panel-constants.js?v=1.1.0";
+import { DRATEK_EINK_VERSION } from "./panel-constants.js?v=1.1.1-beta.1";
 import { bezelOpen, bezelClose } from "./panel-bezel.js?v=bezel-1";
 import { RADAR_SAMPLES } from "./templates/radar-sample.js?v=radar-3";
 import { DISPLAY_TEMPLATES, DISPLAY_TEMPLATE_CATALOG, DISPLAY_TEMPLATES_BY_ID, migrateTemplateConfigToCatalog } from "./templates/index.js?v=thermostat-live-dial-1";
@@ -2272,7 +2272,10 @@ export const devicesMixin = {
     const sourceTemplate = this._displayTemplateCards().find((template) => template.id === selectedId);
     if (!sourceTemplate) { if (variantView) this._variantSwitch(variantView); return null; }
     const id = existing?.id || `user-template-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`}`;
-    const title = existing?.title || (selectedId === "blank" ? this._nextUserDisplayTemplateTitle() : `${sourceTemplate.title} – upravená`);
+    // Název z hlavičky editoru (přejmenování) má přednost; po zapsání se čekající název maže.
+    const pendingTitle = String(this._e3PendingTitle || "").replace(/\s+/g, " ").trim().slice(0, 80);
+    const title = pendingTitle || existing?.title || (selectedId === "blank" ? this._nextUserDisplayTemplateTitle() : `${sourceTemplate.title} – upravená`);
+    if (pendingTitle) this._e3PendingTitle = "";
     const now = new Date().toISOString();
     const viewport = this._templateDesignerViewport || "wide";
     const viewportSize = {
@@ -4818,6 +4821,10 @@ export const devicesMixin = {
       variantView: this._variantView || null,
       variantBase: this._variantView ? structuredClone(this._variantBase) : null,
       variants: structuredClone(this._templateVariants || {}),
+      // Zdroje dat a nastavení šablony (undo je vrací stejně jako prvky).
+      bindings: structuredClone(this._displayTemplateBindings || {}),
+      options: structuredClone(this._displayTemplateOptions || {}),
+      config: structuredClone(this._displayTemplateConfig || {}),
     };
   },
 
@@ -4839,6 +4846,9 @@ export const devicesMixin = {
     this._variantView = snapshot.variantView || null;
     this._variantBase = snapshot.variantView ? structuredClone(snapshot.variantBase) : null;
     this._templateVariants = structuredClone(snapshot.variants || {});
+    if (snapshot.bindings) this._displayTemplateBindings = structuredClone(snapshot.bindings);
+    if (snapshot.options) this._displayTemplateOptions = structuredClone(snapshot.options);
+    if (snapshot.config) this._displayTemplateConfig = structuredClone(snapshot.config);
     this._selectedTemplateEditorElementId = String(snapshot.selectedElementId || "");
     this._selectedTemplatePart = String(snapshot.selectedPart || "");
     this._e3Multi = Array.isArray(snapshot.multi) ? [...snapshot.multi] : [];
@@ -5492,7 +5502,7 @@ export const devicesMixin = {
         const asset = this._rememberTemplateImageAsset(reader.result, variants, file.name || "Obrázek", aspect);
         this._templateElementPaletteCategory = "";
         this._insertTemplateLibraryImage(asset, position);
-        this._saveDisplayTemplateDraft?.().catch(() => {});
+        this._saveDisplayTemplateDraft?.().catch((err) => this._reportDraftSaveFailure?.(err));
       };
       image.src = reader.result;
     };
@@ -5592,7 +5602,7 @@ export const devicesMixin = {
     }
     if (changed && this._rendered && !list) {
       window.clearTimeout(this._templateEntityHistorySaveTimer);
-      this._templateEntityHistorySaveTimer = window.setTimeout(() => this._saveDisplayTemplateDraft?.().catch(() => {}), 1200);
+      this._templateEntityHistorySaveTimer = window.setTimeout(() => this._saveDisplayTemplateDraft?.().catch((err) => this._reportDraftSaveFailure?.(err)), 1200);
     }
     return changed;
   },
